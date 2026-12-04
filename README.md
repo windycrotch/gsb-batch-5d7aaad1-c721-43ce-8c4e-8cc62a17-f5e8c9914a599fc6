@@ -147,6 +147,8 @@ Download from the [releases page](https://github.com/hectorm/cardea/releases). B
       maximum number of unauthenticated requests per IP address; 0 for unlimited (env CARDEA_RATE_LIMIT_MAX) (default 10)
 -rate-limit-time duration
       time window for rate limiting unauthenticated requests (env CARDEA_RATE_LIMIT_TIME) (default 5m0s)
+-drain-grace-period duration
+      grace period for in-flight sessions to finish before a connection is forcefully closed after its authorization is revoked or during shutdown (env CARDEA_DRAIN_GRACE_PERIOD) (default 10s)
 -recordings-dir string
       path to the session recordings directory; disabled if empty (env CARDEA_RECORDINGS_DIR)
 -recordings-retention-time duration
@@ -162,6 +164,12 @@ Download from the [releases page](https://github.com/hectorm/cardea/releases). B
 -version
       show version and exit
 ```
+
+### Hot reload and connection draining
+
+The `authorized_keys` and `known_hosts` files are watched and reloaded automatically. Each successful reload bumps a per-file rules version exposed by `/readyz` and the `cardea_rules_*` metrics. If a reload fails (e.g., a malformed or unreadable file), the previous rules stay active and `/readyz` reports a degraded state (HTTP 503) until a reload succeeds again.
+
+When a reload revokes the authorization of an established connection, the connection first stops accepting new sessions and forwarding channels, then its in-flight sessions get `-drain-grace-period` to finish before the connection is forcefully closed (counted in `cardea_connections_force_closed_total`). The same draining policy applies on process shutdown: the server stops accepting new connections, waits for in-flight sessions within the grace period, and only then shuts down the health service.
 
 ### Authorized keys format
 

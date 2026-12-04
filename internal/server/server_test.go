@@ -83,10 +83,7 @@ func setupBastionServer(t testing.TB, authorizedKeysContent, knownHostsContent s
 func setupHealthServer(t testing.TB, bastionSrv *Server) (*health.Server, error) {
 	t.Helper()
 
-	healthSrv := health.NewServer("127.0.0.1:0", func() bool {
-		addr := bastionSrv.Address()
-		return addr != nil && addr.Port > 0
-	}, bastionSrv.Metrics())
+	healthSrv := health.NewServer("127.0.0.1:0", bastionSrv.Ready, bastionSrv.Metrics())
 
 	if err := healthSrv.Start(); err != nil {
 		return nil, err

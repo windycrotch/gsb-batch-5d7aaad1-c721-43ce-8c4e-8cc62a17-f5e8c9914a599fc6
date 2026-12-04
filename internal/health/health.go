@@ -21,7 +21,7 @@ type Server struct {
 	metrics    *metrics.Metrics
 }
 
-type ReadyCheckFunc func() bool
+type ReadyCheckFunc func() (ready bool, detail string)
 
 func NewServer(listen string, readyCheck ReadyCheckFunc, metrics *metrics.Metrics) *Server {
 	return &Server{
@@ -100,13 +100,25 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleReadyz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	if s.readyCheck != nil && !s.readyCheck() {
+	ready, detail := true, ""
+	if s.readyCheck != nil {
+		ready, detail = s.readyCheck()
+	}
+	if !ready {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte("not ready\n"))
+		if detail != "" {
+			_, _ = fmt.Fprintf(w, "not ready: %s\n", detail)
+		} else {
+			_, _ = w.Write([]byte("not ready\n"))
+		}
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte("ok\n"))
+	if detail != "" {
+		_, _ = fmt.Fprintf(w, "ok: %s\n", detail)
+	} else {
+		_, _ = w.Write([]byte("ok\n"))
+	}
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {

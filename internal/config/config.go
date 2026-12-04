@@ -38,6 +38,7 @@ type Config struct {
 	ForwardsMax              int
 	RateLimitMax             int
 	RateLimitTime            time.Duration
+	DrainGracePeriod         time.Duration
 	RecordingsDir            string
 	RecordingsRetentionTime  time.Duration
 	RecordingsMaxDiskUsage   string
@@ -220,6 +221,13 @@ func NewConfig() *Config {
 		"time window for rate limiting unauthenticated requests (env CARDEA_RATE_LIMIT_TIME)",
 	)
 
+	flag.DurationVar(
+		&config.DrainGracePeriod,
+		"drain-grace-period",
+		env.DurationEnv(10*time.Second, "CARDEA_DRAIN_GRACE_PERIOD"),
+		"grace period for in-flight sessions to finish before a connection is forcefully closed after its authorization is revoked or during shutdown (env CARDEA_DRAIN_GRACE_PERIOD)",
+	)
+
 	flag.StringVar(
 		&config.RecordingsDir,
 		"recordings-dir",
@@ -340,6 +348,11 @@ func NewConfig() *Config {
 		// ok
 	default:
 		slog.Error("invalid known hosts policy", "policy", config.UnknownHostsPolicy)
+		os.Exit(1)
+	}
+
+	if config.DrainGracePeriod < 0 {
+		slog.Error("invalid drain grace period, must not be negative", "drain-grace-period", config.DrainGracePeriod)
 		os.Exit(1)
 	}
 

@@ -60,8 +60,10 @@ type Server struct {
 	signer               ssh.Signer
 	authKeysDB           authKeysDB
 	authKeysMu           sync.RWMutex
+	authKeysReloadErr    atomic.Value // string
 	hostKeysDB           *hostKeysDB
 	hostKeysMu           sync.RWMutex
+	hostKeysReloadErr    atomic.Value // string
 	banner               string
 	bannerMu             sync.RWMutex
 	listener             net.Listener
@@ -74,6 +76,7 @@ type Server struct {
 	ctx                  context.Context
 	cancel               context.CancelFunc
 	done                 chan struct{}
+	stopOnce             sync.Once
 	wg                   sync.WaitGroup
 }
 
@@ -109,7 +112,10 @@ type authRequest struct {
 
 type authConnection struct {
 	authRequest
-	pubKeyOpts *authkeys.AuthorizedKeyOptions
+	pubKeyOpts     *authkeys.AuthorizedKeyOptions
+	draining       atomic.Bool
+	activeSessions atomic.Int64
+	activeForwards atomic.Int64
 }
 
 type authConnectionKey struct{}
@@ -198,6 +204,17 @@ func NewServer(cfg *config.Config, opts ...Option) (*Server, error) {
 		}
 		srv.hostKeysDB = hostKeysDB
 	}
+
+	// The initial load of both rule files counts as version 1
+	now := time.Now().Unix()
+	srv.authKeysReloadErr.Store("")
+	srv.hostKeysReloadErr.Store("")
+	srv.metrics.AuthorizedKeysRulesVersion.Store(1)
+	srv.metrics.KnownHostsRulesVersion.Store(1)
+	srv.metrics.AuthorizedKeysLastReloadSuccess.Store(true)
+	srv.metrics.KnownHostsLastReloadSuccess.Store(true)
+	srv.metrics.AuthorizedKeysLastReloadTime.Store(now)
+	srv.metrics.KnownHostsLastReloadTime.Store(now)
 
 	if srv.config.BannerFile != "" {
 		banner, err := srv.loadBanner(srv.config.BannerFile)
@@ -327,20 +344,70 @@ func (srv *Server) Start() error {
 }
 
 func (srv *Server) Stop() error {
+	var err error
+	srv.stopOnce.Do(func() {
+		err = srv.stop()
+	})
+	return err
+}
+
+func (srv *Server) stop() error {
 	slog.Info("stopping SSH server")
 
 	srv.cancel()
 
+	// Stop accepting new connections
 	if srv.listener != nil {
 		if err := srv.listener.Close(); err != nil {
 			return err
 		}
 	}
 
+	// Mark authenticated connections as draining so they reject new sessions
+	// and forwards, close the idle ones right away and drop connections that
+	// have not completed authentication yet
 	srv.connMap.Range(func(key, value any) bool {
+		conn, ok := key.(net.Conn)
+		if !ok {
+			return true
+		}
+		authConn, ok := value.(*authConnection)
+		if !ok {
+			if _, loaded := srv.connMap.LoadAndDelete(key); loaded {
+				_ = conn.Close()
+			}
+			return true
+		}
+		authConn.draining.Store(true)
+		srv.closeDrainedConnIfIdle(conn, authConn)
+		return true
+	})
+
+	// Wait for in-flight sessions to finish within the grace period
+	deadline := time.Now().Add(srv.config.DrainGracePeriod)
+	for {
+		remaining := false
+		srv.connMap.Range(func(_, _ any) bool {
+			remaining = true
+			return false
+		})
+		if !remaining {
+			break
+		}
+		if time.Now().After(deadline) {
+			slog.Warn("drain grace period expired, force closing remaining connections")
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// Force close whatever is left
+	srv.connMap.Range(func(key, _ any) bool {
 		if conn, ok := key.(net.Conn); ok {
-			_ = conn.Close()
-			srv.connMap.Delete(conn)
+			if _, loaded := srv.connMap.LoadAndDelete(key); loaded {
+				srv.metrics.ConnectionsForceClosedTotal.Add(1)
+				_ = conn.Close()
+			}
 		}
 		return true
 	})
@@ -459,7 +526,6 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 	}
 	defer func() { _ = backendConn.Close() }()
 
-	var sessionCount, forwardCount atomic.Int64
 	var sessionSeqCount atomic.Uint64
 
 	// Handle global requests
@@ -467,10 +533,24 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 		for req := range requests {
 			switch req.Type {
 			case "tcpip-forward", "cancel-tcpip-forward":
+				if authConn.draining.Load() && req.Type == "tcpip-forward" {
+					slog.Debug("rejecting tcpip-forward request, connection is draining")
+					if req.WantReply {
+						_ = req.Reply(false, nil)
+					}
+					continue
+				}
 				if err := srv.handleTCPIPForward(backendConn, authConn.pubKeyOpts, req); err != nil {
 					slog.Error("tcpip-forward error", "error", err)
 				}
 			case "streamlocal-forward@openssh.com", "cancel-streamlocal-forward@openssh.com":
+				if authConn.draining.Load() && req.Type == "streamlocal-forward@openssh.com" {
+					slog.Debug("rejecting streamlocal-forward request, connection is draining")
+					if req.WantReply {
+						_ = req.Reply(false, nil)
+					}
+					continue
+				}
 				if err := srv.handleStreamLocalForward(backendConn, authConn.pubKeyOpts, req); err != nil {
 					slog.Error("streamlocal-forward error", "error", err)
 				}
@@ -492,8 +572,13 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 		for newChannel := range channels {
 			switch newChannel.ChannelType() {
 			case "session":
-				if n := sessionCount.Add(1); srv.config.SessionsMax > 0 && n > int64(srv.config.SessionsMax) {
-					sessionCount.Add(-1)
+				if authConn.draining.Load() {
+					slog.Debug("rejecting session channel, connection is draining")
+					_ = newChannel.Reject(ssh.Prohibited, "connection is being drained")
+					continue
+				}
+				if n := authConn.activeSessions.Add(1); srv.config.SessionsMax > 0 && n > int64(srv.config.SessionsMax) {
+					authConn.activeSessions.Add(-1)
 					srv.metrics.SessionRejectionsTotal.Add(1)
 					slog.Debug("rejecting session channel, per-connection limit reached", "limit", srv.config.SessionsMax)
 					_ = newChannel.Reject(ssh.ResourceShortage, "too many concurrent sessions")
@@ -501,35 +586,54 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 				}
 				sessionSeq := sessionSeqCount.Add(1)
 				go func() {
-					defer sessionCount.Add(-1)
+					defer func() {
+						authConn.activeSessions.Add(-1)
+						srv.closeDrainedConnIfIdle(tcpConn, authConn)
+					}()
 					if err := srv.handleSession(frontendConn, backendConn, authConn, newChannel, sessionSeq); err != nil {
 						slog.Error("session error", "error", err)
 					}
 				}()
 			case "direct-tcpip":
-				if n := forwardCount.Add(1); srv.config.ForwardsMax > 0 && n > int64(srv.config.ForwardsMax) {
-					forwardCount.Add(-1)
+				if authConn.draining.Load() {
+					slog.Debug("rejecting direct-tcpip channel, connection is draining")
+					_ = newChannel.Reject(ssh.Prohibited, "connection is being drained")
+					continue
+				}
+				if n := authConn.activeForwards.Add(1); srv.config.ForwardsMax > 0 && n > int64(srv.config.ForwardsMax) {
+					authConn.activeForwards.Add(-1)
 					srv.metrics.ForwardRejectionsTotal.Add(1)
 					slog.Debug("rejecting direct-tcpip channel, per-connection limit reached", "limit", srv.config.ForwardsMax)
 					_ = newChannel.Reject(ssh.ResourceShortage, "too many concurrent forwards")
 					continue
 				}
 				go func() {
-					defer forwardCount.Add(-1)
+					defer func() {
+						authConn.activeForwards.Add(-1)
+						srv.closeDrainedConnIfIdle(tcpConn, authConn)
+					}()
 					if err := srv.handleDirectTCPIP(backendConn, authConn.pubKeyOpts, newChannel); err != nil {
 						slog.Error("direct-tcpip error", "error", err)
 					}
 				}()
 			case "direct-streamlocal@openssh.com":
-				if n := forwardCount.Add(1); srv.config.ForwardsMax > 0 && n > int64(srv.config.ForwardsMax) {
-					forwardCount.Add(-1)
+				if authConn.draining.Load() {
+					slog.Debug("rejecting direct-streamlocal channel, connection is draining")
+					_ = newChannel.Reject(ssh.Prohibited, "connection is being drained")
+					continue
+				}
+				if n := authConn.activeForwards.Add(1); srv.config.ForwardsMax > 0 && n > int64(srv.config.ForwardsMax) {
+					authConn.activeForwards.Add(-1)
 					srv.metrics.ForwardRejectionsTotal.Add(1)
 					slog.Debug("rejecting direct-streamlocal channel, per-connection limit reached", "limit", srv.config.ForwardsMax)
 					_ = newChannel.Reject(ssh.ResourceShortage, "too many concurrent forwards")
 					continue
 				}
 				go func() {
-					defer forwardCount.Add(-1)
+					defer func() {
+						authConn.activeForwards.Add(-1)
+						srv.closeDrainedConnIfIdle(tcpConn, authConn)
+					}()
 					if err := srv.handleDirectStreamLocal(backendConn, authConn.pubKeyOpts, newChannel); err != nil {
 						slog.Error("direct-streamlocal error", "error", err)
 					}
@@ -552,15 +656,23 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 					forwardedTCPIP = nil
 					continue
 				}
-				if n := forwardCount.Add(1); srv.config.ForwardsMax > 0 && n > int64(srv.config.ForwardsMax) {
-					forwardCount.Add(-1)
+				if authConn.draining.Load() {
+					slog.Debug("rejecting forwarded-tcpip channel, connection is draining")
+					_ = newChannel.Reject(ssh.Prohibited, "connection is being drained")
+					continue
+				}
+				if n := authConn.activeForwards.Add(1); srv.config.ForwardsMax > 0 && n > int64(srv.config.ForwardsMax) {
+					authConn.activeForwards.Add(-1)
 					srv.metrics.ForwardRejectionsTotal.Add(1)
 					slog.Debug("rejecting forwarded-tcpip channel, per-connection limit reached", "limit", srv.config.ForwardsMax)
 					_ = newChannel.Reject(ssh.ResourceShortage, "too many concurrent forwards")
 					continue
 				}
 				go func() {
-					defer forwardCount.Add(-1)
+					defer func() {
+						authConn.activeForwards.Add(-1)
+						srv.closeDrainedConnIfIdle(tcpConn, authConn)
+					}()
 					if err := srv.handleForwardedTCPIP(frontendConn, authConn.pubKeyOpts, newChannel); err != nil {
 						slog.Error("forwarded-tcpip error", "error", err)
 					}
@@ -570,15 +682,23 @@ func (srv *Server) handleConnection(tcpConn net.Conn) error {
 					forwardedStreamLocal = nil
 					continue
 				}
-				if n := forwardCount.Add(1); srv.config.ForwardsMax > 0 && n > int64(srv.config.ForwardsMax) {
-					forwardCount.Add(-1)
+				if authConn.draining.Load() {
+					slog.Debug("rejecting forwarded-streamlocal channel, connection is draining")
+					_ = newChannel.Reject(ssh.Prohibited, "connection is being drained")
+					continue
+				}
+				if n := authConn.activeForwards.Add(1); srv.config.ForwardsMax > 0 && n > int64(srv.config.ForwardsMax) {
+					authConn.activeForwards.Add(-1)
 					srv.metrics.ForwardRejectionsTotal.Add(1)
 					slog.Debug("rejecting forwarded-streamlocal channel, per-connection limit reached", "limit", srv.config.ForwardsMax)
 					_ = newChannel.Reject(ssh.ResourceShortage, "too many concurrent forwards")
 					continue
 				}
 				go func() {
-					defer forwardCount.Add(-1)
+					defer func() {
+						authConn.activeForwards.Add(-1)
+						srv.closeDrainedConnIfIdle(tcpConn, authConn)
+					}()
 					if err := srv.handleForwardedStreamLocal(frontendConn, authConn.pubKeyOpts, newChannel); err != nil {
 						slog.Error("forwarded-streamlocal error", "error", err)
 					}
@@ -1536,6 +1656,82 @@ func (srv *Server) authorizePublicKey(authReq authRequest) authDecision {
 	return decision
 }
 
+// reloadAuthorizedKeysFile parses the authorized keys file and atomically swaps
+// the active rules on success. On failure the previous rules remain active and
+// the reload state is marked as failed until the next successful reload.
+func (srv *Server) reloadAuthorizedKeysFile(path string) {
+	authKeysDB, err := srv.newAuthorizedKeysDB(path)
+	if err != nil {
+		srv.metrics.AuthorizedKeysReloadsErrorTotal.Add(1)
+		srv.metrics.AuthorizedKeysLastReloadSuccess.Store(false)
+		srv.authKeysReloadErr.Store(err.Error())
+		slog.Error("error reloading authorized keys file, keeping previous rules", "error", err)
+		return
+	}
+
+	srv.authKeysMu.Lock()
+	srv.authKeysDB = authKeysDB
+	version := srv.metrics.AuthorizedKeysRulesVersion.Add(1)
+	srv.authKeysMu.Unlock()
+
+	srv.metrics.AuthorizedKeysReloadsSuccessTotal.Add(1)
+	srv.metrics.AuthorizedKeysLastReloadSuccess.Store(true)
+	srv.metrics.AuthorizedKeysLastReloadTime.Store(time.Now().Unix())
+	srv.authKeysReloadErr.Store("")
+	slog.Debug("reloaded authorized keys file", "file", path, "version", version)
+
+	srv.revalidateActiveConnections()
+}
+
+// reloadKnownHostsFile parses the known hosts file and atomically swaps the
+// active rules on success. On failure the previous rules remain active and
+// the reload state is marked as failed until the next successful reload.
+func (srv *Server) reloadKnownHostsFile(path string) {
+	hostKeysDB, err := srv.newHostKeysDB(path)
+	if err != nil {
+		srv.metrics.KnownHostsReloadsErrorTotal.Add(1)
+		srv.metrics.KnownHostsLastReloadSuccess.Store(false)
+		srv.hostKeysReloadErr.Store(err.Error())
+		slog.Error("error reloading known hosts file, keeping previous rules", "error", err)
+		return
+	}
+
+	srv.hostKeysMu.Lock()
+	srv.hostKeysDB = hostKeysDB
+	version := srv.metrics.KnownHostsRulesVersion.Add(1)
+	srv.hostKeysMu.Unlock()
+
+	srv.metrics.KnownHostsReloadsSuccessTotal.Add(1)
+	srv.metrics.KnownHostsLastReloadSuccess.Store(true)
+	srv.metrics.KnownHostsLastReloadTime.Store(time.Now().Unix())
+	srv.hostKeysReloadErr.Store("")
+	slog.Debug("reloaded known hosts file", "file", path, "version", version)
+}
+
+// Ready reports whether the server is ready to serve traffic: the SSH
+// listener is up and neither rule file is in a degraded (stale) state.
+func (srv *Server) Ready() (bool, string) {
+	addr := srv.Address()
+	if addr == nil || addr.Port <= 0 {
+		return false, "ssh listener is not ready"
+	}
+
+	m := srv.metrics
+	if !m.AuthorizedKeysLastReloadSuccess.Load() {
+		errMsg, _ := srv.authKeysReloadErr.Load().(string)
+		return false, fmt.Sprintf("authorized_keys reload failed, stale rules version %d still active: %s",
+			m.AuthorizedKeysRulesVersion.Load(), errMsg)
+	}
+	if !m.KnownHostsLastReloadSuccess.Load() {
+		errMsg, _ := srv.hostKeysReloadErr.Load().(string)
+		return false, fmt.Sprintf("known_hosts reload failed, stale rules version %d still active: %s",
+			m.KnownHostsRulesVersion.Load(), errMsg)
+	}
+
+	return true, fmt.Sprintf("authorized_keys version %d, known_hosts version %d",
+		m.AuthorizedKeysRulesVersion.Load(), m.KnownHostsRulesVersion.Load())
+}
+
 func (srv *Server) revalidateActiveConnections() {
 	srv.connMap.Range(func(key, value any) bool {
 		authConn, ok := value.(*authConnection)
@@ -1553,20 +1749,65 @@ func (srv *Server) revalidateActiveConnections() {
 			return true
 		}
 
-		if _, loaded := srv.connMap.LoadAndDelete(key); loaded {
-			slog.Info("closing connection, no longer authorized",
-				"reason", string(decision.denyReason),
+		srv.drainConnection(conn, authConn, string(decision.denyReason))
+
+		return true
+	})
+}
+
+// drainConnection marks a connection as no longer authorized: new sessions and
+// forwarding channels are rejected from now on, in-flight sessions get the
+// configured grace period to finish, after which the connection is forcefully
+// closed. Connections with nothing in flight are closed immediately.
+func (srv *Server) drainConnection(conn net.Conn, authConn *authConnection, reason string) {
+	if !authConn.draining.CompareAndSwap(false, true) {
+		return
+	}
+
+	slog.Info("connection no longer authorized, draining",
+		"reason", reason,
+		"backend", authConn.user,
+		"remote_addr", authConn.remoteAddr,
+		"session_id", authConn.sessionID,
+		"fingerprint", authConn.pubKeyFingerprint,
+		"grace_period", srv.config.DrainGracePeriod,
+	)
+
+	srv.closeDrainedConnIfIdle(conn, authConn)
+
+	time.AfterFunc(srv.config.DrainGracePeriod, func() {
+		if _, loaded := srv.connMap.LoadAndDelete(conn); loaded {
+			srv.metrics.ConnectionsForceClosedTotal.Add(1)
+			slog.Info("drain grace period expired, force closing connection",
 				"backend", authConn.user,
 				"remote_addr", authConn.remoteAddr,
 				"session_id", authConn.sessionID,
 				"fingerprint", authConn.pubKeyFingerprint,
-				"comment", decision.denyComment,
 			)
 			_ = conn.Close()
 		}
-
-		return true
 	})
+}
+
+// closeDrainedConnIfIdle closes a draining connection once it has no sessions
+// or forwards in flight.
+func (srv *Server) closeDrainedConnIfIdle(conn net.Conn, authConn *authConnection) {
+	if !authConn.draining.Load() {
+		return
+	}
+	if authConn.activeSessions.Load() != 0 || authConn.activeForwards.Load() != 0 {
+		return
+	}
+	if _, loaded := srv.connMap.LoadAndDelete(conn); loaded {
+		srv.metrics.ConnectionsDrainedTotal.Add(1)
+		slog.Info("connection drained and closed",
+			"backend", authConn.user,
+			"remote_addr", authConn.remoteAddr,
+			"session_id", authConn.sessionID,
+			"fingerprint", authConn.pubKeyFingerprint,
+		)
+		_ = conn.Close()
+	}
 }
 
 func (srv *Server) revalidateActiveConnectionsWorker() {
@@ -1790,26 +2031,9 @@ func (srv *Server) fileWatcher() {
 					t = time.AfterFunc(math.MaxInt64, func() {
 						switch file {
 						case authorizedKeysFile:
-							authKeysDB, err := srv.newAuthorizedKeysDB(file)
-							if err != nil {
-								slog.Error("error reloading authorized keys file", "error", err)
-							} else {
-								srv.authKeysMu.Lock()
-								srv.authKeysDB = authKeysDB
-								srv.authKeysMu.Unlock()
-								srv.revalidateActiveConnections()
-								slog.Debug("reloaded authorized keys file", "file", file)
-							}
+							srv.reloadAuthorizedKeysFile(file)
 						case knownHostsFile:
-							hostKeysDB, err := srv.newHostKeysDB(file)
-							if err != nil {
-								slog.Error("error reloading known hosts file", "error", err)
-							} else {
-								srv.hostKeysMu.Lock()
-								srv.hostKeysDB = hostKeysDB
-								srv.hostKeysMu.Unlock()
-								slog.Debug("reloaded known hosts file", "file", file)
-							}
+							srv.reloadKnownHostsFile(file)
 						case bannerFile:
 							banner, err := srv.loadBanner(file)
 							if err != nil {

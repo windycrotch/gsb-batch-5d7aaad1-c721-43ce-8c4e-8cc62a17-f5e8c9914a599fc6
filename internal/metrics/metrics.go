@@ -47,6 +47,18 @@ type Metrics struct {
 	BackendErrorsUnknownHostTotal       atomic.Uint64
 	BackendErrorsMismatchedHostkeyTotal atomic.Uint64
 	BackendErrorsOtherTotal             atomic.Uint64
+	ConnectionsDrainedTotal             atomic.Uint64
+	ConnectionsForceClosedTotal         atomic.Uint64
+	AuthorizedKeysRulesVersion          atomic.Uint64
+	KnownHostsRulesVersion              atomic.Uint64
+	AuthorizedKeysLastReloadSuccess     atomic.Bool
+	KnownHostsLastReloadSuccess         atomic.Bool
+	AuthorizedKeysLastReloadTime        atomic.Int64
+	KnownHostsLastReloadTime            atomic.Int64
+	AuthorizedKeysReloadsSuccessTotal   atomic.Uint64
+	AuthorizedKeysReloadsErrorTotal     atomic.Uint64
+	KnownHostsReloadsSuccessTotal       atomic.Uint64
+	KnownHostsReloadsErrorTotal         atomic.Uint64
 }
 
 func NewMetrics() *Metrics {
@@ -280,4 +292,41 @@ func (m *Metrics) writeCardeaMetrics(ew *errWriter) {
 	ew.printf("cardea_backend_errors_total{reason=\"unknown_host\"} %d\n", m.BackendErrorsUnknownHostTotal.Load())
 	ew.printf("cardea_backend_errors_total{reason=\"mismatched_hostkey\"} %d\n", m.BackendErrorsMismatchedHostkeyTotal.Load())
 	ew.printf("cardea_backend_errors_total{reason=\"other\"} %d\n", m.BackendErrorsOtherTotal.Load())
+
+	ew.printf("# TYPE cardea_connections_drained_total counter\n")
+	ew.printf("# HELP cardea_connections_drained_total Total number of connections gracefully drained and closed after their authorization was revoked or during shutdown.\n")
+	ew.printf("cardea_connections_drained_total %d\n", m.ConnectionsDrainedTotal.Load())
+
+	ew.printf("# TYPE cardea_connections_force_closed_total counter\n")
+	ew.printf("# HELP cardea_connections_force_closed_total Total number of connections forcefully closed after the drain grace period expired.\n")
+	ew.printf("cardea_connections_force_closed_total %d\n", m.ConnectionsForceClosedTotal.Load())
+
+	ew.printf("# TYPE cardea_rules_version gauge\n")
+	ew.printf("# HELP cardea_rules_version Version of the currently active rules, incremented on each successful load.\n")
+	ew.printf("cardea_rules_version{file=\"authorized_keys\"} %d\n", m.AuthorizedKeysRulesVersion.Load())
+	ew.printf("cardea_rules_version{file=\"known_hosts\"} %d\n", m.KnownHostsRulesVersion.Load())
+
+	ew.printf("# TYPE cardea_rules_last_reload_success gauge\n")
+	ew.printf("# HELP cardea_rules_last_reload_success Whether the last reload attempt succeeded (1) or failed (0). On failure the previous rules remain active.\n")
+	ew.printf("cardea_rules_last_reload_success{file=\"authorized_keys\"} %d\n", boolToInt(m.AuthorizedKeysLastReloadSuccess.Load()))
+	ew.printf("cardea_rules_last_reload_success{file=\"known_hosts\"} %d\n", boolToInt(m.KnownHostsLastReloadSuccess.Load()))
+
+	ew.printf("# TYPE cardea_rules_last_reload_timestamp_seconds gauge\n")
+	ew.printf("# HELP cardea_rules_last_reload_timestamp_seconds Time of the last successful rules load since unix epoch in seconds.\n")
+	ew.printf("cardea_rules_last_reload_timestamp_seconds{file=\"authorized_keys\"} %d\n", m.AuthorizedKeysLastReloadTime.Load())
+	ew.printf("cardea_rules_last_reload_timestamp_seconds{file=\"known_hosts\"} %d\n", m.KnownHostsLastReloadTime.Load())
+
+	ew.printf("# TYPE cardea_rules_reloads_total counter\n")
+	ew.printf("# HELP cardea_rules_reloads_total Total number of rules reload attempts.\n")
+	ew.printf("cardea_rules_reloads_total{file=\"authorized_keys\",result=\"success\"} %d\n", m.AuthorizedKeysReloadsSuccessTotal.Load())
+	ew.printf("cardea_rules_reloads_total{file=\"authorized_keys\",result=\"error\"} %d\n", m.AuthorizedKeysReloadsErrorTotal.Load())
+	ew.printf("cardea_rules_reloads_total{file=\"known_hosts\",result=\"success\"} %d\n", m.KnownHostsReloadsSuccessTotal.Load())
+	ew.printf("cardea_rules_reloads_total{file=\"known_hosts\",result=\"error\"} %d\n", m.KnownHostsReloadsErrorTotal.Load())
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
