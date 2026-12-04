@@ -66,16 +66,24 @@ export interface components {
             id: string;
             title: string;
             status: components["schemas"]["TaskStatus"];
+            priority: components["schemas"]["TaskPriority"];
             /** Format: date-time */
             createdAt: string;
         };
         /** @enum {string} */
         TaskStatus: "todo" | "doing" | "done";
+        /**
+         * @description 紧急程度 low/normal/high；创建或旧数据缺少该字段时按 normal 处理
+         * @enum {string}
+         */
+        TaskPriority: "low" | "normal" | "high";
         CreateTask: {
             title: string;
+            priority?: components["schemas"]["TaskPriority"];
         };
         UpdateTask: {
-            status: components["schemas"]["TaskStatus"];
+            status?: components["schemas"]["TaskStatus"];
+            priority?: components["schemas"]["TaskPriority"];
         };
         Error: {
             code: string;

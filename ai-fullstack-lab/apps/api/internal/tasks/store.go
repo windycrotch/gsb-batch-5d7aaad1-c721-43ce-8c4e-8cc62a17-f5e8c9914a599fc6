@@ -16,7 +16,19 @@ import (
 	"example.com/ai-fullstack-lab/api/internal/api"
 )
 
-var ErrNotFound = errors.New("task not found")
+var (
+	ErrNotFound        = errors.New("task not found")
+	ErrInvalidStatus   = errors.New("invalid task status")
+	ErrInvalidPriority = errors.New("invalid task priority")
+)
+
+func validStatus(status api.TaskStatus) bool {
+	return status == api.Todo || status == api.Doing || status == api.Done
+}
+
+func validPriority(priority api.TaskPriority) bool {
+	return priority == api.Low || priority == api.Normal || priority == api.High
+}
 
 // Store 面向单个后端进程；更新先落盘，成功后再替换内存快照。
 type Store struct {
@@ -34,14 +46,30 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(data, &s.items); err != nil {
+	// 先按原始数组元素解析，以便区分“文件中没有 priority 键”（旧数据，迁移为 normal）
+	// 与“priority 键存在但值非法”（必须启动失败且不得改写原文件）。
+	var rawItems []json.RawMessage
+	if err = json.Unmarshal(data, &rawItems); err != nil {
 		return nil, err
 	}
-	if s.items == nil {
-		s.items = []api.Task{}
+	if rawItems == nil {
+		rawItems = []json.RawMessage{}
 	}
-	seen := make(map[string]bool, len(s.items))
-	for index, item := range s.items {
+	seen := make(map[string]bool, len(rawItems))
+	migrated := false
+	for index, raw := range rawItems {
+		var item api.Task
+		if err = json.Unmarshal(raw, &item); err != nil {
+			return nil, fmt.Errorf("stored task %d is invalid: %w", index, err)
+		}
+		var fields map[string]json.RawMessage
+		if err = json.Unmarshal(raw, &fields); err != nil {
+			return nil, fmt.Errorf("stored task %d is invalid: %w", index, err)
+		}
+		if _, hasPriority := fields["priority"]; !hasPriority {
+			item.Priority = api.Normal
+			migrated = true
+		}
 		field := ""
 		switch {
 		case strings.TrimSpace(item.Id) == "":
@@ -50,8 +78,10 @@ func Open(path string) (*Store, error) {
 			field = "duplicate id"
 		case strings.TrimSpace(item.Title) == "" || utf8.RuneCountInString(item.Title) > 120:
 			field = "title"
-		case item.Status != api.Todo && item.Status != api.Doing && item.Status != api.Done:
+		case !validStatus(item.Status):
 			field = "status"
+		case !validPriority(item.Priority):
+			field = "priority"
 		case item.CreatedAt.IsZero():
 			field = "createdAt"
 		}
@@ -59,6 +89,13 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("stored task %d has invalid %s", index, field)
 		}
 		seen[item.Id] = true
+		s.items = append(s.items, item)
+	}
+	// 所有条目校验通过后才把迁移结果原子写回；任何校验失败都在写入前返回，原文件保持不变。
+	if migrated {
+		if err = s.commit(s.items); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -100,26 +137,66 @@ func (s *Store) commit(items []api.Task) error {
 	return nil
 }
 
+// Create 以默认优先级 normal 创建任务，保留既有 Store 调用方式。
 func (s *Store) Create(title string) (api.Task, error) {
+	return s.CreateWithPriority(title, api.Normal)
+}
+
+func (s *Store) CreateWithPriority(title string, priority api.TaskPriority) (api.Task, error) {
+	if priority == "" {
+		priority = api.Normal
+	}
+	if !validPriority(priority) {
+		return api.Task{}, ErrInvalidPriority
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
 		return api.Task{}, err
 	}
-	task := api.Task{Id: hex.EncodeToString(id), Title: title, Status: api.Todo, CreatedAt: time.Now().UTC()}
+	task := api.Task{Id: hex.EncodeToString(id), Title: title, Status: api.Todo, Priority: priority, CreatedAt: time.Now().UTC()}
 	next := append(append([]api.Task{}, s.items...), task)
 	return task, s.commit(next)
 }
 
+// Patch 描述一次更新请求中实际给出的字段；nil 表示该字段本次保持不变。
+// 状态与优先级在同一次加锁的读-改-写中合并，并由同一次 commit 落盘，
+// 因此不会出现只落一半或两个字段来自不同版本的情况。
+type Patch struct {
+	Status   *api.TaskStatus
+	Priority *api.TaskPriority
+}
+
+// Update 仅更新状态并保留既有优先级，保留既有 Store 调用方式。
 func (s *Store) Update(id string, status api.TaskStatus) (api.Task, error) {
+	return s.UpdatePatch(id, Patch{Status: &status})
+}
+
+func (s *Store) UpdatePatch(id string, patch Patch) (api.Task, error) {
+	if patch.Status != nil && !validStatus(*patch.Status) {
+		return api.Task{}, ErrInvalidStatus
+	}
+	if patch.Priority != nil && !validPriority(*patch.Priority) {
+		return api.Task{}, ErrInvalidPriority
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := append([]api.Task{}, s.items...)
 	for index, item := range next {
 		if item.Id == id {
-			next[index].Status = status
-			return next[index], s.commit(next)
+			if patch.Status != nil {
+				next[index].Status = *patch.Status
+			}
+			if patch.Priority != nil {
+				next[index].Priority = *patch.Priority
+			}
+			// commit 成功（临时文件 rename 完成）后才替换 s.items；
+			// 失败时 next 与内存快照、磁盘文件都保持原样。
+			if err := s.commit(next); err != nil {
+				return api.Task{}, err
+			}
+			return next[index], nil
 		}
 	}
 	return api.Task{}, ErrNotFound

@@ -76,7 +76,7 @@ func TestLifecycleAndPersistence(t *testing.T) {
 	if err := json.Unmarshal(created.Body.Bytes(), &task); err != nil {
 		t.Fatal(err)
 	}
-	if task.Id == "" || task.Status != api.Todo {
+	if task.Id == "" || task.Status != api.Todo || task.Priority != api.Normal {
 		t.Fatalf("unexpected task: %+v", task)
 	}
 	path := "/api/v1/tasks/" + task.Id
@@ -85,7 +85,7 @@ func TestLifecycleAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reopened.List()) != 1 || reopened.List()[0].Status != api.Done {
+	if len(reopened.List()) != 1 || reopened.List()[0].Status != api.Done || reopened.List()[0].Priority != api.Normal {
 		t.Fatal("data lost on reopen")
 	}
 	call(t, handler, "DELETE", path, "", 204)

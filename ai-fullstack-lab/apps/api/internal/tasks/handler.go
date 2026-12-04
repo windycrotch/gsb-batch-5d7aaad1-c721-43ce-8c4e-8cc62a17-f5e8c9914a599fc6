@@ -31,7 +31,14 @@ func (s *service) CreateTask(_ context.Context, req api.CreateTaskRequestObject)
 	if title == "" || utf8.RuneCountInString(title) > 120 {
 		return api.CreateTask400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse{Code: "bad_request", Message: "标题需要 1–120 个字符"}}, nil
 	}
-	task, err := s.store.Create(title)
+	priority := api.Normal
+	if req.Body.Priority != nil {
+		priority = *req.Body.Priority
+	}
+	task, err := s.store.CreateWithPriority(title, priority)
+	if errors.Is(err, ErrInvalidPriority) {
+		return api.CreateTask400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse{Code: "bad_request", Message: "优先级必须是 low、normal 或 high"}}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -41,11 +48,19 @@ func (s *service) UpdateTask(_ context.Context, req api.UpdateTaskRequestObject)
 	if req.Body == nil {
 		return nil, errors.New("missing validated body")
 	}
-	task, err := s.store.Update(req.Id, req.Body.Status)
-	if errors.Is(err, ErrNotFound) {
-		return api.UpdateTask404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse{Code: "not_found", Message: "任务不存在"}}, nil
+	// 契约已用 minProperties: 1 拒绝空对象；这里保留防御性校验，覆盖不经校验中间件的直接调用。
+	if req.Body.Status == nil && req.Body.Priority == nil {
+		return api.UpdateTask400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse{Code: "bad_request", Message: "至少需要提供 status 或 priority"}}, nil
 	}
-	if err != nil {
+	task, err := s.store.UpdatePatch(req.Id, Patch{Status: req.Body.Status, Priority: req.Body.Priority})
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return api.UpdateTask404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse{Code: "not_found", Message: "任务不存在"}}, nil
+	case errors.Is(err, ErrInvalidStatus):
+		return api.UpdateTask400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse{Code: "bad_request", Message: "状态必须是 todo、doing 或 done"}}, nil
+	case errors.Is(err, ErrInvalidPriority):
+		return api.UpdateTask400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse{Code: "bad_request", Message: "优先级必须是 low、normal 或 high"}}, nil
+	case err != nil:
 		return nil, err
 	}
 	return api.UpdateTask200JSONResponse(task), nil

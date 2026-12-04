@@ -28,6 +28,13 @@ const (
 	Ok HealthStatus = "ok"
 )
 
+// Defines values for TaskPriority.
+const (
+	High   TaskPriority = "high"
+	Low    TaskPriority = "low"
+	Normal TaskPriority = "normal"
+)
+
 // Defines values for TaskStatus.
 const (
 	Doing TaskStatus = "doing"
@@ -37,7 +44,9 @@ const (
 
 // CreateTask defines model for CreateTask.
 type CreateTask struct {
-	Title string `json:"title"`
+	// Priority 紧急程度 low/normal/high；创建或旧数据缺少该字段时按 normal 处理
+	Priority *TaskPriority `json:"priority,omitempty"`
+	Title    string        `json:"title"`
 }
 
 // Error defines model for Error.
@@ -56,18 +65,26 @@ type HealthStatus string
 
 // Task defines model for Task.
 type Task struct {
-	CreatedAt time.Time  `json:"createdAt"`
-	Id        string     `json:"id"`
-	Status    TaskStatus `json:"status"`
-	Title     string     `json:"title"`
+	CreatedAt time.Time `json:"createdAt"`
+	Id        string    `json:"id"`
+
+	// Priority 紧急程度 low/normal/high；创建或旧数据缺少该字段时按 normal 处理
+	Priority TaskPriority `json:"priority"`
+	Status   TaskStatus   `json:"status"`
+	Title    string       `json:"title"`
 }
+
+// TaskPriority 紧急程度 low/normal/high；创建或旧数据缺少该字段时按 normal 处理
+type TaskPriority string
 
 // TaskStatus defines model for TaskStatus.
 type TaskStatus string
 
 // UpdateTask defines model for UpdateTask.
 type UpdateTask struct {
-	Status TaskStatus `json:"status"`
+	// Priority 紧急程度 low/normal/high；创建或旧数据缺少该字段时按 normal 处理
+	Priority *TaskPriority `json:"priority,omitempty"`
+	Status   *TaskStatus   `json:"status,omitempty"`
 }
 
 // BadRequest defines model for BadRequest.
@@ -675,20 +692,22 @@ func (sh *strictHandler) UpdateTask(w http.ResponseWriter, r *http.Request, id s
 // Base64 encoded, gzipped, json marshaled Swagger object
 var swaggerSpec = []string{
 
-	"H4sIAAAAAAAC/7xWUUsrRxT+K3Lax2k2Ufuyb9rWVpAitX0SH6Y7J8no7sw6MyuVsC+Fggg+ldYWfVCw",
-	"IIWCFqHlBu6vcXO9/+Iys3GzSTbe3NzoU2Z35pzvnO/75mw6EMgolgKF0eB3QKGOpdDoHlYp+w73E9TG",
-	"PgVSGBRuSeM45AE1XApvV0th3+mgjRG1q08VNsGHT7xBai/f1d5XSkkFaZoSYKgDxWObBHzonV70fjt6",
-	"eP1r9stfkBJYFwaVoGEe8Ozw2T9/ZD9fZ1e3D3cO/ltp1mQi2PMj33e72fHl/f8ntoTza7An+kE25xcK",
-	"qcHvqd5z+IxxG0fDTSVjVIZbpZo01EggLr3qgOEmRLuI6E8bKFqmDX5jsU4g4qJ4JmAOYwQftFFctBy4",
-	"wv2EK2Tgb/eT7BTH5I+7GBhLUKHLMGogmQMdSUsgQq1pq2pvBNJlGJyvwv4GaWjLHwXXhprErVAkkU0m",
-	"90oJJgD2o6qAZqA9cHqxFWeXplQRNeADowY/MzyynY1Rw1klY4NunvKVLXErP5mS+YjOGTxmKqogpcYm",
-	"MbU1Rr+RTAIBJi2M/RVYoQeBH2I2m8k/nKNpxbcHuWjK0lWClRYKs7CWhKE2NNhbsHn1wsrmOhA4QKXz",
-	"C92o1Wt125WMUdCYgw9LtXptCQjE1LRdtR6NuXfQ8NqFk1voHGObc+NlnYEPX6Ppe50MT+bFen1uk6mP",
-	"UDWTz0+y48vs5vZN92+7n5KicGNbn1j3BtfGkfOxdXOD0VTyOvPnClKl6OHkSZsdnT5cXuf7sdQV1ZdG",
-	"bm4W1GZVssO5MV4CSIcNaVSC6RhnjbkhDzBHPn///ZsdnWXdV5bH5VykqjxFYV7pv0FK4PNpQoY/6RV+",
-	"8jqcpTYPwxANjivzpXtfKDNE0nIeONbVxds/r/Kult9fYvHZn7kne8kVjdCg0uBvd4DbSuzFBwKCRtah",
-	"bsAOi05KAj49q3fcGAna4+yUpujz+LYEMJVv6y/h297ZXe/3mxl9+0KmcP/pUB08eiJRIfjgQbqTvgsA",
-	"AP//RJOELoELAAA=",
+	"H4sIAAAAAAAC/7xWXW8bRRT9K9aFxyFrt+Fl31KgEKlCER9PVR6G3Rt7mt2Z7cx1SmSthBCgUIgEQq1B",
+	"6UMjJTRCaklR+FBS8Wu66/DEX0Az66zX8ZqE4OTJ3pm555y598yd6UGg4kRJlGTA74FGkyhp0H3c4OF7",
+	"eLeLhuxXoCShdH95kkQi4CSU9O4YJe2YCToYc/vvVY0r4MMr3gjaK2aN95bWSkOapgxCNIEWiQUBH/L+",
+	"4/zBxvGf32Wf70LKYFESasmjIuDS6bOn32ef7mU7z48PHP27im6qrgwvn/nl0VF2f/vlH5tWwqM9sCuG",
+	"QRbzDY2c8ANuVh1/GAobx6MlrRLUJGylVnhkkEFSGepBooXSgtbPEmahl07WpgxIUIQ2KOYf30LZpg74",
+	"rWtNBrGQ5TcDWk8QfDCkhWw70RrvdoXGEPzbQ5Dlcpn66A4GZOHLeo6rDVToSE/BMojRGN6umztF6RBG",
+	"6+u430EeUWeS3BCnrvuHshtbMLVaAZhCOIyqI7pAuQJX53DB2WxF6ZgT+BBywtdIxAglyyg1IqzN2EUL",
+	"P8rCWVHvFytnZRYRwglSqaKyDVbJzbRkL1X2PH68BgdP8k92B3tfZYc/NiJ1z5M2t5HXEe3O3y+2so2t",
+	"7Ogw33iY95/kD/bzzWeDF4fZ/rfHP+9mT/v5s1/z/m/51182iqhGtvPZ4JsvgJVGidQ9YFDMAgOLWuMc",
+	"BpW0VWxGKlTAIFR2lf2VWBv9YRKetwnEQlZHW7NqC//dHelEreyQkCvK2bZwDiy0UVLjZjeKDPFgtWER",
+	"TGNhaREYrKE2RRVbc825ppWhEpQ8EeDD9bnm3HXrE04dp8vjifDWWl6nPOVtdKfJbt+17MUQfHgbadgH",
+	"2Phtd63ZnFm3HzLU3XOPNrP729n+88HRT3Y+ZaVwslufqvuWMOSS8391C8L4XIWEUQW51nx9+u2VbfSP",
+	"t/eK+USZGvWVa6w4/GjohgrXZ5bxCkE63mBIdzGdyFlrZswjzlNPit9/KbqLzeN8szkNpxTmVd5bKYPX",
+	"zxMy/kyq8ZPXE2FatMUICScr86YbLyszlqT5yX7qdvX4rx92il3Nny2xfEpdeE/2kGseI6E24N/ugbBK",
+	"7MEHBpLHCH5xiYwXnVUK+O/30bJloKAzmZ1K570c31YIzuXb5lX4Nt86yB/uX9C3V2QKK9ygXjvxRFdH",
+	"4IMH6XL6zwC0GpqB1QwAAA==",
 }
 
 // GetSwagger returns the content of the embedded swagger specification file

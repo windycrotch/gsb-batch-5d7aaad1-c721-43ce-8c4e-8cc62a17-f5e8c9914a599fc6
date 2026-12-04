@@ -20,6 +20,41 @@ test("通过 Next.js 代理完成任务全生命周期，并在刷新后保留",
   expect(await invalid.json()).toMatchObject({ code: "bad_request" });
 });
 
+test("创建时选择优先级，卡片显示中文并可独立修改，刷新后保留", async ({ page, request }) => {
+  const title = `优先级联调 ${Date.now()}`;
+  await page.goto("/");
+  await page.getByLabel("任务标题").fill(title);
+  await page.getByLabel("任务优先级").selectOption("high");
+  await page.getByRole("button", { name: "添加任务" }).click();
+  const card = page.getByRole("article").filter({ hasText: title });
+  await expect(card).toBeVisible();
+  await expect(card.locator(".priority-badge")).toHaveText("高");
+  await expect(page.getByLabel(`${title} 优先级`)).toHaveValue("high");
+
+  // 只改状态，优先级保持 high，两字段互不覆盖。
+  await page.getByLabel(`${title} 状态`).selectOption("doing");
+  await expect(page.getByRole("region", { name: "进行中", exact: true }).getByText(title)).toBeVisible();
+  await expect(card.locator(".priority-badge")).toHaveText("高");
+  await expect(page.getByLabel(`${title} 优先级`)).toHaveValue("high");
+
+  // 只改优先级为 low，状态保持 doing。
+  await page.getByLabel(`${title} 优先级`).selectOption("low");
+  await expect(card.locator(".priority-badge")).toHaveText("低");
+  await expect(page.getByLabel(`${title} 状态`)).toHaveValue("doing");
+
+  // 刷新后两个字段都保留。
+  await page.reload();
+  await expect(page.getByLabel(`${title} 优先级`)).toHaveValue("low");
+  await expect(page.getByLabel(`${title} 状态`)).toHaveValue("doing");
+  await expect(card.locator(".priority-badge")).toHaveText("低");
+
+  const persisted: { id: string; priority: string; status: string }[] = await (await request.get("/api/v1/tasks")).json();
+  expect(persisted.find(task => task.title === title)).toMatchObject({ priority: "low", status: "doing" });
+
+  await page.getByRole("button", { name: `删除 ${title}` }).click();
+  await expect(card).toHaveCount(0);
+});
+
 test("API 不可用时向用户显示错误", async ({ page }) => {
   await page.route("**/api/v1/tasks", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "unavailable", message: "Unavailable" }) }));
   await page.goto("/");

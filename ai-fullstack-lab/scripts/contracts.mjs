@@ -7,7 +7,15 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const check = process.argv[2] === "check";
 const temp = mkdtempSync(join(tmpdir(), "lab-contracts-"));
 function run(command, args, cwd = root) {
-  const result = spawnSync(command, args, { cwd, stdio: "inherit" });
+  let resolvedCommand = command;
+  let resolvedArgs = args;
+  // Windows 下 node_modules/.bin 里的无扩展名 shell 垫片无法被 spawnSync 直接执行，
+  // 改为用当前 Node 直接运行 openapi-typescript 的 CLI 入口；Linux/macOS 行为不变。
+  if (process.platform === "win32" && /[\\/]node_modules[\\/]\.bin[\\/]openapi-typescript$/.test(command)) {
+    resolvedCommand = process.execPath;
+    resolvedArgs = [resolve(root, "node_modules/openapi-typescript/bin/cli.js"), ...args];
+  }
+  const result = spawnSync(resolvedCommand, resolvedArgs, { cwd, stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} failed: ${result.status}`);
 }

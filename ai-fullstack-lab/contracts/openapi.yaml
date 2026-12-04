@@ -96,7 +96,7 @@ components:
     Task:
       type: object
       additionalProperties: false
-      required: [id, title, status, createdAt]
+      required: [id, title, status, priority, createdAt]
       properties:
         id:
           type: string
@@ -106,12 +106,18 @@ components:
           maxLength: 120
         status:
           $ref: '#/components/schemas/TaskStatus'
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
         createdAt:
           type: string
           format: date-time
     TaskStatus:
       type: string
       enum: [todo, doing, done]
+    TaskPriority:
+      type: string
+      description: 紧急程度 low/normal/high；创建或旧数据缺少该字段时按 normal 处理
+      enum: [low, normal, high]
     CreateTask:
       type: object
       additionalProperties: false
@@ -121,13 +127,17 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
     UpdateTask:
       type: object
       additionalProperties: false
-      required: [status]
+      minProperties: 1
       properties:
         status:
           $ref: '#/components/schemas/TaskStatus'
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
     Error:
       type: object
       required: [code, message]

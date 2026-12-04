@@ -13,7 +13,7 @@ import (
 )
 
 func TestOpenRejectsInvalidStoredTasks(t *testing.T) {
-	valid := api.Task{Id: "legacy-task", Title: "历史任务", Status: api.Todo, CreatedAt: time.Now().UTC()}
+	valid := api.Task{Id: "legacy-task", Title: "历史任务", Status: api.Todo, Priority: api.Normal, CreatedAt: time.Now().UTC()}
 	cases := []struct {
 		name string
 		edit func(*api.Task)
@@ -22,6 +22,7 @@ func TestOpenRejectsInvalidStoredTasks(t *testing.T) {
 		{"blank_title", func(task *api.Task) { task.Title = "  " }},
 		{"long_title", func(task *api.Task) { task.Title = strings.Repeat("中", 121) }},
 		{"invalid_status", func(task *api.Task) { task.Status = "unknown" }},
+		{"invalid_priority", func(task *api.Task) { task.Priority = "urgent" }},
 		{"missing_creation_time", func(task *api.Task) { task.CreatedAt = time.Time{} }},
 	}
 	for _, tc := range cases {
