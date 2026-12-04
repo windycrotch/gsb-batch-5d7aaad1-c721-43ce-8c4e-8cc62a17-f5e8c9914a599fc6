@@ -23,27 +23,21 @@ type scanSummary struct {
 }
 
 func Scan(ctx context.Context, cfg *engine.Config, runDir string, p Provider) error {
-	state, err := engine.LoadState(runDir)
+	var bySeverity map[string]int
+	rec, err := engine.RunPhase(ctx, runDir, engine.PhaseScan, engine.PhaseOptions{Script: "scan"},
+		func(ctx context.Context, env *engine.PhaseEnv) error {
+			cfg.Sink().PhaseHeader("Scan")
+			severity, scanErr := runScan(ctx, cfg, env.RunDir(), env.State(), p, env.Timer(), env.Writer())
+			if scanErr != nil {
+				return scanErr
+			}
+			bySeverity = severity
+			return nil
+		})
 	if err != nil {
 		return err
 	}
-	if err := state.CheckPhase(engine.PhaseScan); err != nil {
-		return err
-	}
 	out := cfg.Sink()
-	out.PhaseHeader("Scan")
-
-	timer := engine.StartPhaseTimer(engine.PhaseScan, "scan")
-	bySeverity, scanErr := runScan(ctx, cfg, runDir, state, p, timer)
-
-	rec := timer.Stop(scanErr)
-	state.RecordPhase(rec)
-	if err := state.Save(runDir); err != nil {
-		return err
-	}
-	if scanErr != nil {
-		return scanErr
-	}
 	out.Outcome("Scan complete", []ui.Count{
 		{Label: "findings", N: rec.OutputFiles},
 		{Label: "degraded", N: len(rec.Errors)},
@@ -65,9 +59,9 @@ func ScopeRules(rules []Rule, kinds []string, scope engine.RuleScope) []Rule {
 	return rules
 }
 
-func runScan(ctx context.Context, cfg *engine.Config, runDir string, state *engine.State, p Provider, timer *engine.PhaseTimer) (map[string]int, error) {
+func runScan(ctx context.Context, cfg *engine.Config, runDir string, state *engine.State, p Provider,
+	timer *engine.PhaseTimer, cp engine.CurrentPhase) (map[string]int, error) {
 	prior := engine.PriorPhase{RunDir: runDir}
-	cp := engine.CurrentPhase{RunDir: runDir}
 	org := state.Org
 	onError := func(e error) { timer.Errors = append(timer.Errors, e.Error()) }
 
@@ -95,14 +89,9 @@ func runScan(ctx context.Context, cfg *engine.Config, runDir string, state *engi
 		subjectsByKind[kind] = subs
 	}
 
-	// Clearing output only after every fatal input check has passed keeps a scan that
-	// aborts from destroying the previous run's findings and graph.
-	if err := os.RemoveAll(filepath.Join(runDir, engine.DirScan)); err != nil {
-		return nil, fmt.Errorf("clear %s: %w", engine.DirScan, err)
-	}
-	if err := engine.ClearStale(runDir, state, engine.PhaseScan); err != nil {
-		return nil, fmt.Errorf("clear stale phases: %w", err)
-	}
+	// Output replacement and downstream invalidation happen in RunPhase's commit
+	// step once this work returns nil, so an abort here leaves the previous
+	// committed scan and graph directories untouched.
 
 	// One line naming the breadth of detection applied: a scan that shows nothing
 	// between "Scan" and its findings reads as if it did nothing.

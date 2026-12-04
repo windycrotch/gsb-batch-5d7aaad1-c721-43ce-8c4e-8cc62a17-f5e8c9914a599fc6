@@ -16,16 +16,8 @@ import (
 	"github.com/praetorian-inc/trajan/internal/engine"
 )
 
-func normalizeEntities(ctx context.Context, runDir string, onError func(error)) error {
-	prior := engine.PriorPhase{RunDir: runDir}
-	cp := engine.CurrentPhase{RunDir: runDir}
-
-	st, err := engine.LoadState(runDir)
-	if err != nil {
-		return fmt.Errorf("load run state: %w", err)
-	}
-	org := st.Org
-
+func normalizeEntities(ctx context.Context, prior engine.PriorPhase, cp engine.CurrentPhase,
+	org string, onError func(error)) error {
 	var rulesets []RulesetFact
 	stages := []struct {
 		name string

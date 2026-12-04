@@ -22,6 +22,12 @@ import (
 func Build[L ~string, T ~string](ctx context.Context, cfg *engine.Config, runDir string,
 	p Provider[L, T], targets map[string]Target) error {
 
+	lock, err := engine.AcquireRunLock(ctx, runDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+
 	state, err := engine.LoadState(runDir)
 	if err != nil {
 		return err

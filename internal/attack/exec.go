@@ -219,6 +219,11 @@ func Run(ctx context.Context, cfg *engine.Config, p *Plan, opts RunOptions) (*Ru
 	if err != nil {
 		return nil, err
 	}
+	lock, err := engine.AcquireRunLock(ctx, runDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lock.Release() }()
 	planDir := filepath.Join(runDir, engine.AttackDir(p.ID))
 	if err := os.MkdirAll(planDir, 0o755); err != nil {
 		return nil, err

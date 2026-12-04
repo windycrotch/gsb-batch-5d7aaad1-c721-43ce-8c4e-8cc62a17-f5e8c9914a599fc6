@@ -16,51 +16,40 @@ import (
 )
 
 func Normalize(ctx context.Context, cfg *engine.Config, runDir string) error {
-	state, err := engine.LoadState(runDir)
+	out := cfg.Sink()
+	var jobs []JobFact
+
+	rec, err := engine.RunPhase(ctx, runDir, engine.PhaseNormalize, engine.PhaseOptions{Script: "normalize"},
+		func(ctx context.Context, env *engine.PhaseEnv) error {
+			org := env.State().Org
+			if org == "" {
+				return fmt.Errorf("org not set in %s; run collect first", engine.RunMeta())
+			}
+			out.PhaseHeader("Normalize")
+
+			timer := env.Timer()
+			prior := engine.PriorPhase{RunDir: runDir}
+			cp := env.Writer()
+
+			var normErr error
+			jobs, normErr = normalizeJobs(ctx, prior, cp, org, timer)
+			if normErr == nil {
+				out.Row(ui.RowLine{Seq: 1, Total: 3, Label: "jobs", Status: "ok"})
+				normErr = normalizeEntities(ctx, prior, cp, org, func(err error) {
+					timer.Errors = append(timer.Errors, err.Error())
+				})
+			}
+			if normErr == nil {
+				out.Row(ui.RowLine{Seq: 2, Total: 3, Label: "entities", Status: "ok"})
+				normErr = correlate(ctx, prior, cp, jobs)
+			}
+			if normErr == nil {
+				out.Row(ui.RowLine{Seq: 3, Total: 3, Label: "correlate", Status: "ok"})
+			}
+			return normErr
+		})
 	if err != nil {
 		return err
-	}
-	if err := state.CheckPhase(engine.PhaseNormalize); err != nil {
-		return err
-	}
-	if err := engine.ClearStale(runDir, state, engine.PhaseNormalize); err != nil {
-		return err
-	}
-
-	org := state.Org
-	if org == "" {
-		return fmt.Errorf("org not set in %s; run collect first", engine.RunMeta())
-	}
-
-	out := cfg.Sink()
-	out.PhaseHeader("Normalize")
-
-	timer := engine.StartPhaseTimer(engine.PhaseNormalize, "normalize")
-	prior := engine.PriorPhase{RunDir: runDir}
-	cp := engine.CurrentPhase{RunDir: runDir}
-
-	jobs, normErr := normalizeJobs(ctx, prior, cp, org, timer)
-	if normErr == nil {
-		out.Row(ui.RowLine{Seq: 1, Total: 3, Label: "jobs", Status: "ok"})
-		normErr = normalizeEntities(ctx, runDir, func(err error) {
-			timer.Errors = append(timer.Errors, err.Error())
-		})
-	}
-	if normErr == nil {
-		out.Row(ui.RowLine{Seq: 2, Total: 3, Label: "entities", Status: "ok"})
-		normErr = correlate(ctx, prior, cp, jobs)
-	}
-	if normErr == nil {
-		out.Row(ui.RowLine{Seq: 3, Total: 3, Label: "correlate", Status: "ok"})
-	}
-
-	rec := timer.Stop(normErr)
-	state.RecordPhase(rec)
-	if err := state.Save(runDir); err != nil {
-		return err
-	}
-	if normErr != nil {
-		return normErr
 	}
 	out.Outcome("Normalize complete", []ui.Count{
 		{Label: "jobs", N: len(jobs)},

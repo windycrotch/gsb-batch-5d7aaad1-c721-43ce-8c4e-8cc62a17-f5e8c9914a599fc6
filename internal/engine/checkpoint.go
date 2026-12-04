@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/praetorian-inc/trajan/pkg/finding"
 )
@@ -33,6 +34,38 @@ func WriteJSON(absPath string, v any) error {
 	}
 	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	return os.WriteFile(absPath, b, 0o644)
+}
+
+// atomicWriteSeq keeps temp names unique across concurrent saves in one process;
+// RunPhase also serializes saves per run directory, but other state writers
+// (e.g. attack ledgers) may save concurrently.
+var atomicWriteSeq atomic.Int64
+
+// WriteJSONAtomic writes v to a temp file in the same directory and renames it
+// over absPath, so a crash or cancellation mid-write never leaves a truncated
+// _meta.json that the next LoadState cannot parse. The bytes are identical to
+// WriteJSON (same encoder options, no trailing newline).
+func WriteJSONAtomic(absPath string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	tmp := fmt.Sprintf("%s.tmp-%d-%d", absPath, os.Getpid(), atomicWriteSeq.Add(1))
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, absPath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func ReadJSON(absPath string, v any) error {

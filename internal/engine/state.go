@@ -216,7 +216,7 @@ func LoadState(runDir string) (*State, error) {
 
 func (s *State) Save(runDir string) error {
 	s.Format = RunFormat
-	return WriteJSON(filepath.Join(runDir, "_meta.json"), s)
+	return WriteJSONAtomic(filepath.Join(runDir, "_meta.json"), s)
 }
 
 // Matches Python's datetime.now(timezone.utc).isoformat(): a "+00:00" offset (not

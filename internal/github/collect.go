@@ -43,39 +43,24 @@ func Collect(ctx context.Context, cfg *engine.Config, locator string) (string, e
 	gh := newRouter(NewClient(cfg.BaseURL, cfg.Token, cfg.Insecure), cfg.ForceREST, runDir)
 	defer closeRouter(gh)
 
-	state, err := engine.LoadState(runDir)
-	if err != nil {
-		return "", err
-	}
-	if err := state.CheckPhase(engine.PhaseCollect); err != nil {
-		return "", err
-	}
-	if err := engine.ClearStale(runDir, state, engine.PhaseCollect); err != nil {
-		return "", err
-	}
-	state.Platform = "gh"
-	state.Scope = scopeString(scope)
-	state.Org = scope.Org
-	state.SetInvocation(cfg.Invocation)
-	if state.StartedAt == "" {
-		state.StartedAt = engine.IsoformatUTC(timeNow())
-	}
-
 	out := cfg.Sink()
-	out.PhaseHeader("Collect")
-
-	timer := engine.StartPhaseTimer(engine.PhaseCollect, "collect")
-	cp := engine.CurrentPhase{RunDir: runDir}
-
-	collectErr := runCollect(ctx, cfg, gh, cp, scope, timer)
-
-	rec := timer.Stop(collectErr)
-	state.RecordPhase(rec)
-	if err := state.Save(runDir); err != nil {
-		return runDir, err
-	}
-	if collectErr != nil {
-		return runDir, collectErr
+	rec, runErr := engine.RunPhase(ctx, runDir, engine.PhaseCollect, engine.PhaseOptions{
+		Script: "collect",
+		Prepare: func(state *engine.State) {
+			state.Platform = "gh"
+			state.Scope = scopeString(scope)
+			state.Org = scope.Org
+			state.SetInvocation(cfg.Invocation)
+			if state.StartedAt == "" {
+				state.StartedAt = engine.IsoformatUTC(timeNow())
+			}
+		},
+	}, func(ctx context.Context, env *engine.PhaseEnv) error {
+		out.PhaseHeader("Collect")
+		return runCollect(ctx, cfg, gh, env.Writer(), scope, env.Timer())
+	})
+	if runErr != nil {
+		return runDir, runErr
 	}
 	out.Outcome("Collect complete", []ui.Count{
 		{Label: "repos", N: rec.InputFiles},

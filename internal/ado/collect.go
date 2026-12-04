@@ -30,37 +30,24 @@ func Collect(ctx context.Context, cfg *engine.Config, locator string) (string, e
 	if err != nil {
 		return "", err
 	}
-	state, err := engine.LoadState(runDir)
-	if err != nil {
-		return "", err
-	}
-	if err := state.CheckPhase(engine.PhaseCollect); err != nil {
-		return "", err
-	}
-	if err := engine.ClearStale(runDir, state, engine.PhaseCollect); err != nil {
-		return "", err
-	}
-	state.Platform = "ado"
-	state.Scope = scopeString(scope)
-	state.Org = scope.Org
-	state.SetInvocation(cfg.Invocation)
-	if state.StartedAt == "" {
-		state.StartedAt = engine.IsoformatUTC(timeNow())
-	}
-
-	timer := engine.StartPhaseTimer(engine.PhaseCollect, "collect")
-	cp := engine.CurrentPhase{RunDir: runDir}
-
-	collectErr := runCollect(ctx, cfg, cl, cp, scope, timer)
-
-	timer.OutputFiles = countJSON(runDir)
-	rec := timer.Stop(collectErr)
-	state.RecordPhase(rec)
-	if err := state.Save(runDir); err != nil {
-		return runDir, err
-	}
-	if collectErr != nil {
-		return runDir, collectErr
+	rec, runErr := engine.RunPhase(ctx, runDir, engine.PhaseCollect, engine.PhaseOptions{
+		Script: "collect",
+		Prepare: func(state *engine.State) {
+			state.Platform = "ado"
+			state.Scope = scopeString(scope)
+			state.Org = scope.Org
+			state.SetInvocation(cfg.Invocation)
+			if state.StartedAt == "" {
+				state.StartedAt = engine.IsoformatUTC(timeNow())
+			}
+		},
+	}, func(ctx context.Context, env *engine.PhaseEnv) error {
+		collectErr := runCollect(ctx, cfg, cl, env.Writer(), scope, env.Timer())
+		env.Timer().OutputFiles = countJSON(env.StageRoot())
+		return collectErr
+	})
+	if runErr != nil {
+		return runDir, runErr
 	}
 	engine.PhaseDone(rec, cfg.Sink())
 	return runDir, nil

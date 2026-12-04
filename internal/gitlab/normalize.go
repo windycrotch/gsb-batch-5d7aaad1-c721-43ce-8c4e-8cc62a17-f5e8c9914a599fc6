@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/praetorian-inc/trajan/internal/engine"
 )
@@ -23,49 +21,33 @@ type projectMeta struct {
 // Per-item failures accumulate in timer.Errors; only IO or a contract violation
 // aborts the phase.
 func Normalize(ctx context.Context, cfg *engine.Config, runDir string) error {
-	state, err := engine.LoadState(runDir)
+	rec, err := engine.RunPhase(ctx, runDir, engine.PhaseNormalize, engine.PhaseOptions{Script: "normalize"},
+		func(ctx context.Context, env *engine.PhaseEnv) error {
+			org := env.State().Org
+			if org == "" {
+				return fmt.Errorf("org not set in %s; run collect first", engine.RunMeta())
+			}
+			cfg.Sink().PhaseHeader("Normalize")
+
+			timer := env.Timer()
+			prior := engine.PriorPhase{RunDir: runDir}
+			cp := env.Writer()
+			projs, err := projects(prior)
+			if err != nil {
+				return err
+			}
+
+			normErr := normalizeEntities(ctx, prior, cp, org, projs, timer)
+			if normErr == nil {
+				_, normErr = normalizeJobs(ctx, prior, cp, org, projs, timer)
+			}
+			if normErr == nil {
+				normErr = correlate(ctx, prior, cp, org, timer)
+			}
+			return normErr
+		})
 	if err != nil {
 		return err
-	}
-	if err := state.CheckPhase(engine.PhaseNormalize); err != nil {
-		return err
-	}
-	if err := engine.ClearStale(runDir, state, engine.PhaseNormalize); err != nil {
-		return err
-	}
-	// Clear this phase's own output so a re-run against shrunk input leaves no
-	// orphan records for correlate to read back.
-	if err := os.RemoveAll(filepath.Join(runDir, engine.DirNormalize)); err != nil {
-		return err
-	}
-	org := state.Org
-	if org == "" {
-		return fmt.Errorf("org not set in %s; run collect first", engine.RunMeta())
-	}
-
-	timer := engine.StartPhaseTimer(engine.PhaseNormalize, "normalize")
-	prior := engine.PriorPhase{RunDir: runDir}
-	cp := engine.CurrentPhase{RunDir: runDir}
-	projs, err := projects(prior)
-	if err != nil {
-		return err
-	}
-
-	normErr := normalizeEntities(ctx, prior, cp, org, projs, timer)
-	if normErr == nil {
-		_, normErr = normalizeJobs(ctx, prior, cp, org, projs, timer)
-	}
-	if normErr == nil {
-		normErr = correlate(ctx, prior, cp, org, timer)
-	}
-
-	rec := timer.Stop(normErr)
-	state.RecordPhase(rec)
-	if err := state.Save(runDir); err != nil {
-		return err
-	}
-	if normErr != nil {
-		return normErr
 	}
 	engine.PhaseDone(rec, cfg.Sink())
 	return nil

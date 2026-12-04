@@ -25,6 +25,12 @@ const pushBatch = 1000
 func Push[L ~string, T ~string](ctx context.Context, cfg *engine.Config, sc Schema[L, T],
 	runDir, neo4jURL, neo4jUser, neo4jPass string, reset bool) error {
 
+	lock, err := engine.AcquireRunLock(ctx, runDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+
 	state, err := engine.LoadState(runDir)
 	if err != nil {
 		return err
