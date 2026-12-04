@@ -70,6 +70,13 @@ ON keystore (user_id, p_key, status);
 CREATE INDEX IF NOT EXISTS keystore_user_pkey_skey_status_idx
 ON keystore (user_id, p_key, s_key, status);
 
+-- Hardening: each access/refresh credential key maps to exactly one session.
+CREATE UNIQUE INDEX IF NOT EXISTS keystore_p_key_unique_idx
+ON keystore (p_key);
+
+CREATE UNIQUE INDEX IF NOT EXISTS keystore_s_key_unique_idx
+ON keystore (s_key);
+
 -- Messages Table
 CREATE TABLE messages (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

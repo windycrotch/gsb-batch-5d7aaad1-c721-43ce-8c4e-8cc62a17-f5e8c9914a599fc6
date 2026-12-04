@@ -9,6 +9,7 @@ import (
 	"github.com/afteracademy/goserve/v2/micro"
 	"github.com/afteracademy/goserve/v2/network"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type controller struct {
@@ -80,7 +81,13 @@ func (c *controller) MountRoutes(group *gin.RouterGroup) {
 	group.POST("/signup/basic", c.signUpBasicHandler)
 	group.POST("/signin/basic", c.signInBasicHandler)
 	group.POST("/token/refresh", c.tokenRefreshHandler)
-	group.DELETE("/signout", c.Authentication(), c.signOutBasic)
+	// Sign-out resolves the stable session id (JWT "sid" == keystore.id)
+	// itself instead of going through the p_key-based authentication
+	// middleware. That keeps the revocation correct when a concurrent refresh
+	// has already rotated the p_key/s_key in place: the DELETE by the stable
+	// row id revokes the new session too, and repeated sign-out stays
+	// idempotent.
+	group.DELETE("/signout", c.signOutBasic)
 }
 
 func (c *controller) verifyApikeyHandler(ctx *gin.Context) {
@@ -132,14 +139,41 @@ func (c *controller) signInBasicHandler(ctx *gin.Context) {
 }
 
 func (c *controller) signOutBasic(ctx *gin.Context) {
-	keystore := c.MustGetKeystore(ctx)
+	authHeader := ctx.GetHeader(network.AuthorizationHeader)
+	accessToken := utils.ExtractBearerToken(authHeader)
+	if accessToken == "" {
+		network.SendUnauthorizedError(ctx, "permission denied: missing Authorization", nil)
+		return
+	}
 
-	err := c.service.SignOut(keystore)
+	// Strict verification: signature, issuer/audience and expiry must be
+	// valid. The session anchor is the stable "sid" claim rather than the
+	// rotating jti (p_key), which makes sign-out race-safe with refresh.
+	claims, err := c.service.VerifyToken(accessToken)
+	if err != nil || !c.service.ValidateClaims(claims) {
+		network.SendUnauthorizedError(ctx, "permission denied: invalid access token", err)
+		return
+	}
+
+	userID, err := uuid.Parse(claims.Subject)
 	if err != nil {
+		network.SendUnauthorizedError(ctx, "permission denied: invalid access claims subject", err)
+		return
+	}
+
+	sessionID, err := uuid.Parse(claims.SessionID)
+	if err != nil {
+		network.SendUnauthorizedError(ctx, "permission denied: invalid session claim", err)
+		return
+	}
+
+	if err := c.service.RevokeSession(ctx.Request.Context(), userID, sessionID); err != nil {
 		network.SendInternalServerError(ctx, "something went wrong", err)
 		return
 	}
 
+	// Idempotent success: the row may already have been removed by a repeated
+	// sign-out or by a concurrent refresh+sign-out race.
 	network.SendSuccessMsgResponse(ctx, "signout success")
 }
 
