@@ -1,6 +1,7 @@
 package confluence
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -39,8 +40,24 @@ type Handler struct {
 	// Alter metainfos returned from upload handler. For example to add trackers, nodes, comments etc.
 	ModifyUploadMetainfo func(mi *metainfo.MetaInfo)
 
+	// Uploads tracks the lifecycle of upload sessions keyed by info-hash. It
+	// is lazily initialized; embedders and tests may supply their own manager.
+	Uploads *UploadManager
+	// UploadHooks provides optional observability and fault-injection points
+	// for upload sessions. The zero value is ready to use; install hooks
+	// before serving requests.
+	UploadHooks UploadHookSet
+	// RemoveUploadArtifacts, if non-nil, is invoked when an upload session
+	// fails after its pieces have been published into the canonical piece
+	// storage (commit-phase failure). It must remove the canonical piece data
+	// for the info-hash. The private staging area is always removed and the
+	// metainfo is removed independently via the configured metainfo storage.
+	RemoveUploadArtifacts func(ctx context.Context, ih metainfo.Hash) error
+
 	mux         http.ServeMux
 	initOnce    sync.Once
+	uploadsOnce sync.Once
+	hooksMu     sync.RWMutex
 	torrentRefs refclose.RefPool
 }
 

@@ -317,6 +317,17 @@ func mainErr(ctx context.Context) error {
 			}
 		},
 		Storage: storage.NewClient(clientStorageImpl),
+		// An upload session that fails after its batch was published into the
+		// canonical piece storage must not leave partial pieces behind. Reuse
+		// the same info-hash-scoped cleanup that torrent drops use: it removes
+		// <fileDir>/<infohash> for the file storage and is a no-op for the
+		// sqlite/resource backends whose drop callbacks do not remove by
+		// infohash. The private staging area and the metainfo are cleaned by
+		// the session itself.
+		RemoveUploadArtifacts: func(_ context.Context, ih metainfo.Hash) error {
+			onTorrentDrop(ih)
+			return nil
+		},
 	}
 	if flags.ExpireTorrents {
 		ch.OnTorrentGrace = func(t *torrent.Torrent) {

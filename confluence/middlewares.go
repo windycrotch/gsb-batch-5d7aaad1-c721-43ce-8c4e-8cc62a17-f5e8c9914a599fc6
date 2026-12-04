@@ -86,6 +86,19 @@ func (me *Handler) withTorrentContext(h func(w http.ResponseWriter, r *request),
 			http.Error(w, fmt.Errorf("error determining requested infohash: %w", err).Error(), http.StatusBadRequest)
 			return
 		}
+		// An upload session for this infohash is still active: its pieces and
+		// metainfo have not been published atomically yet. Never let read
+		// routes observe a partial upload; callers get an explicit not-ready
+		// response instead of incomplete bytes. A committed session falls
+		// through to the normal read path, which serves the complete,
+		// consistent upload exactly like any other torrent; a failed/canceled
+		// session is deregistered and its artifacts removed, so this gate is
+		// open again and the usual unknown-info semantics apply.
+		if me.uploadReadBlocked(ih) {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, fmt.Sprintf("upload for infohash %s is not complete yet", ih.HexString()), uploadNotReadyStatus)
+			return
+		}
 		t, new, release := me.GetTorrent(ih)
 		defer release()
 		if new {
