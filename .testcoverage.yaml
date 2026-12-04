@@ -1,0 +1,11 @@
+profile: coverage.out
+
+threshold:
+  total: 95
+  file: 90
+
+exclude:
+  paths:
+    - internal/gounifi
+    - internal/tools/generated
+    - internal/server/mocks

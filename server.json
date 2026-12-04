@@ -1,0 +1,19 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.claytono/go-unifi-mcp",
+  "description": "Manage UniFi sites, devices, clients, networks, port forwarding, DNS, and firewall",
+  "version": "0.0.0-dev",
+  "repository": {
+    "url": "https://github.com/claytono/go-unifi-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/claytono/go-unifi-mcp:0.0.0-dev",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

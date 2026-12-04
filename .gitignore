@@ -1,0 +1,37 @@
+# Temporary files
+.tmp/
+.task/
+
+# Direnv
+.direnv/
+.envrc.local
+
+# Go module cache (project-local)
+.go/
+
+# Node (prettier pre-commit hook)
+node_modules/
+
+# Test coverage
+coverage.out
+coverage.html
+
+# Binary
+/go-unifi-mcp
+
+# Nix result link
+result
+
+# Editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# GoReleaser dist output
+dist/
+
+# Beads (JSONL committed only to beads-sync branch)
+.beads/issues.jsonl
+.beads/interactions.jsonl
