@@ -48,7 +48,8 @@ Every `/v1/*` route and `/metrics` requires `Authorization: Bearer <RELAY_API_KE
 | 405 | `method not allowed` | A method other than `POST` reached this route. | Use `POST`. |
 | 413 | `request body exceeds 1 MiB` | The declared `Content-Length` is larger than 1 MiB (1048576 bytes). | Send a smaller event. |
 | 500 | `failed to persist event` | The event could not be stored. | Retry with the **same** `Idempotency-Key`; a duplicate key is answered with `200` and `"status": "already_accepted"`, so retries cannot create duplicates. |
-| 500 | `event accepted but fan-out failed` | The event was stored but creating its deliveries failed. The body also contains `event_id`. | Do not resubmit as a new event. The event exists; a retry with the same key returns `already_accepted`. Use `GET /v1/events/{id}` and `GET /v1/events/{id}/deliveries` to check its state. The background reconciler re-runs fan-out for incomplete events. |
+| 503 | `event accepted but fan-out incomplete; retry with the same Idempotency-Key` | The event was stored but creating its deliveries did not finish (for example a partial fan-out or a briefly unavailable database). The body also contains `"status": "fanout_incomplete"`, `event_id`, and `idempotency_key`. | Retry with the **same** `Idempotency-Key`: the retry resumes the incomplete fan-out and creates only the missing deliveries. Do not resubmit as a new event. Use `GET /v1/events/{id}` and `GET /v1/events/{id}/deliveries` to check its state. The background reconciler also re-runs fan-out for incomplete events. |
+| 503 | `event state temporarily unavailable; retry with the same Idempotency-Key` | A retried `Idempotency-Key` matched a stored event, but reading that event failed. | Retry with the **same** `Idempotency-Key` and backoff. |
 
 ### `POST /v1/events/{id}/replay` (replay a failed event)
 

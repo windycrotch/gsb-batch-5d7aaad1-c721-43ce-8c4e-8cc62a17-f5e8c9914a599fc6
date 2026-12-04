@@ -10,10 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rajputomsingh/relay/internal/delivery"
 	"github.com/rajputomsingh/relay/internal/lifecycle"
 	"github.com/rajputomsingh/relay/internal/tenant"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 const maxEventBody = 1 << 20
@@ -82,6 +84,7 @@ func (h *EventsHandler) Register(mux *http.ServeMux) {
 // @Failure      400  {object}  map[string]string
 // @Failure      413  {object}  map[string]string
 // @Failure      500  {object}  map[string]string
+// @Failure      503  {object}  map[string]string
 // @Router       /v1/events [post]
 func (h *EventsHandler) create(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -202,14 +205,16 @@ func (h *EventsHandler) create(w http.ResponseWriter, r *http.Request) {
 		"delivery_status":   deliveryStatus,
 		"delivery_attempts": 0,
 	}
+	if h.fanout != nil {
+		// Mark fan-out as started so a crash between insert and fan-out
+		// is detectable (and recoverable) as an incomplete fan-out.
+		doc["fanout_status"] = delivery.FanoutStatusInProgress
+	}
 
 	result, err := h.collection.InsertOne(ctx, doc)
 	if err != nil {
 		if mongo.IsDuplicateKeyError(err) {
-			writeEventJSON(w, http.StatusOK, map[string]any{
-				"status":          "already_accepted",
-				"idempotency_key": key,
-			})
+			h.resumeAcceptedEvent(ctx, w, tid, key)
 			return
 		}
 
@@ -235,10 +240,7 @@ func (h *EventsHandler) create(w http.ResponseWriter, r *http.Request) {
 			req.Source,
 			req.EventType,
 		); err != nil {
-			writeEventJSON(w, http.StatusInternalServerError, map[string]any{
-				"error":    "event accepted but fan-out failed",
-				"event_id": eventID.Hex(),
-			})
+			writeFanoutIncomplete(w, eventID, key)
 			return
 		}
 	}
@@ -247,6 +249,87 @@ func (h *EventsHandler) create(w http.ResponseWriter, r *http.Request) {
 		"status":          "accepted",
 		"event_id":        result.InsertedID,
 		"idempotency_key": key,
+	})
+}
+
+// resumeAcceptedEvent handles a submission whose Idempotency-Key is already
+// persisted. The event exists, so instead of blindly reporting success this
+// drives any incomplete fan-out to completion: only a fully converged event
+// is answered with "already_accepted".
+func (h *EventsHandler) resumeAcceptedEvent(
+	ctx context.Context,
+	w http.ResponseWriter,
+	tid tenant.TenantID,
+	key string,
+) {
+	var event struct {
+		ID           bson.ObjectID `bson:"_id"`
+		Source       string        `bson:"source"`
+		EventType    string        `bson:"event_type"`
+		FanoutStatus string        `bson:"fanout_status"`
+	}
+
+	err := h.collection.FindOne(
+		ctx,
+		bson.M{
+			"tenant_id":       string(tid),
+			"idempotency_key": key,
+		},
+		options.FindOne().SetProjection(bson.M{
+			"_id":           1,
+			"source":        1,
+			"event_type":    1,
+			"fanout_status": 1,
+		}),
+	).Decode(&event)
+
+	if err != nil {
+		// The unique index rejected the insert, so the event exists; a
+		// failed read means the store is unhealthy. Ask the client to
+		// retry rather than falsely confirm acceptance.
+		writeEventJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"status":          "retry",
+			"idempotency_key": key,
+			"error": "event state temporarily unavailable; " +
+				"retry with the same Idempotency-Key",
+		})
+		return
+	}
+
+	if h.fanout != nil && event.FanoutStatus != delivery.FanoutStatusCompleted {
+		if err := h.fanout.CreateDeliveries(
+			ctx,
+			tid,
+			event.ID,
+			event.Source,
+			event.EventType,
+		); err != nil {
+			writeFanoutIncomplete(w, event.ID, key)
+			return
+		}
+	}
+
+	writeEventJSON(w, http.StatusOK, map[string]any{
+		"status":          "already_accepted",
+		"idempotency_key": key,
+	})
+}
+
+// writeFanoutIncomplete reports that the event is persisted but its fan-out
+// has not fully converged. 503 tells the caller the outcome is retryable:
+// resubmitting the same Idempotency-Key resumes the fan-out instead of
+// creating a duplicate event.
+func writeFanoutIncomplete(
+	w http.ResponseWriter,
+	eventID bson.ObjectID,
+	key string,
+) {
+	writeEventJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"status":          "fanout_incomplete",
+		"event_id":        eventID.Hex(),
+		"idempotency_key": key,
+		"error": "event accepted but fan-out incomplete; " +
+			"retry with the same Idempotency-Key",
 	})
 }
 
