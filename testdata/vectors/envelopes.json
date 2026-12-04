@@ -1,0 +1,89 @@
+{
+  "about": "Signed envelopes. A valid one verifies with Ed25519 over signing_input = \"imece/v1\\n\" + type + \"\\n\" + base64-decoded payload.",
+  "envelopes": [
+    {
+      "name": "grant",
+      "signer": "owner",
+      "envelope": {
+        "type": "grant",
+        "payload": "eyJ2IjoxLCJ0YXNrIjp7ImlkIjoidDEiLCJ0aXRsZSI6InN1bSBvZiAxIHRvIDEwIiwiYm9keSI6IldyaXRlIHRoZSBhbnN3ZXIgaW50byBhbnN3ZXIubWQuIiwidGFncyI6WyJtYXRoIl0sImlucHV0cyI6W3sibmFtZSI6Im5vdGVzL2hpbnQudHh0Iiwic2hhMjU2IjoiOTk1NjIxODA2ZDg1OTU1NDIzZjllY2Y4MzAzNjViMmIwYTNmODMyY2QzNzM2MjRkNDk2ZGJmYmU5MTlkYWZhMCIsInNpemUiOjE1fV0sInNpemUiOjF9LCJhdHRlbXB0IjoxLCJvd25lcl9rZXkiOiJEWXJad0xvejNYWFFDUGF3RXdIbXBZQkg3NDVTZnlrR0pXT3E1YzZPYzhrIiwid29ya2VyX2tleSI6IlJHcDhuOFgyX1plVWppTGdsQzR4NUNHRWQxa2RjVHBXQk1RV3E1VnNld2MiLCJjbGFpbWVkX2F0IjoxODAwMDAwMDAwLCJsZWFzZV91bnRpbCI6MTgwMDAwMjcwMH0=",
+        "key": "DYrZwLoz3XXQCPawEwHmpYBH745SfykGJWOq5c6Oc8k",
+        "sig": "+WS3D0OFaknP4u1j1jAeylfn6M/2RNuLaqd+haNpiiQZekCXQVVDE+qTg9QA5OkoiGqXUYT0q/OGfOiJjfOiAg=="
+      },
+      "signing_input": "aW1lY2UvdjEKZ3JhbnQKeyJ2IjoxLCJ0YXNrIjp7ImlkIjoidDEiLCJ0aXRsZSI6InN1bSBvZiAxIHRvIDEwIiwiYm9keSI6IldyaXRlIHRoZSBhbnN3ZXIgaW50byBhbnN3ZXIubWQuIiwidGFncyI6WyJtYXRoIl0sImlucHV0cyI6W3sibmFtZSI6Im5vdGVzL2hpbnQudHh0Iiwic2hhMjU2IjoiOTk1NjIxODA2ZDg1OTU1NDIzZjllY2Y4MzAzNjViMmIwYTNmODMyY2QzNzM2MjRkNDk2ZGJmYmU5MTlkYWZhMCIsInNpemUiOjE1fV0sInNpemUiOjF9LCJhdHRlbXB0IjoxLCJvd25lcl9rZXkiOiJEWXJad0xvejNYWFFDUGF3RXdIbXBZQkg3NDVTZnlrR0pXT3E1YzZPYzhrIiwid29ya2VyX2tleSI6IlJHcDhuOFgyX1plVWppTGdsQzR4NUNHRWQxa2RjVHBXQk1RV3E1VnNld2MiLCJjbGFpbWVkX2F0IjoxODAwMDAwMDAwLCJsZWFzZV91bnRpbCI6MTgwMDAwMjcwMH0=",
+      "valid": true
+    },
+    {
+      "name": "submission",
+      "signer": "worker",
+      "envelope": {
+        "type": "submission",
+        "payload": "eyJ2IjoxLCJ0YXNrX2lkIjoidDEiLCJhdHRlbXB0IjoxLCJvd25lcl9rZXkiOiJEWXJad0xvejNYWFFDUGF3RXdIbXBZQkg3NDVTZnlrR0pXT3E1YzZPYzhrIiwid29ya2VyX2tleSI6IlJHcDhuOFgyX1plVWppTGdsQzR4NUNHRWQxa2RjVHBXQk1RV3E1VnNld2MiLCJzdW1tYXJ5IjoiVGhlIHN1bSBpcyA1NS4iLCJvdXRwdXRzIjpbeyJuYW1lIjoiYW5zd2VyLm1kIiwic2hhMjU2IjoiNGM4MmEyMjFiNTc1Y2U3ZmUxMThiMmU4Y2RmMDc2NGJmNGVmNTcwYTMwMTdlODBiNmQzNDM4YWY5MDk1ZjM3NiIsInNpemUiOjN9XSwiY2xhaW1lZF9hdCI6MTgwMDAwMDAwMCwic3VibWl0dGVkX2F0IjoxODAwMDAwNjAwLCJlZmZvcnQiOnsic2Vjb25kcyI6NjAwLCJ0b2tlbnMiOjEyMDB9fQ==",
+        "key": "RGp8n8X2_ZeUjiLglC4x5CGEd1kdcTpWBMQWq5Vsewc",
+        "sig": "HSRqpWs6EweNRzDabz/tiYZBvTMhILFYRowz2kyERRu43np5jNG1NHfeLteFrqd6Xghix3bW9plQo4u2qUItCA=="
+      },
+      "signing_input": "aW1lY2UvdjEKc3VibWlzc2lvbgp7InYiOjEsInRhc2tfaWQiOiJ0MSIsImF0dGVtcHQiOjEsIm93bmVyX2tleSI6IkRZclp3TG96M1hYUUNQYXdFd0htcFlCSDc0NVNmeWtHSldPcTVjNk9jOGsiLCJ3b3JrZXJfa2V5IjoiUkdwOG44WDJfWmVVamlMZ2xDNHg1Q0dFZDFrZGNUcFdCTVFXcTVWc2V3YyIsInN1bW1hcnkiOiJUaGUgc3VtIGlzIDU1LiIsIm91dHB1dHMiOlt7Im5hbWUiOiJhbnN3ZXIubWQiLCJzaGEyNTYiOiI0YzgyYTIyMWI1NzVjZTdmZTExOGIyZThjZGYwNzY0YmY0ZWY1NzBhMzAxN2U4MGI2ZDM0MzhhZjkwOTVmMzc2Iiwic2l6ZSI6M31dLCJjbGFpbWVkX2F0IjoxODAwMDAwMDAwLCJzdWJtaXR0ZWRfYXQiOjE4MDAwMDA2MDAsImVmZm9ydCI6eyJzZWNvbmRzIjo2MDAsInRva2VucyI6MTIwMH19",
+      "valid": true
+    },
+    {
+      "name": "receipt",
+      "signer": "owner",
+      "envelope": {
+        "type": "receipt",
+        "payload": "eyJ2IjoxLCJzdWJtaXNzaW9uIjp7InR5cGUiOiJzdWJtaXNzaW9uIiwicGF5bG9hZCI6ImV5SjJJam94TENKMFlYTnJYMmxrSWpvaWRERWlMQ0poZEhSbGJYQjBJam94TENKdmQyNWxjbDlyWlhraU9pSkVXWEphZDB4dmVqTllXRkZEVUdGM1JYZEliWEJaUWtnM05EVlRabmxyUjBwWFQzRTFZelpQWXpocklpd2lkMjl5YTJWeVgydGxlU0k2SWxKSGNEaHVPRmd5WDFwbFZXcHBUR2RzUXpSNE5VTkhSV1F4YTJSalZIQlhRazFSVjNFMVZuTmxkMk1pTENKemRXMXRZWEo1SWpvaVZHaGxJSE4xYlNCcGN5QTFOUzRpTENKdmRYUndkWFJ6SWpwYmV5SnVZVzFsSWpvaVlXNXpkMlZ5TG0xa0lpd2ljMmhoTWpVMklqb2lOR000TW1FeU1qRmlOVGMxWTJVM1ptVXhNVGhpTW1VNFkyUm1NRGMyTkdKbU5HVm1OVGN3WVRNd01UZGxPREJpTm1Rek5ETTRZV1k1TURrMVpqTTNOaUlzSW5OcGVtVWlPak45WFN3aVkyeGhhVzFsWkY5aGRDSTZNVGd3TURBd01EQXdNQ3dpYzNWaWJXbDBkR1ZrWDJGMElqb3hPREF3TURBd05qQXdMQ0psWm1admNuUWlPbnNpYzJWamIyNWtjeUk2TmpBd0xDSjBiMnRsYm5NaU9qRXlNREI5ZlE9PSIsImtleSI6IlJHcDhuOFgyX1plVWppTGdsQzR4NUNHRWQxa2RjVHBXQk1RV3E1VnNld2MiLCJzaWciOiJIU1JxcFdzNkV3ZU5SekRhYnovdGlZWkJ2VE1oSUxGWVJvd3oya3lFUlJ1NDNucDVqTkcxTkhmZUx0ZUZycWQ2WGdoaXgzYlc5cGxRbzR1MnFVSXRDQT09In0sImFjY2VwdGVkX2F0IjoxODAwMDAwOTAwLCJzaXplIjoxfQ==",
+        "key": "DYrZwLoz3XXQCPawEwHmpYBH745SfykGJWOq5c6Oc8k",
+        "sig": "mtNtQ5z5ipd9ptYI1OrN8pP+LqTt2npwl4q164oifwDAyumm3QjHeWPJBXNRLnaV8tsuTMnl0r0jn2CVmFboBg=="
+      },
+      "signing_input": "aW1lY2UvdjEKcmVjZWlwdAp7InYiOjEsInN1Ym1pc3Npb24iOnsidHlwZSI6InN1Ym1pc3Npb24iLCJwYXlsb2FkIjoiZXlKMklqb3hMQ0owWVhOclgybGtJam9pZERFaUxDSmhkSFJsYlhCMElqb3hMQ0p2ZDI1bGNsOXJaWGtpT2lKRVdYSmFkMHh2ZWpOWVdGRkRVR0YzUlhkSWJYQlpRa2czTkRWVFpubHJSMHBYVDNFMVl6WlBZemhySWl3aWQyOXlhMlZ5WDJ0bGVTSTZJbEpIY0RodU9GZ3lYMXBsVldwcFRHZHNRelI0TlVOSFJXUXhhMlJqVkhCWFFrMVJWM0UxVm5ObGQyTWlMQ0p6ZFcxdFlYSjVJam9pVkdobElITjFiU0JwY3lBMU5TNGlMQ0p2ZFhSd2RYUnpJanBiZXlKdVlXMWxJam9pWVc1emQyVnlMbTFrSWl3aWMyaGhNalUySWpvaU5HTTRNbUV5TWpGaU5UYzFZMlUzWm1VeE1UaGlNbVU0WTJSbU1EYzJOR0ptTkdWbU5UY3dZVE13TVRkbE9EQmlObVF6TkRNNFlXWTVNRGsxWmpNM05pSXNJbk5wZW1VaU9qTjlYU3dpWTJ4aGFXMWxaRjloZENJNk1UZ3dNREF3TURBd01Dd2ljM1ZpYldsMGRHVmtYMkYwSWpveE9EQXdNREF3TmpBd0xDSmxabVp2Y25RaU9uc2ljMlZqYjI1a2N5STZOakF3TENKMGIydGxibk1pT2pFeU1EQjlmUT09Iiwia2V5IjoiUkdwOG44WDJfWmVVamlMZ2xDNHg1Q0dFZDFrZGNUcFdCTVFXcTVWc2V3YyIsInNpZyI6IkhTUnFwV3M2RXdlTlJ6RGFiei90aVlaQnZUTWhJTEZZUm93ejJreUVSUnU0M25wNWpORzFOSGZlTHRlRnJxZDZYZ2hpeDNiVzlwbFFvNHUycVVJdENBPT0ifSwiYWNjZXB0ZWRfYXQiOjE4MDAwMDA5MDAsInNpemUiOjF9",
+      "valid": true
+    },
+    {
+      "name": "grant with a changed payload",
+      "signer": "",
+      "envelope": {
+        "type": "grant",
+        "payload": "eyJ2IjoxLCJ0YXNrIjp7ImlkIjoidDEiLCJ0aXRsZSI6InN1bSBvZiAxIHRvIDEwIiwiYm9keSI6IldyaXRlIHRoZSBhbnN3ZXIgaW50byBhbnN3ZXIubWQuIiwidGFncyI6WyJtYXRoIl0sImlucHV0cyI6W3sibmFtZSI6Im5vdGVzL2hpbnQudHh0Iiwic2hhMjU2IjoiOTk1NjIxODA2ZDg1OTU1NDIzZjllY2Y4MzAzNjViMmIwYTNmODMyY2QzNzM2MjRkNDk2ZGJmYmU5MTlkYWZhMCIsInNpemUiOjE1fV0sInNpemUiOjF9LCJhdHRlbXB0IjoyLCJvd25lcl9rZXkiOiJEWXJad0xvejNYWFFDUGF3RXdIbXBZQkg3NDVTZnlrR0pXT3E1YzZPYzhrIiwid29ya2VyX2tleSI6IlJHcDhuOFgyX1plVWppTGdsQzR4NUNHRWQxa2RjVHBXQk1RV3E1VnNld2MiLCJjbGFpbWVkX2F0IjoxODAwMDAwMDAwLCJsZWFzZV91bnRpbCI6MTgwMDAwMjcwMH0=",
+        "key": "DYrZwLoz3XXQCPawEwHmpYBH745SfykGJWOq5c6Oc8k",
+        "sig": "+WS3D0OFaknP4u1j1jAeylfn6M/2RNuLaqd+haNpiiQZekCXQVVDE+qTg9QA5OkoiGqXUYT0q/OGfOiJjfOiAg=="
+      },
+      "valid": false,
+      "why": "the signature does not cover these bytes"
+    },
+    {
+      "name": "submission relabelled as a grant",
+      "signer": "",
+      "envelope": {
+        "type": "grant",
+        "payload": "eyJ2IjoxLCJ0YXNrX2lkIjoidDEiLCJhdHRlbXB0IjoxLCJvd25lcl9rZXkiOiJEWXJad0xvejNYWFFDUGF3RXdIbXBZQkg3NDVTZnlrR0pXT3E1YzZPYzhrIiwid29ya2VyX2tleSI6IlJHcDhuOFgyX1plVWppTGdsQzR4NUNHRWQxa2RjVHBXQk1RV3E1VnNld2MiLCJzdW1tYXJ5IjoiVGhlIHN1bSBpcyA1NS4iLCJvdXRwdXRzIjpbeyJuYW1lIjoiYW5zd2VyLm1kIiwic2hhMjU2IjoiNGM4MmEyMjFiNTc1Y2U3ZmUxMThiMmU4Y2RmMDc2NGJmNGVmNTcwYTMwMTdlODBiNmQzNDM4YWY5MDk1ZjM3NiIsInNpemUiOjN9XSwiY2xhaW1lZF9hdCI6MTgwMDAwMDAwMCwic3VibWl0dGVkX2F0IjoxODAwMDAwNjAwLCJlZmZvcnQiOnsic2Vjb25kcyI6NjAwLCJ0b2tlbnMiOjEyMDB9fQ==",
+        "key": "RGp8n8X2_ZeUjiLglC4x5CGEd1kdcTpWBMQWq5Vsewc",
+        "sig": "HSRqpWs6EweNRzDabz/tiYZBvTMhILFYRowz2kyERRu43np5jNG1NHfeLteFrqd6Xghix3bW9plQo4u2qUItCA=="
+      },
+      "valid": false,
+      "why": "the type is part of the signed bytes"
+    },
+    {
+      "name": "grant that names another signer",
+      "signer": "",
+      "envelope": {
+        "type": "grant",
+        "payload": "eyJ2IjoxLCJ0YXNrIjp7ImlkIjoidDEiLCJ0aXRsZSI6InN1bSBvZiAxIHRvIDEwIiwiYm9keSI6IldyaXRlIHRoZSBhbnN3ZXIgaW50byBhbnN3ZXIubWQuIiwidGFncyI6WyJtYXRoIl0sImlucHV0cyI6W3sibmFtZSI6Im5vdGVzL2hpbnQudHh0Iiwic2hhMjU2IjoiOTk1NjIxODA2ZDg1OTU1NDIzZjllY2Y4MzAzNjViMmIwYTNmODMyY2QzNzM2MjRkNDk2ZGJmYmU5MTlkYWZhMCIsInNpemUiOjE1fV0sInNpemUiOjF9LCJhdHRlbXB0IjoxLCJvd25lcl9rZXkiOiJEWXJad0xvejNYWFFDUGF3RXdIbXBZQkg3NDVTZnlrR0pXT3E1YzZPYzhrIiwid29ya2VyX2tleSI6IlJHcDhuOFgyX1plVWppTGdsQzR4NUNHRWQxa2RjVHBXQk1RV3E1VnNld2MiLCJjbGFpbWVkX2F0IjoxODAwMDAwMDAwLCJsZWFzZV91bnRpbCI6MTgwMDAwMjcwMH0=",
+        "key": "u6RZfDu6Eq6ArDybuV1Pl9ZddK0pETSmRiVfiLr4Ins",
+        "sig": "+WS3D0OFaknP4u1j1jAeylfn6M/2RNuLaqd+haNpiiQZekCXQVVDE+qTg9QA5OkoiGqXUYT0q/OGfOiJjfOiAg=="
+      },
+      "valid": false,
+      "why": "the signature is not by the envelope's key"
+    },
+    {
+      "name": "grant re-serialised",
+      "signer": "",
+      "envelope": {
+        "type": "grant",
+        "payload": "IHsidiI6MSwidGFzayI6eyJpZCI6InQxIiwidGl0bGUiOiJzdW0gb2YgMSB0byAxMCIsImJvZHkiOiJXcml0ZSB0aGUgYW5zd2VyIGludG8gYW5zd2VyLm1kLiIsInRhZ3MiOlsibWF0aCJdLCJpbnB1dHMiOlt7Im5hbWUiOiJub3Rlcy9oaW50LnR4dCIsInNoYTI1NiI6Ijk5NTYyMTgwNmQ4NTk1NTQyM2Y5ZWNmODMwMzY1YjJiMGEzZjgzMmNkMzczNjI0ZDQ5NmRiZmJlOTE5ZGFmYTAiLCJzaXplIjoxNX1dLCJzaXplIjoxfSwiYXR0ZW1wdCI6MSwib3duZXJfa2V5IjoiRFlyWndMb3ozWFhRQ1Bhd0V3SG1wWUJINzQ1U2Z5a0dKV09xNWM2T2M4ayIsIndvcmtlcl9rZXkiOiJSR3A4bjhYMl9aZVVqaUxnbEM0eDVDR0VkMWtkY1RwV0JNUVdxNVZzZXdjIiwiY2xhaW1lZF9hdCI6MTgwMDAwMDAwMCwibGVhc2VfdW50aWwiOjE4MDAwMDI3MDB9",
+        "key": "DYrZwLoz3XXQCPawEwHmpYBH745SfykGJWOq5c6Oc8k",
+        "sig": "+WS3D0OFaknP4u1j1jAeylfn6M/2RNuLaqd+haNpiiQZekCXQVVDE+qTg9QA5OkoiGqXUYT0q/OGfOiJjfOiAg=="
+      },
+      "valid": false,
+      "why": "a verifier checks the bytes as sent, never re-serialised JSON"
+    }
+  ]
+}

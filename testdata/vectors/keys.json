@@ -1,0 +1,23 @@
+{
+  "about": "Ed25519 keys made from seed = SHA-256(seed_label). public_key is base64url without padding.",
+  "keys": [
+    {
+      "name": "owner",
+      "seed_label": "imece test vector owner",
+      "seed": "pa6Jf9bJKrbK37JR/dh4rHSTJg7uerchg43Mz08Xqho=",
+      "public_key": "DYrZwLoz3XXQCPawEwHmpYBH745SfykGJWOq5c6Oc8k"
+    },
+    {
+      "name": "worker",
+      "seed_label": "imece test vector worker",
+      "seed": "RLYHEMLojAF/fdcYz7mCfbeNjGzblnLW7huiVFaIvNg=",
+      "public_key": "RGp8n8X2_ZeUjiLglC4x5CGEd1kdcTpWBMQWq5Vsewc"
+    },
+    {
+      "name": "stranger",
+      "seed_label": "imece test vector stranger",
+      "seed": "0eDBjqN5BGaFFbrHG94QBrnxmGuhlh7dDIincOztSjg=",
+      "public_key": "u6RZfDu6Eq6ArDybuV1Pl9ZddK0pETSmRiVfiLr4Ins"
+    }
+  ]
+}

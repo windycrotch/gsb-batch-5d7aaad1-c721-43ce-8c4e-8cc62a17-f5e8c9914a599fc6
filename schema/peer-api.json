@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imece.invalid/schema/peer-api.json",
+  "title": "Peer API bodies",
+  "description": "Request and answer bodies of the peer API (docs/protocol.md, Peer API).",
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "claim_request": {
+      "type": "object",
+      "properties": {
+        "tags": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        }
+      }
+    },
+    "claim_response": {
+      "type": "object",
+      "properties": {
+        "grant": {
+          "$ref": "envelope.json"
+        }
+      }
+    },
+    "task_ref": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "attempt"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "common.json#/$defs/task_id"
+        },
+        "attempt": {
+          "type": "integer"
+        },
+        "note": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the worker releases the task (release only)."
+        }
+      }
+    },
+    "lease_response": {
+      "type": "object",
+      "required": [
+        "lease_until"
+      ],
+      "properties": {
+        "lease_until": {
+          "$ref": "common.json#/$defs/time"
+        }
+      }
+    },
+    "submit_request": {
+      "type": "object",
+      "required": [
+        "envelope"
+      ],
+      "properties": {
+        "envelope": {
+          "$ref": "envelope.json"
+        }
+      }
+    },
+    "result_response": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "submitted",
+            "accepted",
+            "rejected",
+            "stale"
+          ]
+        },
+        "receipt": {
+          "$ref": "envelope.json"
+        },
+        "feedback": {
+          "type": "string"
+        }
+      }
+    },
+    "result_push": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "attempt",
+        "status"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "common.json#/$defs/task_id"
+        },
+        "attempt": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "accepted",
+            "rejected"
+          ]
+        },
+        "receipt": {
+          "$ref": "envelope.json"
+        },
+        "feedback": {
+          "type": "string"
+        }
+      }
+    },
+    "member_hint": {
+      "type": "object",
+      "required": [
+        "node_key"
+      ],
+      "properties": {
+        "node_key": {
+          "$ref": "common.json#/$defs/key"
+        },
+        "addrs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "description": "a multiaddr"
+          }
+        }
+      }
+    },
+    "member_list": {
+      "type": "object",
+      "required": [
+        "name",
+        "addrs"
+      ],
+      "description": "POST /v1/peers, both directions: the sender's own name and addresses, and the members it knows (hints).",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "addrs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "description": "a multiaddr"
+          }
+        },
+        "members": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/member_hint"
+          }
+        }
+      }
+    }
+  }
+}

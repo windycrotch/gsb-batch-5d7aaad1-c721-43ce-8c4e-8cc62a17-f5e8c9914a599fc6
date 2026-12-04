@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imece.invalid/schema/common.json",
+  "title": "Shared definitions",
+  "description": "Definitions the other schemas refer to. Readers ignore fields they do not know, so no schema forbids extra fields.",
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "description": "An Ed25519 public key, base64url without padding."
+    },
+    "time": {
+      "type": "integer",
+      "description": "Unix seconds."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "not": {
+        "enum": [
+          ".",
+          ".."
+        ]
+      }
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240,
+      "description": "A file name: see docs/protocol.md, Blob transfer, Names."
+    },
+    "blobref": {
+      "type": "object",
+      "required": [
+        "name",
+        "sha256",
+        "size"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "parent": {
+      "type": "object",
+      "required": [
+        "owner_key",
+        "task_id"
+      ],
+      "properties": {
+        "owner_key": {
+          "$ref": "#/$defs/key"
+        },
+        "task_id": {
+          "$ref": "#/$defs/task_id"
+        }
+      }
+    },
+    "effort": {
+      "type": "object",
+      "properties": {
+        "seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "What the worker reports it spent; nothing depends on it in version 1."
+    },
+    "scope": {
+      "enum": [
+        "files",
+        "snapshot",
+        "full"
+      ]
+    },
+    "task": {
+      "type": "object",
+      "description": "The part of a task a worker sees.",
+      "required": [
+        "id",
+        "title",
+        "body",
+        "tags",
+        "inputs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/task_id"
+        },
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "tags": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "inputs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/blobref"
+          }
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "allow_subtasks": {
+          "type": "boolean"
+        },
+        "parent": {
+          "$ref": "#/$defs/parent"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "feedback": {
+          "type": "string"
+        },
+        "released": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "The reasons of the workers that released the task since it was posted or last reopened."
+        }
+      }
+    },
+    "envelope": {
+      "$ref": "envelope.json"
+    }
+  }
+}

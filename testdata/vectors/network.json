@@ -1,0 +1,19 @@
+{
+  "about": "v2: a network secret, the keys HKDF-SHA256 derives from it (info = label, no salt), and one /imece/auth/1 handshake. A proof is HMAC-SHA256(auth key) over protocol ID, role, initiator ID, responder ID, initiator nonce, responder nonce, each preceded by its length as a big-endian uint16; peer IDs as raw multihash bytes.",
+  "network": {
+    "secret_label": "network secret",
+    "secret": "imece-secret-v2:7cnvf5fxk4ji5vvajm7khuitphk5f2hpsiimdvye5kcewqhvca7a",
+    "network_id": "03e1aba9c00e890c",
+    "rendezvous": "9e59b9790a0a0d8731ca61f6a3ae963182b4fdfa0a5135bef60035bfcf3a0ec9",
+    "auth_key": "19e06bacb195668ad6fe570afad92144b97455cc54bf317c4e6d66bab41179b3",
+    "lan_name": "imece-b224b4caa0f9c3df",
+    "handshake": {
+      "initiator": "12D3KooWAjEGZM9yHDMMbKbjxcwNBY7NzFKdoyoc6R5Vz9LZ3Nmn",
+      "responder": "12D3KooWERS4zqrPRsRVkpJUb8wz3zqW4uB25ZPqUFQczRNXfQZU",
+      "initiator_nonce": "43985c9d663e60f20623829adf6434a1955314541dcf4fbc6b6b2a7804931e66",
+      "responder_nonce": "e5a9638c16bae3ea939e9e0fa6506b9ad3c5a56b1e62b0826db49d180ce57d51",
+      "initiator_proof": "2188a1b2653b1e1b104c0ab3f2d0f11bbf3969717cc439ac2bc2552426953eb8",
+      "responder_proof": "3bcb096296f22aeeeae4a4ea9fd47ce8016c30b3f25fdfbca5edf68d2fcd22a6"
+    }
+  }
+}

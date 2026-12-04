@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imece.invalid/schema/envelope.json",
+  "title": "Signed envelope",
+  "description": "Every durable object travels in one. The signature is Ed25519 over \"imece/v1\\n\" + type + \"\\n\" + the base64-decoded payload.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "enum": [
+        "grant",
+        "submission",
+        "receipt"
+      ]
+    },
+    "payload": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "description": "Standard base64 with padding of the JSON payload."
+    },
+    "key": {
+      "$ref": "common.json#/$defs/key"
+    },
+    "sig": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "description": "Standard base64 of the 64-byte signature."
+    }
+  },
+  "required": [
+    "type",
+    "payload",
+    "key",
+    "sig"
+  ]
+}

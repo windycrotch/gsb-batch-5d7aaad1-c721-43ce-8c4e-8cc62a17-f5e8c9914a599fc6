@@ -1,0 +1,37 @@
+{
+  "about": "Receipts: the owner's envelope wrapping the worker's submission envelope; both signatures and both keys must match.",
+  "receipts": [
+    {
+      "name": "valid",
+      "receipt": {
+        "type": "receipt",
+        "payload": "eyJ2IjoxLCJzdWJtaXNzaW9uIjp7InR5cGUiOiJzdWJtaXNzaW9uIiwicGF5bG9hZCI6ImV5SjJJam94TENKMFlYTnJYMmxrSWpvaWRERWlMQ0poZEhSbGJYQjBJam94TENKdmQyNWxjbDlyWlhraU9pSkVXWEphZDB4dmVqTllXRkZEVUdGM1JYZEliWEJaUWtnM05EVlRabmxyUjBwWFQzRTFZelpQWXpocklpd2lkMjl5YTJWeVgydGxlU0k2SWxKSGNEaHVPRmd5WDFwbFZXcHBUR2RzUXpSNE5VTkhSV1F4YTJSalZIQlhRazFSVjNFMVZuTmxkMk1pTENKemRXMXRZWEo1SWpvaVZHaGxJSE4xYlNCcGN5QTFOUzRpTENKdmRYUndkWFJ6SWpwYmV5SnVZVzFsSWpvaVlXNXpkMlZ5TG0xa0lpd2ljMmhoTWpVMklqb2lOR000TW1FeU1qRmlOVGMxWTJVM1ptVXhNVGhpTW1VNFkyUm1NRGMyTkdKbU5HVm1OVGN3WVRNd01UZGxPREJpTm1Rek5ETTRZV1k1TURrMVpqTTNOaUlzSW5OcGVtVWlPak45WFN3aVkyeGhhVzFsWkY5aGRDSTZNVGd3TURBd01EQXdNQ3dpYzNWaWJXbDBkR1ZrWDJGMElqb3hPREF3TURBd05qQXdMQ0psWm1admNuUWlPbnNpYzJWamIyNWtjeUk2TmpBd0xDSjBiMnRsYm5NaU9qRXlNREI5ZlE9PSIsImtleSI6IlJHcDhuOFgyX1plVWppTGdsQzR4NUNHRWQxa2RjVHBXQk1RV3E1VnNld2MiLCJzaWciOiJIU1JxcFdzNkV3ZU5SekRhYnovdGlZWkJ2VE1oSUxGWVJvd3oya3lFUlJ1NDNucDVqTkcxTkhmZUx0ZUZycWQ2WGdoaXgzYlc5cGxRbzR1MnFVSXRDQT09In0sImFjY2VwdGVkX2F0IjoxODAwMDAwOTAwLCJzaXplIjoxfQ==",
+        "key": "DYrZwLoz3XXQCPawEwHmpYBH745SfykGJWOq5c6Oc8k",
+        "sig": "mtNtQ5z5ipd9ptYI1OrN8pP+LqTt2npwl4q164oifwDAyumm3QjHeWPJBXNRLnaV8tsuTMnl0r0jn2CVmFboBg=="
+      },
+      "valid": true
+    },
+    {
+      "name": "signed by someone other than the owner",
+      "receipt": {
+        "type": "receipt",
+        "payload": "eyJ2IjoxLCJzdWJtaXNzaW9uIjp7InR5cGUiOiJzdWJtaXNzaW9uIiwicGF5bG9hZCI6ImV5SjJJam94TENKMFlYTnJYMmxrSWpvaWRERWlMQ0poZEhSbGJYQjBJam94TENKdmQyNWxjbDlyWlhraU9pSkVXWEphZDB4dmVqTllXRkZEVUdGM1JYZEliWEJaUWtnM05EVlRabmxyUjBwWFQzRTFZelpQWXpocklpd2lkMjl5YTJWeVgydGxlU0k2SWxKSGNEaHVPRmd5WDFwbFZXcHBUR2RzUXpSNE5VTkhSV1F4YTJSalZIQlhRazFSVjNFMVZuTmxkMk1pTENKemRXMXRZWEo1SWpvaVZHaGxJSE4xYlNCcGN5QTFOUzRpTENKdmRYUndkWFJ6SWpwYmV5SnVZVzFsSWpvaVlXNXpkMlZ5TG0xa0lpd2ljMmhoTWpVMklqb2lOR000TW1FeU1qRmlOVGMxWTJVM1ptVXhNVGhpTW1VNFkyUm1NRGMyTkdKbU5HVm1OVGN3WVRNd01UZGxPREJpTm1Rek5ETTRZV1k1TURrMVpqTTNOaUlzSW5OcGVtVWlPak45WFN3aVkyeGhhVzFsWkY5aGRDSTZNVGd3TURBd01EQXdNQ3dpYzNWaWJXbDBkR1ZrWDJGMElqb3hPREF3TURBd05qQXdMQ0psWm1admNuUWlPbnNpYzJWamIyNWtjeUk2TmpBd0xDSjBiMnRsYm5NaU9qRXlNREI5ZlE9PSIsImtleSI6IlJHcDhuOFgyX1plVWppTGdsQzR4NUNHRWQxa2RjVHBXQk1RV3E1VnNld2MiLCJzaWciOiJIU1JxcFdzNkV3ZU5SekRhYnovdGlZWkJ2VE1oSUxGWVJvd3oya3lFUlJ1NDNucDVqTkcxTkhmZUx0ZUZycWQ2WGdoaXgzYlc5cGxRbzR1MnFVSXRDQT09In0sImFjY2VwdGVkX2F0IjoxODAwMDAwOTAwfQ==",
+        "key": "u6RZfDu6Eq6ArDybuV1Pl9ZddK0pETSmRiVfiLr4Ins",
+        "sig": "ABxI59I3z1kYOrWpPGscN8dTvssdba0iE0vmdj7IW/YlZklWmnjntLm/ChLXiF0n0I0xi+gc1zQy2uFT4gwXDA=="
+      },
+      "valid": false,
+      "why": "the receipt's key is not the submission's owner_key"
+    },
+    {
+      "name": "submission not signed by its worker",
+      "receipt": {
+        "type": "receipt",
+        "payload": "eyJ2IjoxLCJzdWJtaXNzaW9uIjp7InR5cGUiOiJzdWJtaXNzaW9uIiwicGF5bG9hZCI6ImV5SjJJam94TENKMFlYTnJYMmxrSWpvaWRERWlMQ0poZEhSbGJYQjBJam94TENKdmQyNWxjbDlyWlhraU9pSkVXWEphZDB4dmVqTllXRkZEVUdGM1JYZEliWEJaUWtnM05EVlRabmxyUjBwWFQzRTFZelpQWXpocklpd2lkMjl5YTJWeVgydGxlU0k2SWxKSGNEaHVPRmd5WDFwbFZXcHBUR2RzUXpSNE5VTkhSV1F4YTJSalZIQlhRazFSVjNFMVZuTmxkMk1pTENKemRXMXRZWEo1SWpvaVZHaGxJSE4xYlNCcGN5QTFOUzRpTENKdmRYUndkWFJ6SWpwYmV5SnVZVzFsSWpvaVlXNXpkMlZ5TG0xa0lpd2ljMmhoTWpVMklqb2lOR000TW1FeU1qRmlOVGMxWTJVM1ptVXhNVGhpTW1VNFkyUm1NRGMyTkdKbU5HVm1OVGN3WVRNd01UZGxPREJpTm1Rek5ETTRZV1k1TURrMVpqTTNOaUlzSW5OcGVtVWlPak45WFN3aVkyeGhhVzFsWkY5aGRDSTZNVGd3TURBd01EQXdNQ3dpYzNWaWJXbDBkR1ZrWDJGMElqb3hPREF3TURBd05qQXdMQ0psWm1admNuUWlPbnNpYzJWamIyNWtjeUk2TmpBd0xDSjBiMnRsYm5NaU9qRXlNREI5ZlE9PSIsImtleSI6InU2UlpmRHU2RXE2QXJEeWJ1VjFQbDlaZGRLMHBFVFNtUmlWZmlMcjRJbnMiLCJzaWciOiJCR3NvSjg2RW1HV0x4L3JZZzd0SFhpZ1NJdy9yWi96UU96QmZEY2o4ZGV6cTdDaUFOcW5nV3VTcFhaaXlsYUZNQlA5NjBTeVRZWCtPbEpKOFZ6bzFBUT09In0sImFjY2VwdGVkX2F0IjoxODAwMDAwOTAwfQ==",
+        "key": "DYrZwLoz3XXQCPawEwHmpYBH745SfykGJWOq5c6Oc8k",
+        "sig": "khHQjGK4OtSFgSXSXYRzTvQ8KB1t29t4i4K6obX9tDDu+ciou2ThZbstFsFZXMjfXayS0YPXH0bNV061cBGLDg=="
+      },
+      "valid": false,
+      "why": "the submission's key is not its worker_key"
+    }
+  ]
+}

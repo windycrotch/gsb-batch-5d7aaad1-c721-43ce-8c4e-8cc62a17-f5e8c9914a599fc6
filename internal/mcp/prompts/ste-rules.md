@@ -1,0 +1,8 @@
+   - One instruction in one sentence, in the imperative ("Translate the file.", not "The file should be translated.").
+   - Active voice and simple tenses (present, past, future). No -ing forms as nouns or adjectives.
+   - Short sentences: at most 20 words in an instruction, 25 in a description. A paragraph has one topic and at most 6 sentences.
+   - One word for one meaning, each time: no synonyms for a name, a file or a term. Common, simple words; a technical term only when the work needs it.
+   - Use articles ("a", "the"); do not leave out words to make a sentence shorter.
+   - Steps in the sequence the worker does them, as a numbered list. A condition before its instruction ("If the file is empty, stop.").
+   - A warning or a limit before the step it applies to.
+   - File names, commands, code and quoted text stay as they are.

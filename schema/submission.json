@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imece.invalid/schema/submission.json",
+  "title": "submission payload",
+  "description": "The worker's result of one attempt. Signed by the worker.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "protocol version"
+    },
+    "task_id": {
+      "$ref": "common.json#/$defs/task_id"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "owner_key": {
+      "$ref": "common.json#/$defs/key"
+    },
+    "worker_key": {
+      "$ref": "common.json#/$defs/key"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "outputs": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "common.json#/$defs/blobref"
+      }
+    },
+    "claimed_at": {
+      "$ref": "common.json#/$defs/time"
+    },
+    "submitted_at": {
+      "$ref": "common.json#/$defs/time"
+    },
+    "effort": {
+      "$ref": "common.json#/$defs/effort"
+    },
+    "parent": {
+      "$ref": "common.json#/$defs/parent"
+    }
+  },
+  "required": [
+    "v",
+    "task_id",
+    "attempt",
+    "owner_key",
+    "worker_key",
+    "summary",
+    "outputs",
+    "claimed_at",
+    "submitted_at",
+    "effort"
+  ]
+}

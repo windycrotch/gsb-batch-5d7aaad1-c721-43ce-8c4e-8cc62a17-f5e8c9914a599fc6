@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imece.invalid/schema/grant.json",
+  "title": "grant payload",
+  "description": "The owner's statement that a worker holds a task for one attempt.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "protocol version"
+    },
+    "task": {
+      "$ref": "common.json#/$defs/task"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "owner_key": {
+      "$ref": "common.json#/$defs/key"
+    },
+    "worker_key": {
+      "$ref": "common.json#/$defs/key"
+    },
+    "claimed_at": {
+      "$ref": "common.json#/$defs/time"
+    },
+    "lease_until": {
+      "$ref": "common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "v",
+    "task",
+    "attempt",
+    "owner_key",
+    "worker_key",
+    "claimed_at",
+    "lease_until"
+  ]
+}

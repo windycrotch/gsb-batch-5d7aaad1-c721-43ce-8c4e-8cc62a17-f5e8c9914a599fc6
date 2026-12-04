@@ -1,0 +1,101 @@
+{
+  "about": "File names in inputs and outputs (docs/protocol.md, Blob transfer, Names).",
+  "names": [
+    {
+      "name": "answer.md",
+      "valid": true
+    },
+    {
+      "name": "docs/a b/c.txt",
+      "valid": true
+    },
+    {
+      "name": "ünicode/dosya.md",
+      "valid": true
+    },
+    {
+      "name": "repo.bundle",
+      "valid": true
+    },
+    {
+      "name": ".hidden",
+      "valid": true
+    },
+    {
+      "name": "a..b",
+      "valid": true
+    },
+    {
+      "name": "",
+      "valid": false
+    },
+    {
+      "name": "/abs",
+      "valid": false
+    },
+    {
+      "name": "a//b",
+      "valid": false
+    },
+    {
+      "name": "./a",
+      "valid": false
+    },
+    {
+      "name": "a/../b",
+      "valid": false
+    },
+    {
+      "name": "..",
+      "valid": false
+    },
+    {
+      "name": "dot.",
+      "valid": false
+    },
+    {
+      "name": "space ",
+      "valid": false
+    },
+    {
+      "name": "back\\slash",
+      "valid": false
+    },
+    {
+      "name": "c:x",
+      "valid": false
+    },
+    {
+      "name": "what?",
+      "valid": false
+    },
+    {
+      "name": "CON",
+      "valid": false
+    },
+    {
+      "name": "con.txt",
+      "valid": false
+    },
+    {
+      "name": "sub/LPT9.md",
+      "valid": false
+    },
+    {
+      "name": "nul",
+      "valid": false
+    },
+    {
+      "name": "tab\there",
+      "valid": false
+    },
+    {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "valid": false
+    },
+    {
+      "name": "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a",
+      "valid": false
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+/imece
+/imece.exe
+/dist/
+*.db
+*.db-shm
+*.db-wal
+*.key
+/docs/plans/
+.DS_Store

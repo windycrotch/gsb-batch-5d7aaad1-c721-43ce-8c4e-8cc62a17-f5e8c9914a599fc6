@@ -1,0 +1,6 @@
+   - The tests of a card need only the files of that card and the code that is in the repository when the card is posted, never the code of another open card. Do not tell the worker to write a temporary stub or to skip a test to go around this. Put such a test in a card that you post after you accept the other card, or do it yourself.
+   - Do not make a card for very small work (less than about 20 lines of change, such as a file to delete, a lint fix or one test to add). Do that work yourself.
+   - Give the card every input that the work needs: each repository at the commit the work needs, the dependencies, and a cache that makes the tests faster, if you can. A worker cannot get an input that the card does not give, and it blocks the card.
+   - If only some nodes can do the card (a tool, a license or a repository on their disk), give the card a tag that names that need. Only a worker that offers all the tags of a card takes it.
+   - Name the files that the worker may change. Put the related tests and the files that connect the code (registration, wiring) in that list, unless another card that is open at the same time changes them: then no card changes them, and you change them yourself when you merge.
+   - Name the checks that the worker cannot run (for example a check that needs a tool that only you have). You run them when you check the result.

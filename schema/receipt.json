@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://imece.invalid/schema/receipt.json",
+  "title": "receipt payload",
+  "description": "The owner's acceptance. Wraps the worker's submission envelope, so it carries both signatures.",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "protocol version"
+    },
+    "submission": {
+      "$ref": "envelope.json"
+    },
+    "accepted_at": {
+      "$ref": "common.json#/$defs/time"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "v",
+    "submission",
+    "accepted_at"
+  ]
+}
