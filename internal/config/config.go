@@ -317,6 +317,21 @@ type Config struct {
 	index                    authzIndex                 `mapstructure:"-" json:"-"` // per-issuer owner-bucketed index over effective (see index.go)
 	mappedRoles              map[string]struct{}        `mapstructure:"-" json:"-"` // mappedRoleKey of every role a mapping names; tag-auth never grants these
 	auditable                map[string]map[string]bool `mapstructure:"-" json:"-"` // per-issuer claim names the config references (see auditable.go)
+
+	// Generation is the Provider-assigned identity of one immutable published
+	// snapshot. It is never configuration (not read from YAML/env) and is
+	// dropped by the JSON base clone, so every reload stamps a fresh value.
+	// A request pins the *Config it decides on and records this value in its
+	// audit/log trail; 0 is an unstamped literal (renders as "static").
+	Generation uint64 `mapstructure:"-" json:"-"`
+}
+
+// GenerationLabel is the stable audit/log identifier of this snapshot.
+func (c *Config) GenerationLabel() string {
+	if c == nil || c.Generation == 0 {
+		return "static"
+	}
+	return strconv.FormatUint(c.Generation, 10)
 }
 
 // envKeyReplacer must match the SetEnvKeyReplacer configured in LoadConfig.

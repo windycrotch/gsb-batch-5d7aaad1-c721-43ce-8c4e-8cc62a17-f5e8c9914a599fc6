@@ -48,6 +48,9 @@ var ConfigIdPIssuerCollision = newEvent("config.idp.issuer_collision")
 // ConfigMappingsStale is emitted when role mappings are older than mappings_max_stale and requests are refused (Error).
 var ConfigMappingsStale = newEvent("config.mappings_stale")
 
+// ConfigGenerationRebound is emitted when a request's stale-gate refresh publishes a newer config generation and the request restarts verification and authorization on it (Info).
+var ConfigGenerationRebound = newEvent("config.generation.rebound")
+
 // ConfigS3OwnerUnpinned is emitted once at startup when the S3 config overlay is read without ExpectedBucketOwner (Warn).
 var ConfigS3OwnerUnpinned = newEvent("config.s3_owner_unpinned")
 

@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `validate -strict` exits 1 on any warning (ignored unknown key, shadowed grant, inactive audit trail), for CI gating.
 - `validate -sources DIR` reads every `s3://` source from `DIR/KEY`, so a config repo validates without S3 access.
+- Every published config snapshot carries a monotonic `configGeneration`; audit records and `authz.decision`/`request` log lines carry it, and a request that restarts on a refreshed generation emits `config.generation.rebound` with `fromConfigGeneration`/`configGeneration`.
+- `scripts/acceptance-generation-pinning.sh` runs the generation-pinning scenarios at the processor and `cmd/local` HTTP entry, plus the stale/drift/tag regression guards.
+
+### Fixed
+
+- A request now binds one config generation for extraction, authorization, account/tag resolution, session policy/tags/name and audit; if the post-auth stale gate triggers a refresh that publishes a newer generation, the whole verification and authorization pass restarts on that generation instead of mixing two. The AWS consumer resolves account/cross-account config from the request-pinned generation via context.
+- A rejected config refresh logs `config.reload.failure` with the rejection reason and the retained `configGeneration`/failure count; the last-good generation keeps serving and the rejected bytes never affect later decisions. Refresh interval gates use monotonic time so a sub-interval test clock cannot skip a due refresh on coarse clocks.
 
 ### Changed
 

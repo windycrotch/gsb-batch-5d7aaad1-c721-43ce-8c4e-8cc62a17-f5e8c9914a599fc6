@@ -15,7 +15,7 @@ This file is a map plus the rules code cannot state. Read `processor.go` top to 
 
 ## Rules
 
-- One `cfg := provider.Get()` per request, passed as `input.Config`; extraction and authorization must see the same generation.
+- One request binds one `*config.Config` generation per pass: `cfg := provider.Get()` after the start `RefreshIfDue`, passed as `input.Config` and pinned into the ctx via `config.WithPinnedConfig` (the AWS consumer prefers it for account/cross-account resolution). `authorizeRequest` loops: if the post-auth stale `MaybeRefresh` swaps in a newer pointer, restart extraction+authz on it (`config.generation.rebound`); never mix two generations. The terminal audit record's `configGeneration` is stamped in `recordDecision` from the final `o.cfg`.
 - Claims enter only through `ClaimsExtractorInterface`; adapters never call the validator. Delegated adapters use `ParseRoleOnlyRequestBody`.
 - Failures are sentinel errors in `types.go`, mapped only by `classifyError`.
 - Log through `logevent` with the request logger and `ctx`; never token material. Claim values go through `subjectAttr` / `cfg.LogClaimValues`.

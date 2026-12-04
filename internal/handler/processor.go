@@ -91,18 +91,21 @@ func (r *RequestProcessor) refuse(ctx context.Context, o *authzOutcome, stage, r
 	return r.deny(ctx, o, msg, ret)
 }
 
-// authorizeRequest runs refresh, extraction, account check and authorization; it records the deny itself on failure.
-func (r *RequestProcessor) authorizeRequest(ctx context.Context, requestData *RequestData, input validator.ExtractionInput, requestID string, log *slog.Logger) (*authzOutcome, error) {
+// maxGenerationRebounds caps restarts when refreshes keep publishing newer
+// generations inside one request; the normal stale-gate swap needs exactly one.
+const maxGenerationRebounds = 4
+
+// authorizeRequest runs refresh, extraction, account check and authorization,
+// binding every stage of the pass to one config generation. If the post-auth
+// stale gate triggers a refresh that publishes a newer generation, the whole
+// verification-and-authorization pass restarts on that generation; two
+// generations are never mixed inside one decision. It records the terminal
+// deny itself on failure.
+func (r *RequestProcessor) authorizeRequest(ctx context.Context, requestData *RequestData, input validator.ExtractionInput, requestID string, baseLog *slog.Logger) (*authzOutcome, error) {
 	startTime, _ := ctx.Value(StartTimeContextKey).(time.Time)
 
-	r.provider.RefreshIfDue(ctx)
-	cfg := r.provider.Get()
-
-	// One config generation for both extraction and authorization.
-	input.Config = cfg
-
 	jwtMode := inputMode(input)
-	logevent.Debug(ctx, log, logevent.TokenExtract, "extracting claims", slog.String("jwtMode", jwtMode))
+	logevent.Debug(ctx, baseLog, logevent.TokenExtract, "extracting claims", slog.String("jwtMode", jwtMode))
 
 	rec := &auditRecord{
 		RequestID:     requestID,
@@ -121,126 +124,165 @@ func (r *RequestProcessor) authorizeRequest(ctx context.Context, requestData *Re
 		return time.Since(startTime).Milliseconds()
 	}
 
-	o := &authzOutcome{cfg: cfg, rec: rec, log: log, elapsed: elapsed}
+	// The request-start refresh completes before the single Get that binds
+	// this request's first generation.
+	r.provider.RefreshIfDue(ctx)
+	cfg := r.provider.Get()
 
-	claims, err := r.extractor.Extract(ctx, input)
-	if err != nil {
-		rec.setErrorReason("extract", err)
-		rec.preAuth = true
-		return nil, r.deny(ctx, o, "Claims extraction failed", fmt.Errorf("%w: %w", ErrTokenValidationFailed, err), rec.reasonAttr(cfg.LogClaimValues))
-	}
+	// verifiedClaims is the identity a previous (superseded) generation verified;
+	// it attributes a post-rebound re-extraction failure to the authenticated caller.
+	var verifiedClaims *gtypes.Claims
+	rebounds := 0
 
-	// Stale is gated only after authentication so anonymous callers cannot wait on a refresh or trigger the Error log.
-	if _, _, stale := r.provider.Stale(); stale {
-		r.provider.MaybeRefresh(ctx)
-		if age, limit, stale := r.provider.Stale(); stale {
-			rec.setIdentity(cfg, claims)
-			o.rec.Stage, o.rec.Reason = "config", "mappings older than mappings_max_stale"
-			logevent.Error(ctx, log, logevent.ConfigMappingsStale, "role mappings are stale; refusing request",
-				slog.Int64("ageMs", age.Milliseconds()), slog.Int64("maxStaleMs", limit.Milliseconds()))
-			return nil, r.deny(ctx, o, "Configuration stale", ErrConfigStale)
-		}
-		if fresh := r.provider.Get(); fresh != cfg {
-			cfg = fresh
-			input.Config, o.cfg = cfg, cfg
-			authed := claims
-			if claims, err = r.extractor.Extract(ctx, input); err != nil {
-				rec.setIdentity(cfg, authed)
+	for {
+		// One config generation for extraction and authorization.
+		input.Config = cfg
+		attemptCtx := config.WithPinnedConfig(ctx, cfg)
+
+		o := &authzOutcome{cfg: cfg, rec: rec, log: baseLog, elapsed: elapsed}
+
+		claims, err := r.extractor.Extract(attemptCtx, input)
+		if err != nil {
+			if verifiedClaims == nil {
+				// First extraction against the bound generation failed: pre-auth, always batched.
 				rec.setErrorReason("extract", err)
+				rec.preAuth = true
 				return nil, r.deny(ctx, o, "Claims extraction failed", fmt.Errorf("%w: %w", ErrTokenValidationFailed, err), rec.reasonAttr(cfg.LogClaimValues))
 			}
+			// The rebound generation rejected a token an earlier generation verified;
+			// keep the authenticated identity on the record while the terminal path
+			// and the audit generation stay on the generation that rejected it.
+			rec.setIdentity(cfg, verifiedClaims)
+			rec.setErrorReason("extract", err)
+			return nil, r.deny(ctx, o, "Claims extraction failed", fmt.Errorf("%w: %w", ErrTokenValidationFailed, err), rec.reasonAttr(cfg.LogClaimValues))
 		}
-	}
-	o.claims = claims
+		verifiedClaims = claims
+		o.claims = claims
 
-	requestedRole := requestData.Role
-
-	rec.setIdentity(cfg, claims)
-
-	if cfg.LogClaimValues {
-		reqAttrs := []any{slog.String("roleArn", requestedRole)}
-		for _, a := range identityAttrs(claims) {
-			reqAttrs = append(reqAttrs, a)
+		// Stale is gated only after authentication so anonymous callers cannot wait on a refresh or trigger the Error log.
+		if _, _, stale := r.provider.Stale(); stale {
+			r.provider.MaybeRefresh(attemptCtx)
+			if age, limit, stale := r.provider.Stale(); stale {
+				rec.setIdentity(cfg, claims)
+				o.rec.Stage, o.rec.Reason = "config", "mappings older than mappings_max_stale"
+				logevent.Error(attemptCtx, baseLog, logevent.ConfigMappingsStale, "role mappings are stale; refusing request",
+					slog.Int64("ageMs", age.Milliseconds()), slog.Int64("maxStaleMs", limit.Milliseconds()))
+				return nil, r.deny(ctx, o, "Configuration stale", ErrConfigStale)
+			}
+			if fresh := r.provider.Get(); fresh != cfg {
+				rebounds++
+				logevent.Info(attemptCtx, baseLog, logevent.ConfigGenerationRebound,
+					"request restarted on a newer config generation after stale refresh",
+					slog.Uint64("fromConfigGeneration", cfg.Generation),
+					slog.Uint64("configGeneration", fresh.Generation),
+					slog.Int("rebound", rebounds))
+				if rebounds > maxGenerationRebounds {
+					// Generations keep advancing under concurrent refreshes; fail closed
+					// instead of deciding on a snapshot the request cannot pin. The
+					// terminal authz.decision line carries stage=config and the reason.
+					o.cfg = fresh
+					rec.setIdentity(fresh, claims)
+					o.rec.Stage, o.rec.Reason = "config", "config generation changed repeatedly during the request"
+					return nil, r.deny(ctx, o, "Configuration generation unstable", ErrConfigStale)
+				}
+				// Re-run extraction AND authorization on the new generation; the old
+				// cfg's decision is discarded entirely, never mixed into the result.
+				cfg = fresh
+				continue
+			}
 		}
-		o.log = o.log.With(slog.Group("request", reqAttrs...))
-	} else {
-		o.log = o.log.With(slog.Group("request", slog.String("roleArn", requestedRole)))
-	}
-	log = o.log
 
-	// IsTargetAccountAllowed encodes disabled-means-hub-only (fail closed).
-	ok, aerr := r.consumer.IsTargetAccountAllowed(ctx, requestedRole)
-	if aerr != nil {
-		rec.setErrorReason("account_check", aerr)
-		return nil, r.deny(ctx, o, "Account allow-list check failed", ErrAssumeRoleFailed, rec.reasonAttr(cfg.LogClaimValues))
-	}
-	if !ok {
-		return nil, r.refuse(ctx, o, "account_check", reasonAccountNotAllowed, "Target account not allowed", ErrAccountNotAllowed)
-	}
+		requestedRole := requestData.Role
 
-	// claims.Raw: generic issuers' claims have no typed struct field.
-	claimsMap := claims.Raw
-	if claimsMap == nil {
-		claimsMap = map[string]any{}
-	}
-	o.claimsMap = claimsMap
+		rec.setIdentity(cfg, claims)
 
-	logevent.Debug(ctx, log, logevent.TokenValidated, "token validated",
-		slog.Int64("validationMs", elapsed()),
-	)
-	if cfg.LogClaimValues {
-		logevent.Debug(ctx, log, logevent.TokenClaims, "validated claims", slog.Any("claims", claims))
-	}
-
-	decision := cfg.Authorize(claims.Issuer, claims.Subject, requestedRole, claimsMap)
-	o.decision = decision
-	roles := decision.Roles
-	explicitlyAllowed := decision.Matched && slices.Contains(roles, requestedRole)
-
-	allowed := explicitlyAllowed
-	if explicitlyAllowed {
-		rec.MatchedVia = "explicit"
-	}
-	mayTagAuth := !allowed && cfg.TagAuthMayGrant(requestedRole)
-	lookupFailed, lookupTransient := false, false
-	if mayTagAuth {
-		roleTags, terr := r.consumer.GetRoleTags(ctx, requestedRole)
-		if terr != nil {
-			lookupFailed = true
-			lookupTransient = aws.IsTransient(terr)
-			logevent.Warn(ctx, log, logevent.AuthzTagAuthLookupFailure, "role tag lookup failed",
-				slog.String("error", terr.Error()))
-		} else if cfg.TagAuth.Authorize(roleTags, claimsMap, claims.Issuer, claims.Subject) {
-			allowed = true
-			rec.MatchedVia = "tag-auth"
-			logevent.Info(ctx, log, logevent.AuthzTagAuthSuccess, "authorized via role tags")
-		}
-	}
-
-	if !allowed {
-		rec.Stage = "authorize"
-		rec.Reason = "role not allowed for this subject or its conditions are not met"
-		if cfg.TagAuthOn() && !mayTagAuth {
-			rec.Reason = "role is named by a mapping, so tag-auth is not consulted; no mapping allowed it for this subject or its conditions"
-		}
-		if lookupFailed {
-			rec.Reason = "tag-auth role tag lookup failed"
-		}
-		if lookupTransient {
-			rec.Reason = "tag-auth role tag lookup failed transiently"
-		}
-		denyAttrs := []slog.Attr{slog.Any("allowedRoles", roles)}
+		// Every log line for the rest of the pass carries the pinned generation.
+		genAttr := slog.Uint64("configGeneration", cfg.Generation)
 		if cfg.LogClaimValues {
-			denyAttrs = append(denyAttrs, identityAttrs(claims)...)
+			reqAttrs := []any{slog.String("roleArn", requestedRole), genAttr}
+			for _, a := range identityAttrs(claims) {
+				reqAttrs = append(reqAttrs, a)
+			}
+			o.log = o.log.With(slog.Group("request", reqAttrs...))
+		} else {
+			o.log = o.log.With(slog.Group("request", slog.String("roleArn", requestedRole), genAttr))
 		}
-		ret, msg := ErrRoleNotPermitted, "Role not allowed for this subject or its conditions are not met"
-		if lookupTransient {
-			ret, msg = ErrRoleTagsUnavailable, "Role tags could not be read"
-		}
-		return nil, r.deny(ctx, o, msg, ret, denyAttrs...)
-	}
+		log := o.log
 
-	return o, nil
+		// IsTargetAccountAllowed encodes disabled-means-hub-only (fail closed).
+		ok, aerr := r.consumer.IsTargetAccountAllowed(attemptCtx, requestedRole)
+		if aerr != nil {
+			rec.setErrorReason("account_check", aerr)
+			return nil, r.deny(ctx, o, "Account allow-list check failed", ErrAssumeRoleFailed, rec.reasonAttr(cfg.LogClaimValues))
+		}
+		if !ok {
+			return nil, r.refuse(ctx, o, "account_check", reasonAccountNotAllowed, "Target account not allowed", ErrAccountNotAllowed)
+		}
+
+		// claims.Raw: generic issuers' claims have no typed struct field.
+		claimsMap := claims.Raw
+		if claimsMap == nil {
+			claimsMap = map[string]any{}
+		}
+		o.claimsMap = claimsMap
+
+		logevent.Debug(ctx, log, logevent.TokenValidated, "token validated",
+			slog.Int64("validationMs", elapsed()),
+		)
+		if cfg.LogClaimValues {
+			logevent.Debug(ctx, log, logevent.TokenClaims, "validated claims", slog.Any("claims", claims))
+		}
+
+		decision := cfg.Authorize(claims.Issuer, claims.Subject, requestedRole, claimsMap)
+		o.decision = decision
+		roles := decision.Roles
+		explicitlyAllowed := decision.Matched && slices.Contains(roles, requestedRole)
+
+		allowed := explicitlyAllowed
+		if explicitlyAllowed {
+			rec.MatchedVia = "explicit"
+		}
+		mayTagAuth := !allowed && cfg.TagAuthMayGrant(requestedRole)
+		lookupFailed, lookupTransient := false, false
+		if mayTagAuth {
+			roleTags, terr := r.consumer.GetRoleTags(attemptCtx, requestedRole)
+			if terr != nil {
+				lookupFailed = true
+				lookupTransient = aws.IsTransient(terr)
+				logevent.Warn(ctx, log, logevent.AuthzTagAuthLookupFailure, "role tag lookup failed",
+					slog.String("error", terr.Error()))
+			} else if cfg.TagAuth.Authorize(roleTags, claimsMap, claims.Issuer, claims.Subject) {
+				allowed = true
+				rec.MatchedVia = "tag-auth"
+				logevent.Info(ctx, log, logevent.AuthzTagAuthSuccess, "authorized via role tags")
+			}
+		}
+
+		if !allowed {
+			rec.Stage = "authorize"
+			rec.Reason = "role not allowed for this subject or its conditions are not met"
+			if cfg.TagAuthOn() && !mayTagAuth {
+				rec.Reason = "role is named by a mapping, so tag-auth is not consulted; no mapping allowed it for this subject or its conditions"
+			}
+			if lookupFailed {
+				rec.Reason = "tag-auth role tag lookup failed"
+			}
+			if lookupTransient {
+				rec.Reason = "tag-auth role tag lookup failed transiently"
+			}
+			denyAttrs := []slog.Attr{slog.Any("allowedRoles", roles)}
+			if cfg.LogClaimValues {
+				denyAttrs = append(denyAttrs, identityAttrs(claims)...)
+			}
+			ret, msg := ErrRoleNotPermitted, "Role not allowed for this subject or its conditions are not met"
+			if lookupTransient {
+				ret, msg = ErrRoleTagsUnavailable, "Role tags could not be read"
+			}
+			return nil, r.deny(ctx, o, msg, ret, denyAttrs...)
+		}
+
+		return o, nil
+	}
 }
 
 // ProcessRequest authorizes once, then issues credentials through the IdP (every request under idp.only, else IdP-enabled roles) or AssumeRole.
@@ -249,6 +291,9 @@ func (r *RequestProcessor) ProcessRequest(ctx context.Context, requestData *Requ
 	if err != nil {
 		return nil, err
 	}
+	// The issuance phase (session policy/tags/name, STS and the consumer's own
+	// account gate) resolves config through the same pinned generation.
+	ctx = config.WithPinnedConfig(ctx, o.cfg)
 	o.rec.RequestedDurationSeconds = int(requestData.DurationSeconds)
 	if err := checkDuration(requestData.DurationSeconds); err != nil {
 		return nil, r.refuse(ctx, o, "duration", "invalid or excessive duration", "Duration refused", err)

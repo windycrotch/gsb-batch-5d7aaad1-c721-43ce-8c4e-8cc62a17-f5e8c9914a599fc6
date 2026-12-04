@@ -74,6 +74,11 @@ type auditRecord struct {
 
 	Expiry *time.Time `json:"expiry,omitempty"`
 
+	// ConfigGeneration is the Provider generation of the exact Config this
+	// decision was made and granted under; every stage of the request (token
+	// validation, authorization, session policy/tags/name, STS call) used it.
+	ConfigGeneration uint64 `json:"configGeneration,omitempty"`
+
 	ProcessingMS int64 `json:"processingMs"` // per-request wall-clock time
 }
 
@@ -148,6 +153,9 @@ func auditLogAttrs(rec *auditRecord, logClaimValues bool) []slog.Attr {
 		slog.String("matchedRole", rec.matchedRole()),
 		slog.Int64("processingMs", rec.ProcessingMS),
 	}
+	if rec.ConfigGeneration > 0 {
+		attrs = append(attrs, slog.Uint64("configGeneration", rec.ConfigGeneration))
+	}
 	appendIf := func(key, value string) {
 		if value != "" {
 			attrs = append(attrs, slog.String(key, value))
@@ -191,6 +199,12 @@ func subjectAttr(cfg *config.Config, subject string) slog.Attr {
 
 // recordDecision logs the redacted rec and sends it to the sink; a synchronous-path failure wraps ErrAuditWriteFailed and must fail closed.
 func (r *RequestProcessor) recordDecision(ctx context.Context, log *slog.Logger, cfg *config.Config, rec *auditRecord) error {
+	// The terminal record always names the generation its final path used; the
+	// cfg argument is o.cfg at the terminal deny/allow site, so a rebound
+	// request records the new generation it actually decided under.
+	if cfg != nil {
+		rec.ConfigGeneration = cfg.Generation
+	}
 	rec.redact(cfg.LogClaimValues)
 	// Unauthenticated floods must not hammer the shared S3 prefix and fail real allows closed.
 	enforced := cfg.AuditEnforced() && !rec.preAuth

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -101,15 +102,21 @@ func TestRunWritesDocuments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if di.Mode().Perm() != 0o755 {
-				t.Errorf("dir mode = %o, want 755", di.Mode().Perm())
-			}
 			fi, err := os.Stat(filepath.Join(dir, "jwks.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if fi.Mode().Perm() != 0o644 {
-				t.Errorf("file mode = %o, want 644", fi.Mode().Perm())
+			// Windows maps every created file/dir to broad ACL permission bits
+			// (0666/0777); the Unix 0755/0644 contract is enforced on POSIX.
+			if runtime.GOOS != "windows" {
+				if di.Mode().Perm() != 0o755 {
+					t.Errorf("dir mode = %o, want 755", di.Mode().Perm())
+				}
+				if fi.Mode().Perm() != 0o644 {
+					t.Errorf("file mode = %o, want 644", fi.Mode().Perm())
+				}
+			} else if fi.Mode().Perm()&0o400 == 0 {
+				t.Errorf("exported jwks is not readable: mode = %o", fi.Mode().Perm())
 			}
 		})
 	}

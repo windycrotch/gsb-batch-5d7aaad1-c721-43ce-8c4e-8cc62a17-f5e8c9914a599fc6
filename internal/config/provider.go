@@ -53,12 +53,14 @@ func WithClock(now func() time.Time) ProviderOption {
 // Provider serves the active configuration and lazily refreshes it, swapping atomically from a pristine base.
 type Provider struct {
 	current       atomic.Pointer[Config]
-	base          *Config      // pristine env/file/defaults config, cloned on each refresh
-	interval      atomic.Int64 // nanoseconds; <= 0 means disabled
-	format        string       // viper config type ("json"/"yaml"/"toml")
-	lastRefresh   atomic.Int64 // unix nanos of last successful refresh; 0 = never
-	lastAttempt   atomic.Int64 // unix nanos of last refresh attempt, success or failure; 0 = never
-	failures      atomic.Int32 // consecutive failed attempts
+	base          *Config                   // pristine env/file/defaults config, cloned on each refresh
+	interval      atomic.Int64              // nanoseconds; <= 0 means disabled
+	format        string                    // viper config type ("json"/"yaml"/"toml")
+	lastRefresh   atomic.Int64              // unix nanos of last successful refresh; 0 = never
+	lastAttempt   atomic.Int64              // unix nanos of last refresh attempt, success or failure; 0 = never
+	lastAttemptAt atomic.Pointer[time.Time] // monotonic-bearing timestamp of the last attempt, for interval gates
+	gen           atomic.Uint64             // monotonic generation counter stamped on every published snapshot
+	failures      atomic.Int32              // consecutive failed attempts
 	now           func() time.Time
 	sem           chan struct{}              // 1-slot lock serializing refreshes; a channel so stale callers can wait with ctx
 	fetch         FetchFunc                  // nil if there's no primary remote/S3 config overlay
@@ -77,6 +79,7 @@ func NewStaticProvider(cfg *Config, opts ...ProviderOption) *Provider {
 	for _, opt := range opts {
 		opt(p)
 	}
+	p.stampGeneration(cfg)
 	p.current.Store(cfg)
 	return p
 }
@@ -88,9 +91,21 @@ func NewProvider(base *Config, interval time.Duration, format string, fetch Fetc
 		opt(p)
 	}
 	p.interval.Store(int64(interval))
+	p.stampGeneration(base)
 	p.current.Store(base)
 	return p
 }
+
+// stampGeneration assigns the provider's next monotonic generation to cfg.
+// Every pointer a request can pin is stamped exactly once at publication.
+func (p *Provider) stampGeneration(cfg *Config) {
+	if cfg != nil && cfg.Generation == 0 {
+		cfg.Generation = p.gen.Add(1)
+	}
+}
+
+// Generation returns the generation number of the currently active snapshot.
+func (p *Provider) Generation() uint64 { return p.Get().Generation }
 
 // FreezeIdP records the IdP config the running service was built from; nil means none was built.
 func (p *Provider) FreezeIdP(c *IdPConfig) {
@@ -149,19 +164,26 @@ func (p *Provider) maybeRefresh(ctx context.Context, waitIfStale bool) {
 	rctx, cancel, callerBound := detach(ctx)
 	defer cancel()
 	if err := p.attemptLocked(rctx, callerBound); err != nil {
-		logevent.Error(ctx, nil, logevent.ConfigReloadFailure, "configuration refresh failed; keeping previous configuration", slog.String("error", err.Error()))
+		logevent.Error(ctx, nil, logevent.ConfigReloadFailure, "configuration refresh failed; keeping previous configuration",
+			slog.String("error", err.Error()),
+			slog.Uint64("configGeneration", p.Get().Generation),
+			slog.Int64("consecutiveFailures", int64(p.failures.Load())))
 	}
 }
 
 // due reports whether the interval, stretched 2x/4x/8x by consecutive failures, has elapsed since the last attempt; while stale it is at most staleRetryInterval.
+// The gate compares monotonic timestamps: wall-clock UnixNano has coarse resolution on some platforms (and can jump), which would make a sub-tick interval read as "not due".
 func (p *Provider) due(interval time.Duration, stale bool) bool {
-	last := p.lastAttempt.Load()
-	if last == 0 {
-		return true
-	}
 	wait := interval << min(p.failures.Load(), 3)
 	if stale {
 		wait = min(interval, staleRetryInterval)
+	}
+	if last := p.lastAttemptAt.Load(); last != nil {
+		return p.now().Sub(*last) >= wait
+	}
+	last := p.lastAttempt.Load()
+	if last == 0 {
+		return true
 	}
 	return p.now().UnixNano()-last >= int64(wait)
 }
@@ -204,7 +226,9 @@ func detach(ctx context.Context) (context.Context, context.CancelFunc, bool) {
 
 // attemptLocked runs one refresh and records it for backoff; a caller-imposed ctx end is not a failure. Must be called with p.sem held.
 func (p *Provider) attemptLocked(ctx context.Context, callerBound bool) error {
-	p.lastAttempt.Store(p.now().UnixNano())
+	now := p.now()
+	p.lastAttempt.Store(now.UnixNano())
+	p.lastAttemptAt.Store(&now)
 	err := p.refreshLocked(ctx)
 	switch {
 	case err == nil:
@@ -312,6 +336,7 @@ func (p *Provider) refreshLocked(ctx context.Context) error {
 	if only && p.idpFrozen && p.frozenIdP == nil {
 		return errors.New("reload sets idp.only but no idp was built at startup: restart to apply")
 	}
+	p.stampGeneration(cfg)
 	p.current.Store(cfg)
 	p.fragments = nextFragments
 	p.overlaySum, p.built = sum, true
@@ -323,6 +348,7 @@ func (p *Provider) refreshLocked(ctx context.Context) error {
 	}
 
 	logevent.Info(ctx, nil, logevent.ConfigReloadSuccess, "configuration reloaded",
+		slog.Uint64("configGeneration", cfg.Generation),
 		slog.Int("roleMappings", len(cfg.effective)),
 		slog.Int("fragments", len(cfg.fragmentSources())))
 	if reloadedMode != cfg.JWTValidation.Mode {

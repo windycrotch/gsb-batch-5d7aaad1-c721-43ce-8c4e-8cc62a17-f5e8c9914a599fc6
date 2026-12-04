@@ -676,10 +676,11 @@ func TestHotReload_AuthorizationDecisionFollowsRemoteConfig(t *testing.T) {
 
 	base := auditTestCfg(t, false, false)
 	// A 1ns interval makes every request due for a refresh, so the test does not
-	// depend on wall-clock timing to observe the reload.
+	// depend on wall-clock timing to observe the reload. The stepping clock keeps
+	// the due gate advancing even where the OS monotonic tick is coarse.
 	provider := config.NewProvider(base, time.Nanosecond, "json", func(context.Context) ([]byte, error) {
 		return []byte(*payload.Load()), nil
-	})
+	}, config.WithClock(steppingClock()))
 	require.NoError(t, provider.Refresh(context.Background()))
 
 	proc := handler.NewRequestProcessor(provider, mockConsumer(t),

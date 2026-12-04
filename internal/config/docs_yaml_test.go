@@ -244,11 +244,13 @@ func TestFragmentChecksumPinsDottedPath(t *testing.T) {
 	require.NoError(t, os.WriteFile(frag, []byte("role_mappings: []\n"), 0o600))
 
 	cfg := baseConfig(t)
+	// Single-quoted YAML keeps Windows backslashes literal: a double-quoted
+	// scalar would read "\u..." in the temp path as a Unicode escape.
 	src := `
 config_fragments:
-  - "` + frag + `"
+  - '` + frag + `'
 config_fragment_checksums:
-  - uri: "` + frag + `"
+  - uri: '` + frag + `'
     checksum: "sha256:a1b2c3"
 `
 	require.NoError(t, cfg.MergeBytes([]byte(src), "yaml"))
@@ -548,7 +550,9 @@ func TestSplitConfigExamplesLoad(t *testing.T) {
 	t.Run("mappings.yaml authorizes through a provider", func(t *testing.T) {
 		const uri = "s3://octo-aow-config-111122223333/mappings.yaml"
 		require.Contains(t, string(service), uri)
-		local := strings.Replace(string(service), uri, mappings, 1)
+		// Forward slashes keep the absolute Windows path valid inside the
+		// double-quoted YAML scalar and are accepted by os.ReadFile.
+		local := strings.Replace(string(service), uri, filepath.ToSlash(mappings), 1)
 		local = strings.Replace(local, "config_reload_interval: 60s\n", "", 1)
 
 		cfg := &config.Config{}
@@ -754,7 +758,9 @@ func TestFragmentsExampleLoads(t *testing.T) {
 	load := func(t *testing.T, fragDir string) (*config.Provider, error) {
 		t.Helper()
 		require.Contains(t, string(service), prefix)
-		local := strings.ReplaceAll(string(service), prefix, fragDir+"/")
+		// Slash form keeps Windows temp/absolute paths literal-safe inside the
+		// YAML scalars and readable by os.Open.
+		local := strings.ReplaceAll(string(service), prefix, filepath.ToSlash(fragDir)+"/")
 		local = strings.Replace(local, "config_reload_interval: 60s", "config_reload_interval: 0s", 1)
 		cfg := &config.Config{}
 		require.NoError(t, cfg.MergeBytes([]byte(local), "yaml"))

@@ -60,8 +60,15 @@ type AwsConsumer struct {
 	roleMissCache map[string]cachedMiss  // keyed by role ARN
 }
 
-// cfg returns the live config if a source is wired, else the construction-time Config.
-func (a *AwsConsumer) cfg() *gtvcfg.Config {
+// cfg returns the config generation the current request is pinned to, when the
+// caller bound one; otherwise the live config source (hot reload), falling back
+// to the construction-time Config. Request-path calls therefore resolve
+// account rules and cross-account transport from the SAME generation as the
+// processor's authorization, even if a reload swaps the provider mid-request.
+func (a *AwsConsumer) cfg(ctx context.Context) *gtvcfg.Config {
+	if pinned := gtvcfg.PinnedConfigFromContext(ctx); pinned != nil {
+		return pinned
+	}
 	if a.configSource != nil {
 		if c := a.configSource(); c != nil {
 			return c
@@ -101,7 +108,7 @@ func (a *AwsConsumer) SessionName(ctx context.Context, name string) string {
 
 // spokeCredsFor returns cached spoke-role credentials for account; (nil, nil) for the hub or with cross-account off.
 func (a *AwsConsumer) spokeCredsFor(ctx context.Context, account string) (aws.CredentialsProvider, error) {
-	cfg := a.cfg()
+	cfg := a.cfg(ctx)
 	if cfg == nil || cfg.CrossAccount == nil || !cfg.CrossAccount.Enabled {
 		return nil, nil
 	}
@@ -194,7 +201,7 @@ func (a *AwsConsumer) assumeSpoke(ctx context.Context, cfg *gtvcfg.Config, accou
 		slog.Time("expires", expires))
 
 	a.mu.Lock()
-	if live := a.cfg(); live != nil && live.CrossAccount != nil && spokeCacheKey(account, live.CrossAccount) == key {
+	if live := a.cfg(ctx); live != nil && live.CrossAccount != nil && spokeCacheKey(account, live.CrossAccount) == key {
 		a.spokeCache[account] = cachedCreds{key: key, provider: provider, expires: expires}
 	}
 	a.mu.Unlock()
@@ -289,7 +296,7 @@ func (a *AwsConsumer) AssumeRole(ctx context.Context, roleArn, sessionName strin
 	}
 
 	// Transitive so ABAC survives further role chaining by the target role.
-	if cfg := a.cfg(); cfg != nil && cfg.SessionTagsTransitive {
+	if cfg := a.cfg(ctx); cfg != nil && cfg.SessionTagsTransitive {
 		if keys := TransitiveKeys(assumeRoleInput.Tags); len(keys) > 0 {
 			assumeRoleInput.TransitiveTagKeys = keys
 		}
@@ -306,7 +313,7 @@ func (a *AwsConsumer) AssumeRole(ctx context.Context, roleArn, sessionName strin
 		return nil, fmt.Errorf("resolve caller identity: %w", err)
 	}
 
-	if !targetAllowed(a.cfg(), account, hub) {
+	if !targetAllowed(a.cfg(ctx), account, hub) {
 		return nil, fmt.Errorf("%w: %s", ErrAccountNotAllowed, roleArn)
 	}
 
@@ -442,7 +449,7 @@ func (a *AwsConsumer) IsTargetAccountAllowed(ctx context.Context, roleArn string
 	if err != nil {
 		return false, fmt.Errorf("resolve hub account: %w", err)
 	}
-	return targetAllowed(a.cfg(), account, hub), nil
+	return targetAllowed(a.cfg(ctx), account, hub), nil
 }
 
 // targetAllowed is the cross_account rule: disabled means hub-only.
