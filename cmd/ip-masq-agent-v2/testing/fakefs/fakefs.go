@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +29,16 @@ type FileSystem interface {
 	Stat(name string) (os.FileInfo, error)
 	ReadFile(name string) ([]byte, error)
 	ReadDir(name string) ([]os.DirEntry, error)
+}
+
+// MutableFileSystem is a FileSystem whose contents can be changed between and
+// during reads. It exists so tests can deterministically reproduce a config
+// directory that is replaced while a refresh round is reading it.
+type MutableFileSystem interface {
+	FileSystem
+	// SetFiles replaces the whole filesystem contents atomically from the
+	// caller's point of view.
+	SetFiles(files []File)
 }
 
 // DefaultFS implements FileSystem using the local disk
@@ -144,4 +155,117 @@ func NewFileInfo() *FileInfo {
 		isDir:   false,
 		sys:     nil,
 	}
+}
+
+// MutatingFS is a thread-safe in-memory FileSystem whose contents can be
+// replaced atomically at any time, including from hooks that fire in the middle
+// of a refresh round. Every replacement gets a new, monotonically increasing
+// modification time, so replacing a file with same-sized content is still
+// visible as a change. It never touches the real disk.
+type MutatingFS struct {
+	mu         sync.Mutex
+	files      []File
+	version    int64
+	readDirCnt int
+
+	// Hooks, if set, run while no internal lock is held, so a hook may call
+	// SetFiles. They make mid-read directory mutations deterministic in tests.
+	BeforeReadDir  func(name string)
+	AfterReadDir   func(name string)
+	BeforeReadFile func(name string)
+}
+
+// SetFiles atomically replaces the filesystem contents and bumps the version
+// used as the entries' modification time.
+func (fs *MutatingFS) SetFiles(files []File) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	copied := make([]File, len(files))
+	copy(copied, files)
+	fs.files = copied
+	fs.version++
+}
+
+// ReadDirCount returns how many times ReadDir has been called, which lets tests
+// count snapshot attempts.
+func (fs *MutatingFS) ReadDirCount() int {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return fs.readDirCnt
+}
+
+// FilesCopy returns a copy of the current files so tests can trigger a version
+// bump (a new modification-time view) without changing the contents themselves.
+func (fs *MutatingFS) FilesCopy() []File {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	copied := make([]File, len(fs.files))
+	copy(copied, fs.files)
+	return copied
+}
+
+func (fs *MutatingFS) Stat(name string) (os.FileInfo, error) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	for _, file := range fs.files {
+		if strings.EqualFold(filepath.Join(file.Path, file.Name), name) {
+			return fs.fileInfo(file), nil
+		}
+	}
+	return nil, &os.PathError{Op: "stat", Path: name, Err: errors.New("errno 2")}
+}
+
+func (fs *MutatingFS) ReadFile(name string) ([]byte, error) {
+	if fs.BeforeReadFile != nil {
+		fs.BeforeReadFile(name)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	for _, file := range fs.files {
+		if strings.EqualFold(filepath.Join(file.Path, file.Name), name) {
+			return []byte(file.Content), nil
+		}
+	}
+	return nil, &os.PathError{
+		Op:   "open",
+		Path: name,
+		Err:  errors.New("errno 2"), // errno 2 is ENOENT, since the file shouldn't exist
+	}
+}
+
+func (fs *MutatingFS) ReadDir(name string) ([]os.DirEntry, error) {
+	if fs.BeforeReadDir != nil {
+		fs.BeforeReadDir(name)
+	}
+	fs.mu.Lock()
+	files := make([]File, len(fs.files))
+	copy(files, fs.files)
+	version := fs.version
+	fs.readDirCnt++
+	fs.mu.Unlock()
+	if fs.AfterReadDir != nil {
+		fs.AfterReadDir(name)
+	}
+
+	var entries []os.DirEntry
+	for _, file := range files {
+		if file.Path != name {
+			continue
+		}
+		f := NewFileInfo()
+		f.name = file.Name
+		f.size = int64(len([]byte(file.Content)))
+		f.modTime = time.Unix(version, 0)
+		entries = append(entries, f)
+	}
+	return entries, nil
+}
+
+// fileInfo builds FileInfo for a file at the current version. Caller holds mu.
+func (fs *MutatingFS) fileInfo(file File) *FileInfo {
+	f := NewFileInfo()
+	f.name = file.Name
+	f.size = int64(len([]byte(file.Content)))
+	f.modTime = time.Unix(fs.version, 0)
+	return f
 }

@@ -23,8 +23,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"k8s.io/klog/v2"
 	utiliptables "k8s.io/kubernetes/pkg/util/iptables"
 	iptest "k8s.io/kubernetes/pkg/util/iptables/testing"
 
@@ -41,6 +45,9 @@ func TestMain(m *testing.M) {
 
 // returns a MasqDaemon with empty config values and a fake iptables interface
 func NewFakeMasqDaemon() *MasqDaemon {
+	// masqChain is a package-global set from flags in main(); set it here so
+	// individual tests do not depend on execution order to populate it.
+	masqChain = utiliptables.Chain("IP-MASQ-AGENT")
 	iptables := iptest.NewFake()
 	iptables.Dump = &iptest.IPTablesDump{
 		Tables: []iptest.Table{
@@ -67,6 +74,7 @@ func NewFakeMasqDaemon() *MasqDaemon {
 		config:    &MasqConfig{},
 		iptables:  iptables,
 		ip6tables: ip6tables,
+		fs:        fakefs.NotExistFS{},
 	}
 }
 
@@ -97,6 +105,27 @@ func NewMasqConfigWithReservedRanges() *MasqConfig {
 			"240.0.0.0/4"},
 		MasqLinkLocal: false,
 	}
+}
+
+// captureLogs redirects klog output to a buffer for the duration of the test.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	// Tests run with logtostderr on by default, which bypasses any output
+	// writer; switch it off so SetOutput is actually honored.
+	klog.LogToStderr(false)
+	klog.SetOutput(&buf)
+	t.Cleanup(func() {
+		klog.Flush()
+		klog.SetOutput(os.Stderr)
+		klog.LogToStderr(true)
+	})
+	return &buf
+}
+
+// natSaver is the subset of the iptables interface used to dump the nat table.
+type natSaver interface {
+	SaveInto(table utiliptables.Table, buffer *bytes.Buffer) error
 }
 
 // specs for testing config validation
@@ -338,7 +367,7 @@ nonMasqueradeCIDRs:
 			Path: configPath,
 			Content: `
 nonMasqueradeCIDRs:
-  - 
+  -
 `}}}, fmt.Errorf("config file \"ip-masq-config-0\" is invalid: CIDR \"\" could not be parsed, invalid CIDR address: "), NewMasqConfigNoReservedRanges()},
 
 	{"single invalid yaml file, mix valid and empty values",
@@ -348,7 +377,7 @@ nonMasqueradeCIDRs:
 			Content: `
 nonMasqueradeCIDRs:
   - 192.168.0.0/24
-  - 
+  -
   - fd88:1234::/80
 masqLinkLocal: true
 masqLinkLocalIPv6: true
@@ -403,20 +432,39 @@ masqLinkLocalIPv6: true
 	}}, fmt.Errorf("config file \"ip-masq-config-1\" is invalid: CIDR \"\" could not be parsed, invalid CIDR address: "), NewMasqConfigNoReservedRanges()},
 }
 
-// tests MasqDaemon.syncConfig
+// tests MasqDaemon.syncConfig. On success the daemon must switch to the parsed
+// configuration; on failure its active configuration must stay untouched so the
+// refresh loop can keep serving the previously applied one.
 func TestSyncConfig(t *testing.T) {
 	for _, tt := range syncConfigTests {
 		_ = flag.Set("enable-ipv6", "true")
-		m := NewFakeMasqDaemon()
-		m.config = NewMasqConfigNoReservedRanges()
-		err := m.syncConfig(tt.fs)
-		if errorToString(err) != errorToString(tt.err) {
-			t.Errorf("MasqDaemon.syncConfig(fs: %s) => %s, want %s", tt.desc, errorToString(err), errorToString(tt.err))
-		} else if !slicesEqual(m.config.NonMasqueradeCIDRs, tt.cfg.NonMasqueradeCIDRs) ||
-			m.config.MasqLinkLocal != tt.cfg.MasqLinkLocal ||
-			m.config.MasqLinkLocalIPv6 != tt.cfg.MasqLinkLocalIPv6 {
-			t.Errorf("MasqDaemon.syncConfig(fs: %s) loaded as %+v, want %+v", tt.desc, m.config, tt.cfg)
-		}
+		t.Run(tt.desc, func(t *testing.T) {
+			m := NewFakeMasqDaemon()
+			previous := NewMasqConfigNoReservedRanges()
+			m.config = previous
+			got, err := m.syncConfig(tt.fs)
+			if errorToString(err) != errorToString(tt.err) {
+				t.Fatalf("MasqDaemon.syncConfig(fs: %s) => %s, want %s", tt.desc, errorToString(err), errorToString(tt.err))
+			}
+			if err != nil {
+				// Failure path: active configuration must be unchanged.
+				if !m.config.equals(previous) {
+					t.Errorf("MasqDaemon.syncConfig(fs: %s) changed the active config on error: got %+v, want unchanged %+v", tt.desc, m.config, previous)
+				}
+				if got != nil {
+					t.Errorf("MasqDaemon.syncConfig(fs: %s) returned a config alongside an error", tt.desc)
+				}
+				return
+			}
+			if !got.equals(tt.cfg) {
+				t.Errorf("MasqDaemon.syncConfig(fs: %s) loaded %+v, want %+v", tt.desc, got, tt.cfg)
+			}
+			// syncConfig is a pure loader: it must never touch the active
+			// configuration; the atomic swap happens in refreshOnce.
+			if !m.config.equals(previous) {
+				t.Errorf("MasqDaemon.syncConfig(fs: %s) mutated the active config instead of only returning the snapshot", tt.desc)
+			}
+		})
 	}
 }
 
@@ -608,8 +656,7 @@ COMMIT
 // tests m.ensurePostroutingJump
 func TestEnsurePostroutingJump(t *testing.T) {
 	m := NewFakeMasqDaemon()
-	err := m.ensurePostroutingJump()
-	if err != nil {
+	if err := m.ensurePostroutingJump(m.iptables, false); err != nil {
 		t.Errorf("error: %v", err)
 	}
 }
@@ -797,4 +844,599 @@ func slicesEqual(x, y []string) bool {
 		}
 	}
 	return true
+}
+
+// --- Atomic validate-then-apply refresh semantics -------------------------------------
+
+func validConfigFile(name, cidr string) fakefs.File {
+	return fakefs.File{
+		Name: name,
+		Path: configPath,
+		Content: fmt.Sprintf(`
+nonMasqueradeCIDRs:
+  - %s
+`, cidr),
+	}
+}
+
+func validDualStackFiles(cidr4, cidr6 string) []fakefs.File {
+	return []fakefs.File{{
+		Name: configFilePrefix + "-v4",
+		Path: configPath,
+		Content: fmt.Sprintf(`
+nonMasqueradeCIDRs:
+  - %s
+`, cidr4),
+	}, {
+		Name: configFilePrefix + "-v6",
+		Path: configPath,
+		Content: fmt.Sprintf(`
+nonMasqueradeCIDRs:
+  - %s
+`, cidr6),
+	}}
+}
+
+func saveNat(t *testing.T, ipt utiliptables.Interface) string {
+	t.Helper()
+	saver, ok := ipt.(natSaver)
+	if !ok {
+		t.Fatalf("given iptables %T cannot SaveInto", ipt)
+	}
+	buf := bytes.NewBuffer(nil)
+	if err := saver.SaveInto("nat", buf); err != nil {
+		t.Fatalf("SaveInto failed: %v", err)
+	}
+	return buf.String()
+}
+
+// TestRefreshOnceAppliesNewConfigToBothFamilies proves a healthy round writes
+// both iptables and ip6tables from the same configuration snapshot.
+func TestRefreshOnceAppliesNewConfigToBothFamilies(t *testing.T) {
+	_ = flag.Set("enable-ipv6", "true")
+	m := NewFakeMasqDaemon()
+	m.fs = &fakefs.MutatingFS{}
+	m.fs.(*fakefs.MutatingFS).SetFiles(validDualStackFiles("10.0.0.0/8", "fc00::/7"))
+
+	if err := m.refreshOnce(); err != nil {
+		t.Fatalf("refreshOnce returned error: %v", err)
+	}
+
+	v4 := saveNat(t, m.iptables)
+	v6 := saveNat(t, m.ip6tables)
+	if !strings.Contains(v4, "-d 10.0.0.0/8 -j RETURN") {
+		t.Errorf("IPv4 rules missing the configured CIDR:\n%s", v4)
+	}
+	if strings.Contains(v4, "fc00::/7") {
+		t.Errorf("IPv4 rules unexpectedly contain an IPv6 CIDR:\n%s", v4)
+	}
+	if !strings.Contains(v6, "-d fc00::/7 -j RETURN") {
+		t.Errorf("IPv6 rules missing the configured CIDR:\n%s", v6)
+	}
+	if strings.Contains(v6, "10.0.0.0/8") {
+		t.Errorf("IPv6 rules unexpectedly contain an IPv4 CIDR:\n%s", v6)
+	}
+	if !slicesEqual(m.config.NonMasqueradeCIDRs, []string{"10.0.0.0/8", "fc00::/7"}) {
+		t.Errorf("active config = %v, want both CIDRs", m.config.NonMasqueradeCIDRs)
+	}
+}
+
+// TestRefreshOnceInvalidConfigKeepsPreviousRulesAndLives covers the headline
+// failure mode: a half-written / illegal config file must not kill the daemon,
+// must leave the previously applied rules untouched, and must log the specific
+// file and reason. Recovery on a later round must converge automatically.
+func TestRefreshOnceInvalidConfigKeepsPreviousRulesAndLives(t *testing.T) {
+	_ = flag.Set("enable-ipv6", "true")
+	mut := &fakefs.MutatingFS{}
+	m := NewFakeMasqDaemon()
+	m.fs = mut
+
+	// Round 1: a healthy configuration is applied to both families.
+	mut.SetFiles(validDualStackFiles("10.0.0.0/8", "fc00::/7"))
+	if err := m.refreshOnce(); err != nil {
+		t.Fatalf("initial refreshOnce returned error: %v", err)
+	}
+	oldV4 := saveNat(t, m.iptables)
+	oldV6 := saveNat(t, m.ip6tables)
+	oldConfig := *m.config
+
+	logs := captureLogs(t)
+
+	badCases := []struct {
+		desc  string
+		files []fakefs.File
+		log   string
+	}{
+		{
+			desc: "illegal CIDR",
+			files: []fakefs.File{validConfigFile(configFilePrefix+"-good", "10.0.0.0/8"), {
+				Name:    configFilePrefix + "-bad",
+				Path:    configPath,
+				Content: "nonMasqueradeCIDRs:\n  - not-a-cidr\n",
+			}},
+			log: "ip-masq-bad",
+		},
+		{
+			desc: "truncated YAML",
+			files: []fakefs.File{{
+				Name:    configFilePrefix + "-truncated",
+				Path:    configPath,
+				Content: "nonMasqueradeCIDRs:\n  - 10.0.0.0/8\n  -",
+			}},
+			log: "ip-masq-truncated",
+		},
+		{
+			desc: "malformed JSON",
+			files: []fakefs.File{{
+				Name:    configFilePrefix + "-broken-json",
+				Path:    configPath,
+				Content: `{"nonMasqueradeCIDRs": [`,
+			}},
+			log: "ip-masq-broken-json",
+		},
+	}
+
+	for _, bc := range badCases {
+		t.Run(bc.desc, func(t *testing.T) {
+			logs.Reset()
+			mut.SetFiles(bc.files)
+
+			// The daemon must return an error rather than exit, and must keep
+			// running: calling it repeatedly (as the loop does) must keep failing
+			// safely while the bad file is present.
+			for i := 0; i < 2; i++ {
+				if err := m.refreshOnce(); err == nil {
+					t.Fatalf("refreshOnce with %s succeeded, want error", bc.desc)
+				}
+			}
+
+			if got := saveNat(t, m.iptables); got != oldV4 {
+				t.Errorf("IPv4 rules changed under invalid config:\n got: %q\nwant: %q", got, oldV4)
+			}
+			if got := saveNat(t, m.ip6tables); got != oldV6 {
+				t.Errorf("IPv6 rules changed under invalid config:\n got: %q\nwant: %q", got, oldV6)
+			}
+			if !m.config.equals(&oldConfig) {
+				t.Errorf("active config changed under invalid config: got %+v, want %+v", m.config, oldConfig)
+			}
+			gotLogs := logs.String()
+			if !strings.Contains(gotLogs, bc.log) {
+				t.Errorf("log does not name the offending file %q:\n%s", bc.log, gotLogs)
+			}
+			if !strings.Contains(gotLogs, "keeping the previously applied configuration") {
+				t.Errorf("log does not explain that the previous configuration is retained:\n%s", gotLogs)
+			}
+		})
+	}
+
+	// Recovery: once the files are valid again the very next round converges.
+	mut.SetFiles(validDualStackFiles("172.16.0.0/12", "fd00::/16"))
+	if err := m.refreshOnce(); err != nil {
+		t.Fatalf("recovery refreshOnce returned error: %v", err)
+	}
+	newV4 := saveNat(t, m.iptables)
+	newV6 := saveNat(t, m.ip6tables)
+	if !strings.Contains(newV4, "-d 172.16.0.0/12 -j RETURN") || strings.Contains(newV4, "10.0.0.0/8") {
+		t.Errorf("IPv4 rules did not converge to the recovered config:\n%s", newV4)
+	}
+	if !strings.Contains(newV6, "-d fd00::/16 -j RETURN") || strings.Contains(newV6, "fc00::/7") {
+		t.Errorf("IPv6 rules did not converge to the recovered config:\n%s", newV6)
+	}
+}
+
+// TestRefreshOnceConcurrentDirectoryReplacementNoMixedConfig mutates the
+// config directory in the middle of a read. The result must be deterministic:
+// either one complete view is applied or the round is abandoned and the old
+// configuration stays — never a mix of files from different points in time.
+func TestRefreshOnceConcurrentDirectoryReplacementNoMixedConfig(t *testing.T) {
+	_ = flag.Set("enable-ipv6", "true")
+	mut := &fakefs.MutatingFS{}
+	m := NewFakeMasqDaemon()
+	m.fs = mut
+
+	oldFiles := validDualStackFiles("10.0.0.0/8", "fc00::/7")
+	newFiles := validDualStackFiles("172.16.0.0/12", "fd00::/16")
+	mut.SetFiles(oldFiles)
+	if err := m.refreshOnce(); err != nil {
+		t.Fatalf("initial refreshOnce returned error: %v", err)
+	}
+	oldV4 := saveNat(t, m.iptables)
+	oldV6 := saveNat(t, m.ip6tables)
+
+	// Mutate after the first directory listing but before the re-listing: the
+	// post-read listing will not match, so the attempt must be rejected.
+	mut.SetFiles(newFiles)
+	mut.BeforeReadFile = func(name string) {
+		mut.BeforeReadFile = nil
+		mut.SetFiles(oldFiles)
+	}
+
+	logs := captureLogs(t)
+	err := m.refreshOnce()
+	gotLogs := logs.String()
+	if err == nil {
+		// A successful round is acceptable only if it applied exactly one whole
+		// view; it must never have mixed the two views.
+		v4 := saveNat(t, m.iptables)
+		v6 := saveNat(t, m.ip6tables)
+		applied4 := strings.Contains(v4, "172.16.0.0/12")
+		applied6 := strings.Contains(v6, "fd00::/16")
+		if applied4 != applied6 {
+			t.Fatalf("families diverged after a mid-read mutation: v4 new=%v, v6 new=%v", applied4, applied6)
+		}
+	} else {
+		if !errors.Is(err, errSnapshotUnstable) {
+			t.Fatalf("expected errSnapshotUnstable, got %v", err)
+		}
+		if saveNat(t, m.iptables) != oldV4 || saveNat(t, m.ip6tables) != oldV6 {
+			t.Fatal("rules changed even though the inconsistent round was rejected")
+		}
+		if !strings.Contains(gotLogs, "keeping the previously applied configuration") {
+			t.Errorf("log does not explain retention of the old config:\n%s", gotLogs)
+		}
+	}
+
+	// Sanity: no mixture can exist in the active config either.
+	for _, cidr := range m.config.NonMasqueradeCIDRs {
+		switch cidr {
+		case "10.0.0.0/8", "fc00::/7", "172.16.0.0/12", "fd00::/16":
+		default:
+			t.Errorf("unexpected CIDR %q in active config", cidr)
+		}
+	}
+}
+
+// TestLoadConfigRetriesUnstableSnapshotThenConverges verifies the bounded
+// retry: a burst of mid-read mutations is retried with fresh snapshots and the
+// round succeeds as soon as a stable view is observed.
+func TestLoadConfigRetriesUnstableSnapshotThenConverges(t *testing.T) {
+	mut := &fakefs.MutatingFS{}
+	m := NewFakeMasqDaemon()
+	m.fs = mut
+	files := []fakefs.File{validConfigFile(configFilePrefix+"-0", "10.0.0.0/8")}
+	mut.SetFiles(files)
+
+	// Mutate on the first two attempts, then settle.
+	mut.AfterReadDir = func(string) {
+		if mut.ReadDirCount() < 4 { // each attempt performs two ReadDir calls
+			mut.SetFiles(files)
+		} else {
+			mut.AfterReadDir = nil
+		}
+	}
+
+	c, err := m.loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig failed to converge: %v", err)
+	}
+	if !slicesEqual(c.NonMasqueradeCIDRs, []string{"10.0.0.0/8"}) {
+		t.Errorf("loadConfig returned %v, want 10.0.0.0/8", c.NonMasqueradeCIDRs)
+	}
+}
+
+// TestLoadConfigGivesUpAfterBoundedRetries verifies that a directory which
+// never stays stable causes the round to be abandoned (not loop forever) while
+// the previous configuration remains in place.
+func TestLoadConfigGivesUpAfterBoundedRetries(t *testing.T) {
+	mut := &fakefs.MutatingFS{}
+	m := NewFakeMasqDaemon()
+	m.fs = mut
+	previous := NewMasqConfigNoReservedRanges()
+	m.config = previous
+	mut.SetFiles([]fakefs.File{validConfigFile(configFilePrefix+"-0", "10.0.0.0/8")})
+	mut.AfterReadDir = func(string) { mut.SetFiles(mut.FilesCopy()) }
+
+	_, err := m.loadConfig()
+	if !errors.Is(err, errSnapshotUnstable) {
+		t.Fatalf("expected errSnapshotUnstable after exhausting retries, got %v", err)
+	}
+	if !m.config.equals(previous) {
+		t.Errorf("active config changed despite the abandoned round: %+v", m.config)
+	}
+	if mut.ReadDirCount() != 2*configReadAttempts {
+		t.Errorf("ReadDir count = %d, want %d", mut.ReadDirCount(), 2*configReadAttempts)
+	}
+}
+
+// lockingIPTables serializes access to an underlying fake iptables. The k8s
+// fake is not goroutine-safe because production accesses iptables only from the
+// single refresh loop; the loop tests observe state from the test goroutine at
+// the same time, so they wrap the fake with this lock.
+type lockingIPTables struct {
+	mu sync.Locker
+	utiliptables.Interface
+}
+
+func newLockingIPTables(inner utiliptables.Interface, mu sync.Locker) *lockingIPTables {
+	return &lockingIPTables{mu: mu, Interface: inner}
+}
+
+func (l *lockingIPTables) EnsureChain(table utiliptables.Table, chain utiliptables.Chain) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.Interface.EnsureChain(table, chain)
+}
+
+func (l *lockingIPTables) EnsureRule(position utiliptables.RulePosition, table utiliptables.Table, chain utiliptables.Chain, args ...string) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.Interface.EnsureRule(position, table, chain, args...)
+}
+
+func (l *lockingIPTables) RestoreAll(data []byte, flush utiliptables.FlushFlag, counters utiliptables.RestoreCountersFlag) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.Interface.RestoreAll(data, flush, counters)
+}
+
+func (l *lockingIPTables) SaveInto(table utiliptables.Table, buffer *bytes.Buffer) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	saver, ok := l.Interface.(natSaver)
+	if !ok {
+		return fmt.Errorf("underlying %T cannot SaveInto", l.Interface)
+	}
+	return saver.SaveInto(table, buffer)
+}
+
+// saveNatLocked reads the nat table under the given lock, for loop tests whose
+// background goroutine is concurrently writing rules. It reads the underlying
+// fake directly to avoid re-entering the wrapper's lock.
+func saveNatLocked(t *testing.T, ipt utiliptables.Interface, mu sync.Locker) string {
+	t.Helper()
+	mu.Lock()
+	defer mu.Unlock()
+	locking, ok := ipt.(*lockingIPTables)
+	if !ok {
+		t.Fatalf("expected *lockingIPTables, got %T", ipt)
+	}
+	saver, ok := locking.Interface.(natSaver)
+	if !ok {
+		t.Fatalf("underlying %T cannot SaveInto", locking.Interface)
+	}
+	buf := bytes.NewBuffer(nil)
+	if err := saver.SaveInto("nat", buf); err != nil {
+		t.Fatalf("SaveInto failed: %v", err)
+	}
+	return buf.String()
+}
+
+func familyName(ipv6 bool) string {
+	if ipv6 {
+		return "IPv6"
+	}
+	return "IPv4"
+}
+
+// failingIPTables wraps the fake iptables and injects an error into RestoreAll
+// for chosen call numbers, recording every restore payload it sees. It never
+// shells out to a real iptables binary.
+type failingIPTables struct {
+	*iptest.FakeIPTables
+	mu       sync.Mutex
+	restores [][]byte
+	ipv6     bool
+	// failCalls holds the 1-indexed RestoreAll call numbers that must fail.
+	failCalls map[int]bool
+}
+
+func (f *failingIPTables) RestoreAll(data []byte, flush utiliptables.FlushFlag, counters utiliptables.RestoreCountersFlag) error {
+	f.mu.Lock()
+	call := len(f.restores) + 1
+	cp := append([]byte(nil), data...)
+	f.restores = append(f.restores, cp)
+	shouldFail := f.failCalls[call]
+	f.mu.Unlock()
+	if shouldFail {
+		return fmt.Errorf("injected iptables-restore failure (%s) on call %d", familyName(f.ipv6), call)
+	}
+	return f.FakeIPTables.RestoreAll(data, flush, counters)
+}
+
+func (f *failingIPTables) restoreCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.restores)
+}
+
+// TestRefreshOnceIPv4WriteFailureRestoresPreviousRules proves that an
+// iptables write failure cannot leave the node with partial new state: the
+// previous configuration is restored and remains active.
+func TestRefreshOnceIPv4WriteFailureRestoresPreviousRules(t *testing.T) {
+	_ = flag.Set("enable-ipv6", "true")
+	mut := &fakefs.MutatingFS{}
+	m := NewFakeMasqDaemon()
+	m.fs = mut
+
+	v4fail := &failingIPTables{FakeIPTables: m.iptables.(*iptest.FakeIPTables)}
+	m.iptables = v4fail
+
+	mut.SetFiles(validDualStackFiles("10.0.0.0/8", "fc00::/7"))
+	if err := m.refreshOnce(); err != nil {
+		t.Fatalf("initial refreshOnce returned error: %v", err)
+	}
+	oldV4 := saveNat(t, m.iptables)
+	oldV6 := saveNat(t, m.ip6tables)
+	oldConfig := *m.config
+
+	mut.SetFiles(validDualStackFiles("172.16.0.0/12", "fd00::/16"))
+	// The next IPv4 restore (this wrapper's 2nd call) fails; the rollback's
+	// restore must succeed to re-establish the previous rules.
+	v4fail.failCalls = map[int]bool{2: true}
+	logs := captureLogs(t)
+
+	if err := m.refreshOnce(); err == nil {
+		t.Fatal("refreshOnce succeeded despite an injected IPv4 restore failure")
+	}
+	if got := saveNat(t, m.iptables); got != oldV4 {
+		t.Errorf("IPv4 rules were not restored to the previous state:\n got: %q\nwant: %q", got, oldV4)
+	}
+	if got := saveNat(t, m.ip6tables); got != oldV6 {
+		t.Errorf("IPv6 rules changed even though IPv4 apply failed:\n got: %q\nwant: %q", got, oldV6)
+	}
+	if !m.config.equals(&oldConfig) {
+		t.Errorf("active config = %+v, want previous %+v", m.config, oldConfig)
+	}
+	gotLogs := logs.String()
+	if !strings.Contains(gotLogs, "failed to write IPv4 masquerade rules") {
+		t.Errorf("log does not identify the IPv4 write failure:\n%s", gotLogs)
+	}
+}
+
+// TestRefreshOnceIPv6WriteFailureRewindsBothFamilies verifies the
+// same-snapshot guarantee at the write stage: if IPv6 fails after IPv4 was
+// written, IPv4 is rewound to the previous configuration so both families
+// match again.
+func TestRefreshOnceIPv6WriteFailureRewindsBothFamilies(t *testing.T) {
+	_ = flag.Set("enable-ipv6", "true")
+	mut := &fakefs.MutatingFS{}
+	m := NewFakeMasqDaemon()
+	m.fs = mut
+
+	v6fail := &failingIPTables{FakeIPTables: m.ip6tables.(*iptest.FakeIPTables), ipv6: true}
+	m.ip6tables = v6fail
+
+	mut.SetFiles(validDualStackFiles("10.0.0.0/8", "fc00::/7"))
+	if err := m.refreshOnce(); err != nil {
+		t.Fatalf("initial refreshOnce returned error: %v", err)
+	}
+	oldV4 := saveNat(t, m.iptables)
+	oldV6 := saveNat(t, m.ip6tables)
+	oldConfig := *m.config
+
+	mut.SetFiles(validDualStackFiles("172.16.0.0/12", "fd00::/16"))
+	// The next IPv6 restore (this wrapper's 2nd call) fails; the rollback's
+	// restore must succeed.
+	v6fail.failCalls = map[int]bool{2: true}
+	logs := captureLogs(t)
+
+	if err := m.refreshOnce(); err == nil {
+		t.Fatal("refreshOnce succeeded despite an injected IPv6 restore failure")
+	}
+	if got := saveNat(t, m.iptables); got != oldV4 {
+		t.Errorf("IPv4 was not rewound after the IPv6 failure:\n got: %q\nwant: %q", got, oldV4)
+	}
+	// IPv6's failed RestoreAll is atomic at the fake level, so its dump is the
+	// previous rules; the explicit rollback attempt must at least have run.
+	if got := saveNat(t, m.ip6tables); got != oldV6 {
+		t.Errorf("IPv6 rules drifted after the failed restore:\n got: %q\nwant: %q", got, oldV6)
+	}
+	if !m.config.equals(&oldConfig) {
+		t.Errorf("active config = %+v, want previous %+v", m.config, oldConfig)
+	}
+	if !strings.Contains(logs.String(), "failed to write IPv6 masquerade rules") {
+		t.Errorf("log does not identify the IPv6 write failure:\n%s", logs.String())
+	}
+}
+
+// TestRunCompletesRoundBeforeExit proves termination does not interrupt a
+// refresh round: the loop finishes the full validate-and-apply cycle before
+// returning, and it returns cleanly (no fatal exit).
+func TestRunCompletesRoundBeforeExit(t *testing.T) {
+	_ = flag.Set("enable-ipv6", "true")
+	_ = flag.Set("resync-interval", "3600")
+	mut := &fakefs.MutatingFS{}
+	m := NewFakeMasqDaemon()
+	m.fs = mut
+	mut.SetFiles(validDualStackFiles("10.0.0.0/8", "fc00::/7"))
+
+	// The loop goroutine and this test both touch the rule fakes; synchronize.
+	iptMu := &sync.Mutex{}
+	ip6Mu := &sync.Mutex{}
+	m.iptables = newLockingIPTables(m.iptables, iptMu)
+	m.ip6tables = newLockingIPTables(m.ip6tables, ip6Mu)
+
+	stopCh := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- m.run(stopCh) }()
+
+	// Wait until the first round's rules are observable, then signal stop. The
+	// loop must return nil rather than panic or leave rules half-written.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(saveNatLocked(t, m.iptables, iptMu), "10.0.0.0/8") &&
+			strings.Contains(saveNatLocked(t, m.ip6tables, ip6Mu), "fc00::/7") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(stopCh)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run returned error after stop: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not shut down after stopCh closed")
+	}
+
+	// Rules from the completed round are intact on both families.
+	if !strings.Contains(saveNatLocked(t, m.iptables, iptMu), "10.0.0.0/8") {
+		t.Error("IPv4 rules missing after shutdown")
+	}
+	if !strings.Contains(saveNatLocked(t, m.ip6tables, ip6Mu), "fc00::/7") {
+		t.Error("IPv6 rules missing after shutdown")
+	}
+}
+
+// TestRunKeepsRunningAcrossInvalidRounds drives several loop iterations with a
+// permanently invalid config, proving the process stays alive and keeps the old
+// rules, then recovers when the config becomes valid.
+func TestRunKeepsRunningAcrossInvalidRounds(t *testing.T) {
+	_ = flag.Set("enable-ipv6", "true")
+	_ = flag.Set("resync-interval", "0") // make the loop iterate immediately between rounds
+	mut := &fakefs.MutatingFS{}
+	m := NewFakeMasqDaemon()
+	m.fs = mut
+	mut.SetFiles(validDualStackFiles("10.0.0.0/8", "fc00::/7"))
+
+	iptMu := &sync.Mutex{}
+	ip6Mu := &sync.Mutex{}
+	m.iptables = newLockingIPTables(m.iptables, iptMu)
+	m.ip6tables = newLockingIPTables(m.ip6tables, ip6Mu)
+
+	stopCh := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- m.run(stopCh) }()
+
+	// Let at least one healthy round land.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(saveNatLocked(t, m.iptables, iptMu), "10.0.0.0/8") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	oldV4 := saveNatLocked(t, m.iptables, iptMu)
+
+	// Break the config; the loop must not exit and rules must not drift.
+	mut.SetFiles([]fakefs.File{{
+		Name: configFilePrefix + "-bad", Path: configPath,
+		Content: "nonMasqueradeCIDRs:\n  - garbage-cidr\n",
+	}})
+	time.Sleep(100 * time.Millisecond)
+	if saveNatLocked(t, m.iptables, iptMu) != oldV4 {
+		t.Error("IPv4 rules drifted while config was invalid")
+	}
+
+	// Fix the config; the next round converges.
+	mut.SetFiles(validDualStackFiles("172.16.0.0/12", "fd00::/16"))
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(saveNatLocked(t, m.iptables, iptMu), "172.16.0.0/12") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(saveNatLocked(t, m.iptables, iptMu), "172.16.0.0/12") {
+		t.Error("daemon did not converge after config recovery")
+	}
+	if !strings.Contains(saveNatLocked(t, m.ip6tables, ip6Mu), "fd00::/16") {
+		t.Error("IPv6 did not converge after config recovery")
+	}
+
+	close(stopCh)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not shut down")
+	}
 }

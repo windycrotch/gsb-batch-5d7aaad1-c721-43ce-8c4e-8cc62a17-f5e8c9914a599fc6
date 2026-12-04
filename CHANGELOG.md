@@ -1,5 +1,20 @@
 # Change Log
 
+## [Unreleased]
+
+* Make config refresh validate-then-apply and atomic: a refresh round that
+  fails to parse or validate any `ip-masq*` file now keeps serving the
+  previously applied configuration instead of exiting, and logs the offending
+  file and reason. The agent converges again on the next healthy round.
+* Generate IPv4 and IPv6 rules from the same configuration snapshot within a
+  round, and roll both families back to the previous configuration if either
+  `iptables-restore` fails.
+* Read each config directory as one consistent snapshot: a directory that
+  changes while it is being read causes the round to retry with a fresh view
+  (bounded retries) rather than merging files from different points in time.
+* Handle SIGTERM/SIGINT between refresh rounds so a round in progress completes
+  and never leaves a half-written chain.
+
 ## [1.1.15]
 
 * Bump k8s.io/apimachinery to v0.31.3

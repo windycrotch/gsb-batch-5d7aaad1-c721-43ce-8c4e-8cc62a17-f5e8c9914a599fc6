@@ -9,7 +9,7 @@ Based on the original [ip-masq-agent](https://github.com/kubernetes-sigs/ip-masq
 * Merging configuration from multiple sources
 * Detecting conflicting configurations
 * Fixing security vulnerabilities
-* Quickly crashing on errors
+* Surviving bad configuration: an invalid refresh round keeps the previously applied rules in place instead of crashing
 
 ## Overview
 
@@ -60,6 +60,15 @@ kubectl create configmap examples/config-reconciled.yaml
 ```
 
 The cloud provider may wish to reconcile a `ConfigMap` so that it can be in-sync with the subnet of the cluster.
+
+### Refresh semantics
+
+Each resync applies configuration with a validate-then-commit strategy:
+
+* **Invalid configuration never disrupts service.** If any `ip-masq-*` file is truncated, malformed, or contains an illegal CIDR, the round is rejected, the daemon keeps running with the previously applied rules, and the log names the offending file and the reason. Once the files are valid again, the next round converges to the new configuration automatically.
+* **One snapshot per round.** The config directory is listed before and after its files are read. If the directory changes mid-read, that partial view is discarded and the round retries with a fresh snapshot (bounded), so files from different points in time can never be merged into one configuration.
+* **IPv4 and IPv6 move together.** Both rule sets in a round are generated from the same configuration snapshot. If either `iptables-restore` fails, both families are rolled back to the previous configuration, so the two families never diverge.
+* **Graceful termination.** SIGTERM/SIGINT take effect between rounds; a round already in progress always finishes, so no chain is ever left half-written.
 
 
 ### Agent Flags
