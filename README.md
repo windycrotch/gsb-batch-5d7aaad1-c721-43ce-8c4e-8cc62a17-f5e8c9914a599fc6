@@ -56,6 +56,7 @@ docker run --name socksserver -d --net=host --restart=always esrrhs/socksserver 
 | `-nolog` | `0` | Disable log file output (`1` to disable writing to log files) |
 | `-noprint` | `0` | Disable stdout printing (`1` to disable printing to stdout) |
 | `-v` | `false` | Show version and build date |
+| `-drain` | `10s` | Drain window for in-flight connections on shutdown (e.g. `5s`, `1m`); `0` closes them immediately. A second `SIGINT`/`SIGTERM` during draining forces an immediate close of all connections |
 
 ## Build & Test
 

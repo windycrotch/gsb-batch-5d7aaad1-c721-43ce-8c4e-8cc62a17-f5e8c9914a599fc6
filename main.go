@@ -1,19 +1,12 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
-
-	"github.com/esrrhs/gohome/common"
-	"github.com/esrrhs/gohome/loggo"
-	"github.com/esrrhs/gohome/network"
 )
 
 var (
@@ -22,7 +15,7 @@ var (
 )
 
 func main() {
-	defer common.CrashLog()
+	defer crashLog()
 
 	listen := flag.String("l", "", "listen addr")
 	nolog := flag.Int("nolog", 0, "write log file")
@@ -30,6 +23,7 @@ func main() {
 	loglevel := flag.String("loglevel", "info", "log level")
 	user := flag.String("u", "", "username")
 	password := flag.String("p", "", "password")
+	drain := flag.String("drain", "10s", "drain window for in-flight connections on shutdown (e.g. 5s, 1m); 0 closes them immediately")
 	showVersion := flag.Bool("v", false, "show version")
 
 	flag.Parse()
@@ -44,106 +38,49 @@ func main() {
 		return
 	}
 
-	level := loggo.LEVEL_INFO
-	if loggo.NameToLevel(*loglevel) >= 0 {
-		level = loggo.NameToLevel(*loglevel)
-	}
-	loggo.Ini(loggo.Config{
-		Level:     level,
-		Prefix:    "socksserver",
-		MaxDay:    3,
-		NoLogFile: *nolog > 0,
-		NoPrint:   *noprint > 0,
-	})
-	loggo.Info("socksserver %s starting...", version)
-
-	tcpaddr, err := net.ResolveTCPAddr("tcp", *listen)
+	drainTimeout, err := time.ParseDuration(*drain)
 	if err != nil {
-		loggo.Error("listen fail %s", err)
+		fmt.Fprintf(os.Stderr, "invalid -drain value %q: %v\n", *drain, err)
 		return
 	}
 
-	tcplistenConn, err := net.ListenTCP("tcp", tcpaddr)
+	level := levelInfo
+	if nameToLevel(*loglevel) >= 0 {
+		level = nameToLevel(*loglevel)
+	}
+	initLogger(level, "socksserver", *nolog > 0, *noprint > 0)
+	logInfo("socksserver %s starting...", version)
+
+	srv, err := NewServer(*listen, *user, *password, drainTimeout)
 	if err != nil {
-		loggo.Error("Error listening for tcp packets: %s", err)
+		logError("Error listening for tcp packets: %s", err)
 		return
 	}
-	loggo.Info("listen ok %s", tcpaddr.String())
+	logInfo("listen ok %s", srv.Addr())
+	if drainTimeout > 0 {
+		logInfo("drain policy: on shutdown, stop accepting and wait up to %s for in-flight connections, then force close the rest; a second signal forces immediate close", drainTimeout)
+	} else {
+		logInfo("drain policy: on shutdown, stop accepting and force close in-flight connections immediately; a second signal forces immediate close")
+	}
 
-	// Graceful shutdown on SIGINT / SIGTERM
-	sigChan := make(chan os.Signal, 1)
+	// Graceful shutdown on SIGINT / SIGTERM. A second signal while draining
+	// forces an immediate close of all in-flight connections.
+	sigChan := make(chan os.Signal, 2)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		sig := <-sigChan
-		loggo.Info("received signal %s, shutting down listener...", sig)
-		_ = tcplistenConn.Close()
+		logInfo("received signal %s, initiating graceful shutdown...", sig)
+		go func() {
+			sig2 := <-sigChan
+			logInfo("received signal %s during shutdown, forcing immediate close of all connections", sig2)
+			srv.ForceClose()
+		}()
+		srv.Shutdown()
 	}()
 
-	for {
-		conn, err := tcplistenConn.AcceptTCP()
-		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
-				loggo.Info("listener closed, exiting accept loop")
-				break
-			}
-			loggo.Info("Error accept tcp %s", err)
-			continue
-		}
-
-		go process(conn, *user, *password)
-	}
-	loggo.Info("socksserver stopped")
-}
-
-func process(conn *net.TCPConn, user string, password string) {
-	defer common.CrashLog()
-
-	var err error
-	if err = network.Sock5HandshakeBy(conn, user, password); err != nil {
-		loggo.Error("socks handshake: %s", err)
-		_ = conn.Close()
-		return
-	}
-	_, targetAddr, err := network.Sock5GetRequest(conn)
-	if err != nil {
-		loggo.Error("error getting request: %s", err)
-		_ = conn.Close()
-		return
-	}
-	// Sending connection established message immediately to client.
-	// This saves some round trip time for creating socks connection with the client.
-	// But if connection failed, the client will get connection reset error.
-	_, err = conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x08, 0x43})
-	if err != nil {
-		loggo.Error("send connection confirmation: %s", err)
-		_ = conn.Close()
-		return
-	}
-
-	loggo.Info("accept new sock5 conn: %s", targetAddr)
-
-	tcpsrcaddr := conn.RemoteAddr().String()
-	loggo.Info("client accept new direct local tcp %s -> %s", tcpsrcaddr, targetAddr)
-
-	targetconn, err := net.DialTimeout("tcp", targetAddr, 10*time.Second)
-	if err != nil {
-		loggo.Info("direct local tcp dial fail: %s %s", targetAddr, err.Error())
-		_ = conn.Close()
-		return
-	}
-
-	go transfer(conn, targetconn, tcpsrcaddr, targetconn.RemoteAddr().String())
-	go transfer(targetconn, conn, targetconn.RemoteAddr().String(), tcpsrcaddr)
-
-	loggo.Info("client accept new direct local tcp ok %s -> %s", tcpsrcaddr, targetAddr)
-}
-
-func transfer(destination io.WriteCloser, source io.ReadCloser, dst string, src string) {
-	defer common.CrashLog()
-
-	defer destination.Close()
-	defer source.Close()
-	loggo.Info("client begin transfer from %s -> %s", src, dst)
-	_, _ = io.Copy(destination, source)
-	loggo.Info("client end transfer from %s -> %s", src, dst)
+	srv.Serve()
+	// Wait for the drain/force-close to finish so no connection goroutines
+	// or resources are left behind when the process exits.
+	srv.Wait()
+	logInfo("socksserver stopped")
 }
