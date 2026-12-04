@@ -31,6 +31,11 @@ type Session struct {
 	timers     map[ds.ID]*time.Timer
 	OnGameOver func(Result)
 
+	// gameOver records that the match has already been finalized, so a
+	// second finalization (e.g. a surrender racing the last killing blow)
+	// cannot fire OnGameOver — and queue a match report — twice.
+	gameOver bool
+
 	mu sync.Mutex
 }
 
@@ -348,6 +353,11 @@ func (s *Session) advanceIfActingUnitDied(actingID ds.ID) {
 
 // handleSurrender ends the match with the surrendering player losing.
 func (s *Session) handleSurrender(playerID ds.ID) {
+	if s.gameOver {
+		log.Printf("[session] surrender from %s ignored, match is already over", playerID)
+		return
+	}
+
 	u := s.Arena.ActingUnit()
 	if u != nil {
 		s.Log.LogAction(LogAction{
@@ -356,6 +366,7 @@ func (s *Session) handleSurrender(playerID ds.ID) {
 		})
 	}
 
+	s.gameOver = true
 	s.Arena.Phase = GameOverPhase
 	s.cancelTimer(s.Arena.ID)
 
@@ -501,7 +512,7 @@ func (s *Session) startNewRound() {
 
 // checkAndHandleGameOver checks for a winner and sends game-over events.
 func (s *Session) checkAndHandleGameOver() bool {
-	if s.Arena.DisableGameOver {
+	if s.Arena.DisableGameOver || s.gameOver {
 		return false
 	}
 
@@ -513,6 +524,7 @@ func (s *Session) checkAndHandleGameOver() bool {
 	loser := s.Arena.Players[loserIdx]
 	winner := s.Arena.Players[1-loserIdx]
 
+	s.gameOver = true
 	s.Arena.FinalizeStats(time.Now())
 
 	s.Log.LogSystem(`%s wins`, playerTag(winner))

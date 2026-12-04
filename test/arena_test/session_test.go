@@ -2,6 +2,7 @@ package arena_test
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 
 	game "github.com/goplease-game/game-server"
@@ -136,5 +137,78 @@ func TestTurnMovesOnWhenActingUnitDies(t *testing.T) {
 
 	if ar.ActiveUnitID != july.ID {
 		t.Fatalf("expected July's turn after Bas, active is %s", ar.ActiveUnitID)
+	}
+}
+
+// OnGameOver must fire exactly once per match even when several finalization
+// paths trigger (e.g. a surrender racing the last killing blow); otherwise the
+// same match report would be queued more than once.
+func TestOnGameOverFiresOnce(t *testing.T) {
+	ar, p1, p2 := setupGame(t)
+
+	silver := placeUnit(t, ar, p1.ID, SilverID, 0, 0)
+	july := placeUnit(t, ar, p2.ID, JulyID, 0, 1)
+	july.CurrentHP = 1
+	ar.Phase = game.PlayPhase
+	ar.DisableTurnTimer = true
+	activate(ar, silver)
+
+	s := game.NewSessionFromSnapshot(ar)
+	var overCount atomic.Int32
+	s.OnGameOver = func(game.Result) { overCount.Add(1) }
+
+	data, err := json.Marshal(game.UseAbilityPayload{
+		UnitID:    silver.ID,
+		AbilityID: ability.BasicMeleeAttack,
+		Target:    july.Pos,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The killing blow ends the match...
+	s.Handle(p1.ID, api.UseAbilityAction, data)
+	// ...and every later finalization attempt must be a no-op.
+	s.Handle(p1.ID, api.SurrenderAction, nil)
+	s.Handle(p2.ID, api.SurrenderAction, nil)
+
+	if got := overCount.Load(); got != 1 {
+		t.Fatalf("OnGameOver fired %d times, want 1", got)
+	}
+	if ar.Phase != game.GameOverPhase {
+		t.Fatalf("phase = %v, want game over", ar.Phase)
+	}
+}
+
+// A surrender after the match already ended must not fire OnGameOver again.
+func TestSurrenderAfterGameOverIsIgnored(t *testing.T) {
+	ar, p1, p2 := setupGame(t)
+
+	silver := placeUnit(t, ar, p1.ID, SilverID, 0, 0)
+	july := placeUnit(t, ar, p2.ID, JulyID, 0, 1)
+	july.CurrentHP = 1
+	ar.Phase = game.PlayPhase
+	ar.DisableTurnTimer = true
+	activate(ar, silver)
+
+	s := game.NewSessionFromSnapshot(ar)
+	var overCount atomic.Int32
+	s.OnGameOver = func(game.Result) { overCount.Add(1) }
+
+	// p2 surrenders before the killing blow lands.
+	s.Handle(p2.ID, api.SurrenderAction, nil)
+
+	data, err := json.Marshal(game.UseAbilityPayload{
+		UnitID:    silver.ID,
+		AbilityID: ability.BasicMeleeAttack,
+		Target:    july.Pos,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Handle(p1.ID, api.UseAbilityAction, data)
+
+	if got := overCount.Load(); got != 1 {
+		t.Fatalf("OnGameOver fired %d times, want 1", got)
 	}
 }
