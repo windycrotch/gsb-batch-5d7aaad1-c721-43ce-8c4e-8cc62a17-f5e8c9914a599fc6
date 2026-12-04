@@ -176,6 +176,12 @@ func (h *server) createHandler(route resolvedRoute) http.HandlerFunc {
 		)
 	}
 
+	// Rejects the requests that arrive after Terminate started, such as one that slips in on a
+	// kept-alive connection while the server drains, with errTerminating (503). Requests already
+	// in flight are past it and finish, writing their own response. It is not a base middleware:
+	// it runs whether or not they are disabled.
+	middlewares = append(middlewares, h.rejectTerminating)
+
 	// add server middlewares
 	middlewares = append(middlewares, h.cfg.ResolvedMiddlewares()...)
 
@@ -217,6 +223,20 @@ func (h *server) createHandler(route resolvedRoute) http.HandlerFunc {
 		}
 		// Without base middlewares nothing else answers a failed operation that wrote no response.
 		_ = respondError(opCtx, h.cfg.Serializer, h.cfg.ErrorMapper, err)
+	}
+}
+
+// rejectTerminating fails a request that arrives after Terminate started with errTerminating, which
+// the chain answers like any other error. The check runs when the request arrives, so a request
+// already in flight when Terminate starts runs to its end.
+func (h *server) rejectTerminating(next operation.Handler) operation.Handler {
+	return func(ctx *operation.Context) error {
+		select {
+		case <-h.terminating:
+			return errTerminating
+		default:
+			return next(ctx)
+		}
 	}
 }
 
