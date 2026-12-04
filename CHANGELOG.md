@@ -43,6 +43,7 @@ Draft for **2.3.0** (`versions.txt`). Compared to [v2.2.0](https://github.com/my
 
 ### Fixed
 
+- Gateway reload is now one serialized operation per gateway instead of an independent stop-then-start pair. A failed stop aborts the reload with a visible error state and keeps the old instance retryable (no more silent skip of the following start while the UI shows the old config as running). A failed start leaves no half-started instance behind and keeps the previous instance's sleeping queue queryable and clearable; a successful reload carries the pending sleeping queue messages over to the new instance. Service shutdown no longer lets one failing gateway block the others or leave stopped instances in the in-memory store.
 - In-memory filters match integer and float fields. Task conditions on a numeric property no longer fail closed.
 - 24-hour charts include the day on each point (`2nd 14:30`), so the latest reading is not drawn on yesterday's same clock time. Field metrics, dashboard charts, and spark lines share this format.
 - Dashboard utilization table with mixed resources honors the global **Hide Status Column** and **Hide Value Column** settings. A resource that turns off **Use Global** can still show its own columns.

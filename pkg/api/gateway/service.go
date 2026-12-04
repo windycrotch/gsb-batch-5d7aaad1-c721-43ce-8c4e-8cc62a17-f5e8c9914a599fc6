@@ -89,6 +89,10 @@ func (gw *GatewayAPI) Disable(ids []string) error {
 }
 
 // Reload gateway
+// A single reload command is posted per gateway, so the gateway service can
+// apply the stop and the start as one serialized operation. This keeps the
+// running instance, the in-memory store and the published state consistent,
+// and keeps a failed reload retryable.
 func (gw *GatewayAPI) Reload(ids []string) error {
 	gateways, err := gw.getGatewayEntries(ids)
 	if err != nil {
@@ -96,15 +100,9 @@ func (gw *GatewayAPI) Reload(ids []string) error {
 	}
 	for index := 0; index < len(gateways); index++ {
 		gateway := gateways[index]
-		err = gw.Stop(&gateway)
+		err = gw.postGatewayCommand(&gateway, rsTY.CommandReload)
 		if err != nil {
-			gw.logger.Error("error on stopping a gateway command", zap.Error(err), zap.String("gateway", gateway.ID))
-		}
-		if gateway.Enabled {
-			err = gw.Start(&gateway)
-			if err != nil {
-				gw.logger.Error("error on start a gateway command", zap.Error(err), zap.String("gateway", gateway.ID))
-			}
+			gw.logger.Error("error on reload a gateway command", zap.Error(err), zap.String("gateway", gateway.ID))
 		}
 	}
 	return nil

@@ -45,6 +45,8 @@ type Service struct {
 	rawMessageQueue      *queueUtils.QueueSpec
 	sleepingMessageQueue map[string][]msgTY.Message
 	mutex                *sync.RWMutex
+	stopMutex            sync.Mutex
+	stopped              bool
 	ctx                  context.Context
 	logger               *zap.Logger
 	bus                  busTY.Plugin
@@ -131,13 +133,31 @@ func (s *Service) stopService() {
 }
 
 // Stop the service
+// Stop is idempotent after a successful close: once the provider has been
+// closed, further calls return nil without touching the provider again.
+// If closing the provider fails, a later call retries the close, so a
+// failed stop does not remove the only path to release the resources.
 func (s *Service) Stop() error {
+	s.stopMutex.Lock()
+	defer s.stopMutex.Unlock()
+
+	if s.stopped {
+		return nil
+	}
 	defer s.stopService()     // in any case when exit, call stopService
 	err := s.provider.Close() // close protocol connection
 	if err != nil {
 		return err
 	}
+	s.stopped = true
 	return nil
+}
+
+// IsStopped returns true if the service has been stopped successfully
+func (s *Service) IsStopped() bool {
+	s.stopMutex.Lock()
+	defer s.stopMutex.Unlock()
+	return s.stopped
 }
 
 // this function supplied to provider-protocol
@@ -308,6 +328,18 @@ func (s *Service) GetGatewaySleepingQueue() map[string][]msgTY.Message {
 	// clone the queue and return
 	clonedQueue := cloneUtils.Clone(s.sleepingMessageQueue)
 	return clonedQueue.(map[string][]msgTY.Message)
+}
+
+// ImportSleepingQueue merges the given messages into the sleeping queue.
+// It is used to carry pending messages over to a replacement instance
+// when a gateway is reloaded. Messages already present are kept.
+func (s *Service) ImportSleepingQueue(queue map[string][]msgTY.Message) {
+	for _, messages := range queue {
+		for index := range messages {
+			msg := messages[index]
+			s.addToSleepingMessageQueue(&msg)
+		}
+	}
 }
 
 // returns sleeping queue messages

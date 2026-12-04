@@ -105,14 +105,15 @@ func (svc *GatewayService) processEvent(event interface{}) error {
 	case rsTY.CommandReload:
 		gwCfg := svc.getGatewayConfig(reqEvent)
 		if gwCfg != nil {
-			err := svc.stopGW(gwCfg.ID)
-			if err != nil {
-				svc.logger.Error("error on stopping a service", zap.Error(err), zap.String("id", gwCfg.ID))
-			}
 			if helper.IsMine(svc.filter, gwCfg.Provider.GetString(types.KeyType), gwCfg.ID, gwCfg.Labels) {
-				err := svc.startGW(gwCfg)
+				err := svc.reloadGW(gwCfg)
 				if err != nil {
-					svc.logger.Error("error on starting a service", zap.Error(err), zap.String("id", gwCfg.ID))
+					svc.logger.Error("error on reloading a service", zap.Error(err), zap.String("id", gwCfg.ID))
+				}
+			} else {
+				err := svc.stopGW(gwCfg.ID)
+				if err != nil {
+					svc.logger.Error("error on stopping a service", zap.Error(err), zap.String("id", gwCfg.ID))
 				}
 			}
 		}
