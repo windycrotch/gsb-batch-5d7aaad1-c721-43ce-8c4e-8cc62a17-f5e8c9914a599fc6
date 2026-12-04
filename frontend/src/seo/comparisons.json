@@ -1,0 +1,418 @@
+{
+  "intro": {
+    "h1": "Middle Monitor alternatives comparison",
+    "lead": "How Middle Monitor covers the jobs teams currently use other observability, error tracking, uptime and infrastructure monitoring tools for.",
+    "note": "These pages describe what Middle Monitor does. They deliberately avoid quoting competitor pricing or feature matrices, which change often and are best checked on the vendor's own site."
+  },
+  "pages": [
+    {
+      "slug": "datadog",
+      "competitor": "Datadog",
+      "h1": "A Datadog alternative for teams that want one platform, not one bill per signal",
+      "lead": "Middle Monitor unifies traces, metrics, logs and error tracking in a single OpenTelemetry-native platform. It is aimed at engineering teams who want full-stack correlation without an enterprise procurement cycle.",
+      "fair": "Datadog is a mature, extremely broad platform with a large integration catalogue. If you need hundreds of turnkey integrations or deep enterprise compliance tooling, it remains a strong fit.",
+      "sections": [
+        {
+          "title": "One platform across four signals",
+          "body": "Traces, metrics, logs and errors land in the same system rather than in four tools. Correlation links tie an application to the hosts and services it depends on, so an error detail view shows the infrastructure and dependency checks that were failing in the same window."
+        },
+        {
+          "title": "OpenTelemetry-native, so you are not locked in",
+          "body": "Instrumentation is standard OTLP. The Go, Node.js, Python, Rust and browser SDKs wrap OpenTelemetry rather than replacing it, so the same instrumentation can be pointed elsewhere if you ever move."
+        },
+        {
+          "title": "Infrastructure without agent configuration",
+          "body": "The binary agent installs with a single command on Linux and macOS and reports CPU, memory, disk and network on a configurable interval, 60 seconds by default. Host groups scope alert correlation to a machine and its role."
+        },
+        {
+          "title": "Transparent, self-serve pricing",
+          "body": "A free tier covers one host with 7-day retention. Pro covers up to 10 hosts, 50 monitored services, continuous profiling and 30-day retention. There is no per-signal quote process."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Can Middle Monitor replace Datadog APM?",
+          "a": "For distributed tracing, error tracking, continuous profiling and alerting, yes — those are core Middle Monitor features. Teams with a large existing library of Datadog-specific integrations should check that catalogue coverage first."
+        },
+        {
+          "q": "Does migrating require re-instrumenting my services?",
+          "a": "If you already emit OpenTelemetry, you point the OTLP exporter at Middle Monitor. If you use Datadog's proprietary tracer, you move to the OpenTelemetry SDK for your language first."
+        }
+      ]
+    },
+    {
+      "slug": "sentry",
+      "competitor": "Sentry",
+      "h1": "A Sentry alternative where errors are not a separate silo",
+      "lead": "Middle Monitor captures unhandled panics and exceptions with full stacktraces, file and line — and then correlates them with the host metrics and service checks from the same time window.",
+      "fair": "Sentry is a focused, very well-executed error tracking product with broad framework coverage and strong release health tooling. If error tracking is all you need, it is a specialist worth considering.",
+      "sections": [
+        {
+          "title": "Automatic capture, manual reporting when you want it",
+          "body": "The SDKs capture unhandled errors on their own and expose a manual reporting call for caught errors, with metadata tags. Every error carries its full stacktrace down to the exact line."
+        },
+        {
+          "title": "Errors linked to infrastructure context",
+          "body": "Correlation links tie an application to the hosts and services it depends on. When an error spikes, the detail view surfaces the failing database check or the CPU saturation on the host behind it, rather than leaving you to correlate by timestamp."
+        },
+        {
+          "title": "Same SDK for errors, traces, logs and profiling",
+          "body": "One initialization in Go, Node.js, Python or Rust turns on error capture, HTTP request tracing and log forwarding together, and the browser SDK covers errors and fetch/XHR tracing. There is no second vendor SDK to add later."
+        },
+        {
+          "title": "Root cause analysis on top",
+          "body": "An RCA engine correlates anomalies across signals within a fifteen-minute window and qualifies them into incidents, so an error rate spike arrives with a likely cause attached."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Does Middle Monitor show full stacktraces like Sentry?",
+          "a": "Yes. Each captured error is reported with its complete stacktrace, including the file and exact line."
+        },
+        {
+          "q": "Can I use Middle Monitor for frontend errors?",
+          "a": "Yes, through the browser SDK, which is framework-agnostic and authenticates with a service token."
+        }
+      ]
+    },
+    {
+      "slug": "nagios",
+      "competitor": "Nagios, Icinga and Zabbix",
+      "h1": "An alternative to Nagios, Icinga and Zabbix without the configuration overhead",
+      "lead": "Middle Monitor's agent collects CPU, memory, disk and network metrics automatically once installed, so the common case does not require writing per-check definitions by hand.",
+      "fair": "Nagios, Icinga and Zabbix are proven, self-hostable and endlessly extensible. If you rely on their configuration language, templates or redundant satellites, that depth is real and hard to replace: Middle Monitor runs your check plugins, but it does not import an existing Nagios or Icinga configuration, and each zone has a single collector.",
+      "sections": [
+        {
+          "title": "Metrics without per-check definitions",
+          "body": "Install the binary agent with one command on Linux or macOS. It runs in the background and reports system metrics on a configurable interval, 60 seconds by default — no check definition files, no per-metric configuration."
+        },
+        {
+          "title": "The check types you actually configure",
+          "body": "HTTP and HTTPS with expected keywords and latency thresholds, ICMP ping, SQL connection checks, SSL certificate expiry, and SNMP. Checks are executed periodically by the Middle Monitor backend, so nothing has to be installed on the target."
+        },
+        {
+          "title": "Your Nagios plugins keep working",
+          "body": "Run the agent in collector mode on a machine that can reach your hosts, typically an existing satellite. It executes Nagios-compatible plugins from a list of commands declared on that machine, never arbitrary ones, and check_nrpe is just another command, so NRPE agents stay in place. Exit codes map to OK, WARNING, CRITICAL and UNKNOWN with soft and hard states, performance data is stored as metrics, and an incident opens only when a problem becomes hard. Command checks are created through the API, at intervals of 30 seconds or more."
+        },
+        {
+          "title": "Alerting built in, not bolted on",
+          "body": "Email, Slack, Microsoft Teams, Discord, Telegram, WhatsApp, PagerDuty, Jira Service Management or a generic JSON webhook. Each channel can be toggled without touching configuration files. Alerts fire only after N consecutive bad results, so a single blip does not page anyone."
+        },
+        {
+          "title": "Applications in the same place as infrastructure",
+          "body": "The same platform holds distributed traces, application errors and profiling. A host CPU spike and the latency regression it caused are visible together instead of in two different tools."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Is Middle Monitor self-hostable?",
+          "a": "Yes. One Docker Compose file runs it on your own servers, with no plan limits. The code is source-available on GitHub (github.com/middle-monitor/middle-monitor) under the FSL-1.1-ALv2 license, and each release becomes Apache 2.0 two years after it is published. The hosted Free and Pro plans are there if you would rather not operate it."
+        },
+        {
+          "q": "Does it support SNMP?",
+          "a": "Yes, SNMP is one of the supported check types alongside HTTP, ping, SQL and certificate checks."
+        },
+        {
+          "q": "Can I keep my existing Nagios or Icinga check plugins?",
+          "a": "Yes. Declare each plugin as a command on a collector, then create command checks that call it with their own arguments. Plugin output, exit code and performance data are kept. The Zone collector section of the documentation walks through the setup."
+        }
+      ]
+    },
+    {
+      "slug": "icinga",
+      "competitor": "Icinga",
+      "h1": "An Icinga alternative that keeps your plugins and adds the application side",
+      "lead": "Middle Monitor runs the Nagios-compatible plugins and check_nrpe calls an Icinga setup relies on, and keeps host metrics, logs, traces and errors next to them, so an alert comes with its likely cause instead of a list of red services.",
+      "fair": "Icinga is mature, self-hosted and very flexible: its configuration language, apply rules, Director and redundant satellite zones handle large estates. Middle Monitor does not import an Icinga configuration, runs one collector per zone with no zone failover, creates command checks through its API rather than a configuration language, and its self-hosted stack (PostgreSQL, Kafka and OpenSearch) needs about 3 GB of RAM. If Icinga already gives you everything you need, keep it.",
+      "sections": [
+        {
+          "title": "Your plugins and NRPE stay where they are",
+          "body": "Run the agent in collector mode on a machine that can reach your hosts, typically an existing satellite. It executes the Nagios-compatible plugins declared in its commands.d files, and check_nrpe is just another command, so the machines behind it keep their NRPE daemon and nothing new is installed on them. Exit codes map to OK, WARNING, CRITICAL and UNKNOWN, a problem stays soft until it has failed max_attempts times in a row and then turns hard, and performance data becomes metrics. The collector only opens outbound HTTPS connections."
+        },
+        {
+          "title": "Zones without object files",
+          "body": "A zone is a name in the collector's configuration file. The platform only sends a command name and its variable values: the binary and the shape of its arguments are declared on the collector, and a command that is not declared there never runs. Command checks are created through the REST API, at intervals of 30 seconds or more, with no templates or apply rules to maintain."
+        },
+        {
+          "title": "Checks that need nothing on the target",
+          "body": "HTTP and HTTPS with expected keywords and latency thresholds, ICMP ping, TCP, DNS, SQL connections, certificate expiry and SNMP run from the Middle Monitor platform itself. Scheduled jobs ping a heartbeat URL, and every missed run is alerted on."
+        },
+        {
+          "title": "Graphs, logs and alerting included",
+          "body": "Plugin performance data and the agent's CPU, memory, disk and network metrics are graphed without a separate time-series add-on. The agent can also collect logs from files, Docker, Kubernetes and journald. Alerts go to email, Slack, Microsoft Teams, Discord, Telegram, WhatsApp, PagerDuty, Jira Service Management or a webhook, and an organization can publish a public status page."
+        },
+        {
+          "title": "The application side in the same tool",
+          "body": "The Go, Node.js, Python, Rust and browser SDKs send traces, errors and logs over OpenTelemetry to the same platform. When something fails, Middle Monitor looks at what happened on the same host and its dependencies around that time and writes one sentence with the likely cause. That sentence comes from rules by default; an OpenAI-compatible model can be plugged in."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Can I import my Icinga configuration?",
+          "a": "No, there is no importer. Declare the plugins you use as commands on a collector, then create the checks through the API. The agent's host metrics cover the usual load, memory and disk checks without a check definition."
+        },
+        {
+          "q": "Do I need an agent on every machine?",
+          "a": "No. One collector per zone runs the plugin checks and reaches the other machines through check_nrpe. HTTP, ping, TCP, DNS, SQL, certificate and SNMP checks run from the platform. The agent is only needed on a host whose system metrics or logs you want."
+        },
+        {
+          "q": "Is Middle Monitor self-hostable?",
+          "a": "Yes. One Docker Compose file runs it on your own servers, with billing off and no plan limits. The code is source-available under the FSL-1.1-ALv2 license, and each release becomes Apache 2.0 two years after it is published. The hosted Free and Pro plans are there if you would rather not operate it."
+        },
+        {
+          "q": "What does a self-hosted install need?",
+          "a": "Docker with Compose and about 3 GB of RAM. PostgreSQL, Kafka and OpenSearch run inside the Compose stack, OpenSearch being the largest part."
+        }
+      ]
+    },
+    {
+      "slug": "new-relic",
+      "competitor": "New Relic and Dynatrace",
+      "h1": "A New Relic and Dynatrace alternative scoped for engineering teams, not procurement",
+      "lead": "Middle Monitor covers the core APM workflow — distributed tracing, root cause analysis, profiling and alerting — without the enterprise sales motion that typically surrounds these platforms.",
+      "fair": "New Relic and Dynatrace are deep, enterprise-grade platforms with extensive auto-instrumentation and AI-assisted analysis built over many years. At large scale, with dedicated observability teams, they offer more surface area than Middle Monitor does today.",
+      "sections": [
+        {
+          "title": "Distributed tracing with one middleware line",
+          "body": "Adding the SDK's HTTP middleware is a single line — net/http, Echo and Gin in Go, and the equivalent in Node.js, Python and Rust. From there incoming and outgoing requests are traced without further work, and W3C trace context propagates across services so a request's full path stays intact."
+        },
+        {
+          "title": "Continuous profiling included",
+          "body": "Heap and CPU flame graphs come from production through pprof integration in Go, included on the Pro plan rather than priced as a separate module. Profiling is Go-only today; the other SDKs cover traces, errors and logs."
+        },
+        {
+          "title": "Root cause analysis that names a cause",
+          "body": "When an error rate or latency threshold is crossed, the engine looks for infrastructure spikes and failed network checks in the same window and states a likely cause — a CPU spike on a named host, or an unreachable DNS — instead of only showing you a chart."
+        },
+        {
+          "title": "Infrastructure as code",
+          "body": "A Terraform provider manages hosts, services and install tokens, and a REST API covers hosts, services, errors, alert rules, incidents, channels and API keys."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Which languages are supported?",
+          "a": "Go, Node.js, Python and Rust on the server, plus a browser SDK. All are built on OpenTelemetry."
+        },
+        {
+          "q": "Is profiling always on?",
+          "a": "Continuous profiling is available on the Pro plan. In Go it integrates through net/http/pprof."
+        }
+      ]
+    },
+    {
+      "slug": "prometheus-grafana",
+      "competitor": "Prometheus, Grafana and Jaeger",
+      "h1": "A managed alternative to running Prometheus, Grafana and Jaeger yourself",
+      "lead": "Middle Monitor is OpenTelemetry-native, so it ingests the same trace, metric and log data you would otherwise route into a self-hosted stack — already correlated, without the operational burden of running the stack.",
+      "fair": "The Prometheus, Grafana and Jaeger stack is open source, vendor-neutral and infinitely customizable, and it is the right answer for teams who want to own their data plane end to end. Middle Monitor trades some of that control for not having to operate it.",
+      "sections": [
+        {
+          "title": "Same instrumentation, no data plane to run",
+          "body": "Point your existing OTLP exporters at Middle Monitor. Because the SDKs wrap OpenTelemetry rather than replacing it, the instrumentation you already wrote keeps working."
+        },
+        {
+          "title": "One platform instead of four you assemble",
+          "body": "A self-hosted stack usually means Prometheus for metrics, Jaeger for traces, Loki for logs and something else for errors, each with its own storage, retention and dashboards. Here the four signals arrive through one ingestion path and are queried in one interface, and the incident engine correlates anomalies across them by time window."
+        },
+        {
+          "title": "Alerting and incidents without a separate Alertmanager",
+          "body": "Alert rules, notification channels and incident correlation are part of the platform, including consecutive-failure smoothing so transient blips do not page."
+        },
+        {
+          "title": "Uptime checks in the same tool",
+          "body": "HTTP, ping, SQL, certificate and SNMP checks run alongside your application telemetry, covering ground that usually needs Blackbox Exporter plus glue."
+        },
+        {
+          "title": "Your exporters keep working, and so does your Prometheus",
+          "body": "The agent scrapes any endpoint serving the Prometheus exposition format, so node_exporter and your instrumented applications are reused as they are, with their labels. Targets can be discovered from Nomad's service registry or DNS SRV records instead of being listed by hand. The agent can also serve everything it holds back in the same format, so an existing Prometheus keeps scraping while you move collection over."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Do I have to abandon OpenTelemetry?",
+          "a": "No — it is the ingestion path. Middle Monitor speaks OTLP over protobuf, and the SDKs are thin wrappers over the OpenTelemetry SDKs."
+        },
+        {
+          "q": "Can I still export my data elsewhere?",
+          "a": "Your instrumentation stays standard OpenTelemetry, so it can fan out to another backend at the exporter level. The agent can also expose its own metrics endpoint in the Prometheus exposition format, so a Prometheus you keep running can read what it collects."
+        }
+      ]
+    },
+    {
+      "slug": "splunk-elk",
+      "competitor": "Splunk and the ELK stack",
+      "h1": "A Splunk and ELK alternative for application logs, without running a search cluster",
+      "lead": "Middle Monitor collects application logs through the same SDK that handles your traces and errors, so they live in one observability platform instead of a search cluster you size, shard and operate yourself.",
+      "fair": "Splunk and Elastic are powerful general-purpose search and analytics engines that go far beyond application logs, covering security analytics and arbitrary machine data. Middle Monitor is scoped to observability logs, not to that wider remit.",
+      "sections": [
+        {
+          "title": "Logs next to the traces and errors from the same service",
+          "body": "Logs are emitted through the same SDK that traces requests and captures exceptions, so all three land in one platform under the same service and time range instead of in a separate cluster you query on its own."
+        },
+        {
+          "title": "No cluster to operate",
+          "body": "There is no index lifecycle policy, shard sizing or hot-warm tiering to manage. Retention follows the plan: 7 days on Free, 30 days on Pro, and 90 days or more on Custom."
+        },
+        {
+          "title": "Errors as first-class objects",
+          "body": "Unhandled exceptions are captured as structured errors with stacktraces rather than being grepped out of log text after the fact."
+        },
+        {
+          "title": "EU hosting",
+          "body": "Telemetry is hosted in the EU, with retention governed by your plan and documented in the privacy policy."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Can I send arbitrary application logs?",
+          "a": "Yes, through the SDK's log forwarding, which is part of the same initialization as tracing and error capture."
+        },
+        {
+          "q": "How long are logs kept?",
+          "a": "7 days on the Free plan, 30 days on Pro, and custom retention of 90 days or more on the Custom plan."
+        }
+      ]
+    },
+    {
+      "slug": "pingdom-uptimerobot",
+      "competitor": "Pingdom, UptimeRobot and Better Stack",
+      "h1": "An uptime monitoring alternative that also tells you why the check failed",
+      "lead": "Middle Monitor runs HTTP, ping, SQL, certificate and SNMP checks with incident alerting — in the same platform that holds the traces and logs explaining the failure.",
+      "fair": "Pingdom, UptimeRobot and Better Stack are simple, focused and quick to set up, often with more global probe locations than a general observability platform offers. If you only want external uptime checks, a specialist is a reasonable choice.",
+      "sections": [
+        {
+          "title": "Checks beyond HTTP",
+          "body": "HTTP and HTTPS with expected keyword matching and latency thresholds, ICMP ping with latency alerting, SQL connection checks, SSL certificate expiry warnings ahead of the deadline, and SNMP."
+        },
+        {
+          "title": "From alert to root cause in one place",
+          "body": "When a check fails, the incident is correlated with host metrics and application errors from the same window, so the notification can name a likely cause instead of only reporting that something is down."
+        },
+        {
+          "title": "Alert smoothing",
+          "body": "Status badges and alerts only change after N consecutive bad results, which keeps a single transient timeout from generating a page. Certificate expiry alerts fire immediately."
+        },
+        {
+          "title": "Notification channels",
+          "body": "Email, Slack, Microsoft Teams, Discord, Telegram, WhatsApp, PagerDuty, Jira Service Management or a JSON webhook to your own API. Channels are toggled from the interface."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Does it alert before a TLS certificate expires?",
+          "a": "Yes. Certificate checks alert when the certificate expires in fewer than a configurable number of days."
+        },
+        {
+          "q": "Where do checks run from?",
+          "a": "Checks are executed periodically by the Middle Monitor backend workers, so no agent is required on the machine or endpoint being checked."
+        }
+      ]
+    },
+    {
+      "slug": "atlassian-statuspage",
+      "competitor": "Atlassian Statuspage",
+      "h1": "A status page that updates itself from real checks",
+      "lead": "Middle Monitor publishes a public status page built from the checks it already runs: current state, daily uptime and incidents come from measurements, not from someone remembering to post an update.",
+      "fair": "Atlassian Statuspage is built for incident communication: writing updates by hand, notifying subscribers by email or SMS, custom domains and audience-specific pages. If that workflow is what you need, it is the specialist.",
+      "sections": [
+        {
+          "title": "Generated from measurements",
+          "body": "Pick which checks are public and they appear at middlemonitor.io/status/your-organization with their current state, uptime percentage and one bar per day. Incidents open and resolve with the checks, so the page cannot stay green while a service fails."
+        },
+        {
+          "title": "Honest when the data is old",
+          "body": "If results stop arriving, a component turns to unknown after three missed intervals instead of showing its last good state. Visitors never read a stale green page."
+        },
+        {
+          "title": "Downtime you can point at",
+          "body": "Each day bar carries the minutes the check spent failing that day, derived from its own sampling interval, and scheduled maintenance windows are shown on the page."
+        },
+        {
+          "title": "The monitoring is already there",
+          "body": "The same checks feed alerting, incidents and the dashboard: HTTP, ping, TCP, DNS, SQL, certificate, SNMP and heartbeat checks, next to host metrics, logs, traces and errors."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Can I write incident updates by hand?",
+          "a": "No. The page shows what the checks measured: incidents open and close with them. Teams that publish written updates to subscribers are better served by a dedicated incident communication tool."
+        },
+        {
+          "q": "Is the status page included in the free plan?",
+          "a": "Yes. Any organization can choose which checks to publish; the length of the daily history follows the plan's data retention, up to 90 days."
+        }
+      ]
+    },
+    {
+      "slug": "uptime-kuma",
+      "competitor": "Uptime Kuma",
+      "h1": "A self-hosted Uptime Kuma alternative that goes past uptime",
+      "lead": "Middle Monitor self-hosts from one Docker Compose file like Uptime Kuma does, and adds what an uptime tool leaves out: host metrics, logs, traces, errors and the context to tie a failed check to its cause.",
+      "fair": "Uptime Kuma is MIT-licensed, runs as a single lightweight container, has a large community and many notification integrations. If you only need uptime checks and status pages on a small server, it is lighter than Middle Monitor.",
+      "sections": [
+        {
+          "title": "One Compose file, no plan limits",
+          "body": "The self-hosted stack starts with one Docker Compose file: the api, workers and dashboard alongside Postgres, Kafka and OpenSearch. A self-hosted instance has no plan limits."
+        },
+        {
+          "title": "Checks and the machines behind them",
+          "body": "HTTP, ping, TCP, DNS, SQL, certificate, SNMP and heartbeat checks, plus an agent that reports CPU, RAM, disk and network and collects logs from files, Docker, Kubernetes and journald."
+        },
+        {
+          "title": "Applications too",
+          "body": "SDKs for Go, TypeScript, Python and Rust send errors, traces and logs, so a failing check sits next to the exceptions and slow requests from the same minutes."
+        },
+        {
+          "title": "Built for teams",
+          "body": "Organizations with admin, read-write and read-only roles, two-factor authentication, API keys, a REST API and a Terraform provider."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Is Middle Monitor open source like Uptime Kuma?",
+          "a": "It is source-available under FSL-1.1-ALv2: free to use, modify and self-host for any purpose except offering it as a competing commercial service, and each release becomes Apache 2.0 two years after it is published. Uptime Kuma is under the MIT license."
+        },
+        {
+          "q": "Does it need more resources than Uptime Kuma?",
+          "a": "Yes. Postgres, Kafka and OpenSearch run alongside the application to store metrics, logs and traces, so plan for a small server rather than a single container."
+        }
+      ]
+    },
+    {
+      "slug": "healthchecks-cronitor",
+      "competitor": "Healthchecks.io and Cronitor",
+      "h1": "Cron job monitoring next to the server the job runs on",
+      "lead": "Middle Monitor heartbeat checks tell you when a scheduled job stops checking in, and keep the host metrics and logs of the machine it runs on one click away.",
+      "fair": "Healthchecks.io and Cronitor are focused cron monitors: cron expression schedules, start and finish pings that time each run, and many integrations. If job monitoring is all you need, they go deeper on it.",
+      "sections": [
+        {
+          "title": "A URL per job",
+          "body": "Each heartbeat check has its own ping URL. The job calls it with GET, HEAD or POST when it succeeds; silence past the expected interval plus a grace period opens an incident."
+        },
+        {
+          "title": "Failures reported on the spot",
+          "body": "A job can call the fail URL to open an incident at once instead of waiting for the grace period, and pipe its output there so the alert shows what went wrong."
+        },
+        {
+          "title": "The machine behind the job",
+          "body": "The agent on the same server reports CPU, RAM, disk and network and collects logs from files and journald, so a missed run sits next to a full disk or an out-of-memory kill."
+        },
+        {
+          "title": "One alerting setup",
+          "body": "Heartbeats share incidents, maintenance windows and notification channels with every other check: email, Slack, webhooks and more."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Does it read cron expressions?",
+          "a": "No. A heartbeat expects a ping every interval you set, with a grace period for jobs that run long. Schedules that cron expressions describe precisely, such as weekdays only, are better served by a dedicated cron monitor."
+        },
+        {
+          "q": "Can a job send its error output?",
+          "a": "Yes. A POST to the fail URL opens an incident immediately and keeps the start of the body in the alert."
+        }
+      ]
+    }
+  ]
+}
