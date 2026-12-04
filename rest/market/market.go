@@ -7,6 +7,14 @@ import (
 	"github.com/tigusigalpa/okx-go/models"
 )
 
+// Endpoint paths for the public market operations in this package. They are
+// exported so that higher-level orchestration (e.g. single-flight refresh)
+// can build request identities identical to the ones sent over the wire.
+const (
+	PathTicker  = "/api/v5/market/ticker"
+	PathCandles = "/api/v5/market/candles"
+)
+
 // Client provides access to the OKX API endpoints in this package.
 type Client struct {
 	doPublicFunc func(ctx context.Context, method, path string, params map[string]string, result interface{}) error
@@ -43,7 +51,7 @@ func (c *Client) GetTicker(ctx context.Context, instID string) ([]models.Ticker,
 	}
 
 	var result []models.Ticker
-	if err := c.doPublicFunc(ctx, http.MethodGet, "/api/v5/market/ticker", params, &result); err != nil {
+	if err := c.doPublicFunc(ctx, http.MethodGet, PathTicker, params, &result); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -130,7 +138,7 @@ func (c *Client) GetCandles(ctx context.Context, instID string, bar *string, aft
 	}
 
 	var result []models.Candle
-	if err := c.doPublicFunc(ctx, http.MethodGet, "/api/v5/market/candles", params, &result); err != nil {
+	if err := c.doPublicFunc(ctx, http.MethodGet, PathCandles, params, &result); err != nil {
 		return nil, err
 	}
 	return result, nil
