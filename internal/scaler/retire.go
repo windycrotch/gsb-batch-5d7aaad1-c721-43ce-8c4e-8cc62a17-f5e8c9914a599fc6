@@ -57,8 +57,8 @@ func (s *Scaler) retire(ctx context.Context, name, why string) {
 	if err != nil {
 		r.pending = true
 		r.attempts++
-		delay := s.o.RemoveRetry << min(r.attempts-1, 5)
-		r.nextTry = s.o.Now().Add(min(delay, 5*time.Minute))
+		delay := removeRetryBackoff(s.o.RemoveRetry, r.attempts)
+		r.nextTry = s.o.Now().Add(delay)
 		attempts, next, reason := r.attempts, r.nextTry, r.why
 		s.mu.Unlock()
 		s.o.Metrics.RemoveFailed()

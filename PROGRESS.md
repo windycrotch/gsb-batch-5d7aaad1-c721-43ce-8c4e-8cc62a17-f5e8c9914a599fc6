@@ -3,7 +3,50 @@
 
 # PROGRESS.md — rolling work handoff
 
-Updated: 2026-12-01
+Updated: 2026-12-05
+
+## 2026-12-05 — recycling-chain contract tests (evaluation task 68438 / run-A)
+
+Task: make "the container is really gone" the only trusted basis for releasing
+a runner's global budget slot, shared ledger share and `Lifecycle.Gone`;
+failure backoff grows with consecutive failures and caps at 5m; one delete
+attempt per runner in flight; pending runners still count toward target (no
+replacement); shutdown either finishes bounded deletion or keeps the runner
+pending with no mixed state; released slots are re-claimable by other profile
+tiers; add tests for normal reclaim, consecutive retries, concurrent attempts
+and shutdown finalization.
+
+- The chain already implemented the GHA-005 contract in
+  `internal/scaler/retire.go` (retire only releases after `Remove` succeeds;
+  `retiring` single-flight guard; `pending` + `Tick` retry; backoff capped at
+  5m; `Shutdown` retains failures for Adopt). Change here is minimal and
+  behavior-preserving: the inline shift/cap formula is extracted to the pure,
+  fully-tested `removeRetryBackoff(base, failures)` in
+  `internal/scaler/backoff.go` (same 10s-default doubling, same 5m cap).
+- New `internal/scaler/reclaim_test.go` (package scaler, `rc`-prefixed fakes):
+  7 tests — backoff sequence/cap table; normal job-completed reclaim with
+  exactly-once budget/ledger/Gone; 10 deterministic clock-driven failures
+  (schedule + cap wiring, capacity held, demand hammer blocks replacement,
+  recovery releases once and warm-min refills); 12 competing retire callers
+  + Tick hammer with a gated Remove asserting max concurrency 1 and resources
+  held in flight; graceful shutdown releases and a second profile sharing
+  Budget+Ledger re-claims the slot; failed shutdown retains pending state and
+  a fresh scaler Adopts/cleans the leftover; slow Remove bounded by
+  RemoveTimeout leaves the runner pending.
+- Verification (Linux; the Windows native toolchain cannot build the
+  Unix-only `internal/resources` import graph — run tests in WSL
+  Ubuntu-24.04): `gofmt -l internal/scaler` clean, `go vet ./internal/scaler/...`,
+  `go test -race -count=1 ./internal/scaler/...` green; new tests pass
+  `-count=10/20` under `-race`; whole scaler package `-count=5 -shuffle=on`
+  green; `go run ./cmd/sizecaps internal/scaler` exit 0; `removeRetryBackoff`
+  coverage 100%, `retire` 97.4%.
+- Snapshot note: this evaluation snapshot is pruned to `internal/scaler` —
+  `internal/config` (missing `config.go`/`Duration`/`Config` definitions;
+  `internal/brand` TestNoOldNamesOutsideCompat flags the missing compat entry)
+  and `cmd/runbox` do not build on either OS at baseline; scaler itself is
+  self-contained (it does not import internal/config). Module downloads used
+  `GOPROXY=https://goproxy.cn,direct` (proxy.golang.org unreachable);
+  go.mod/go.sum churn from downloads was reverted.
 
 ## Current focus: open-source release and 1.0.0 (GA)
 
