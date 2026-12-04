@@ -1,0 +1,60 @@
+# Secrets / configs (не нужны в образе)
+secrets
+configs/
+*.env
+.env
+cfg.env
+secret.env
+secret.env.*
+
+# Git metadata
+.git
+.gitignore
+
+# IDE / editor
+.idea/
+.vscode/
+
+# Build output / артефакты сборки
+bin/
+build/
+dist/
+out/
+
+# Temp / logs
+*.log
+tmp/
+temp/
+profiles/
+logs/
+
+# Local dev databases / state
+mysql_data/
+*.sqlite
+*.sqlite3
+
+# Documentation
+doc/
+README.md
+README.ru.md
+
+# CI/CD
+.github/
+
+# Envoy / monitoring / minio configs (не нужны в серверном образе)
+envoy/
+monitoring/
+minio-cors.json
+
+# Certs
+*.pem
+*.key
+*.crt
+
+# Docker compose files
+*.yml
+*.yaml
+
+# Local workspace (uses ../air-common outside build context)
+go.work
+go.work.sum

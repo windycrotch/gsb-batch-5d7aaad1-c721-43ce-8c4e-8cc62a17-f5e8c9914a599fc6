@@ -1,0 +1,315 @@
+name: CD AirOrchestrator Production
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch: {}
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    name: Setup, test, and build project
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build application
+        # prod-тег отключает swagger (см. internal/delivery/http/swagger_disabled.go)
+        run: go build -trimpath -tags prod -ldflags="-s -w" ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Run tests
+        run: go test ./...
+
+  build-and-push:
+    needs: test
+    runs-on: ubuntu-latest
+    name: Build and push image
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: build/Dockerfile
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/airorc:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/airorc:prod
+          build-args: |
+            GO_BUILD_TAGS=prod
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    name: Deploy to production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      # Значения секретов переносим в base64: иначе кавычки, `$`, пробелы и CRLF
+      # искажают их, и в .env уезжает неверный DB_PASSWORD.
+      - name: Prepare deploy secrets
+        id: prepare
+        shell: bash
+        env:
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DOMAIN: ${{ secrets.DOMAIN }}
+          NOTIF_TG_IDS: ${{ vars.TG_IDS }}
+          FRONTEND_ORIGIN: ${{ secrets.FRONTEND_ORIGIN }}
+          MINIO_ROOT_PASSWORD: ${{ secrets.MINIO_ROOT_PASSWORD }}
+          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+          APP_MASTER_KEY: ${{ secrets.APP_MASTER_KEY }}
+          MCP_SERVICE_KEY: ${{ secrets.MCP_SERVICE_KEY }}
+          MCP_SESSION_SECRET: ${{ secrets.MCP_SESSION_SECRET }}
+        run: |
+          set -euo pipefail
+          for name in DB_USER DB_PASSWORD DOMAIN NOTIF_TG_IDS FRONTEND_ORIGIN MINIO_ROOT_PASSWORD MYSQL_ROOT_PASSWORD APP_MASTER_KEY MCP_SERVICE_KEY MCP_SESSION_SECRET; do
+            value="${!name:-}"
+            if [ -n "$value" ]; then
+              echo "::add-mask::$value"
+            fi
+            encoded=$(printf '%s' "$value" | tr -d '\r\n' | base64 -w0)
+            echo "${name,,}_b64=$encoded" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Set up SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          HOST: ${{ secrets.HOST }}
+        run: |
+          set -euo pipefail
+          # HOST/KEY могут прийти с CRLF из секрета — срезаем \r, иначе ssh/scp
+          # ругается «hostname contains invalid characters».
+          HOST="$(printf '%s' "$HOST" | tr -d '\r\n')"
+          mkdir -p ~/.ssh
+          printf '%s' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_deploy
+          printf '\n' >> ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Copy configs to server
+        env:
+          HOST: ${{ secrets.HOST }}
+          USERNAME: ${{ secrets.USERNAME }}
+        run: |
+          HOST="$(printf '%s' "$HOST" | tr -d '\r\n')"
+          USERNAME="$(printf '%s' "$USERNAME" | tr -d '\r\n')"
+
+          # minio-cors.json не хранится в репозитории (лежит на сервере), поэтому
+          # копируем только реально существующие пути — иначе scp падает на stat.
+          # build/ содержит Dockerfile, compose-файлы и Makefile.
+          files=""
+          for f in build envoy migrations monitoring minio-cors.json; do
+            if [ -e "$f" ]; then
+              files="$files $f"
+            else
+              echo "skip missing: $f"
+            fi
+          done
+
+          for i in $(seq 1 5); do
+            if scp -r -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -i ~/.ssh/id_deploy \
+                $files "$USERNAME@$HOST:/bot/marusia/air_orc/"; then
+              echo "scp OK (attempt $i)"
+              exit 0
+            fi
+            echo "scp attempt $i failed; retry in 15s"
+            sleep 15
+          done
+          echo "scp failed after 5 attempts"
+          exit 1
+
+      - name: Deploy to server via SSH
+        env:
+          HOST: ${{ secrets.HOST }}
+          USERNAME: ${{ secrets.USERNAME }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          REGISTRY: ${{ env.REGISTRY }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          GIT_SHA: ${{ github.sha }}
+          DOMAIN_B64: ${{ steps.prepare.outputs.domain_b64 }}
+          DB_USER_B64: ${{ steps.prepare.outputs.db_user_b64 }}
+          DB_PASSWORD_B64: ${{ steps.prepare.outputs.db_password_b64 }}
+          NOTIF_TG_IDS_B64: ${{ steps.prepare.outputs.notif_tg_ids_b64 }}
+          FRONTEND_ORIGIN_B64: ${{ steps.prepare.outputs.frontend_origin_b64 }}
+          MINIO_ROOT_PASSWORD_B64: ${{ steps.prepare.outputs.minio_root_password_b64 }}
+          MYSQL_ROOT_PASSWORD_B64: ${{ steps.prepare.outputs.mysql_root_password_b64 }}
+          APP_MASTER_KEY_B64: ${{ steps.prepare.outputs.app_master_key_b64 }}
+          MCP_SERVICE_KEY_B64: ${{ steps.prepare.outputs.mcp_service_key_b64 }}
+          MCP_SESSION_SECRET_B64: ${{ steps.prepare.outputs.mcp_session_secret_b64 }}
+        run: |
+          HOST="$(printf '%s' "$HOST" | tr -d '\r\n')"
+          USERNAME="$(printf '%s' "$USERNAME" | tr -d '\r\n')"
+          cat > /tmp/remote-deploy.sh <<'REMOTE'
+          set -euo pipefail
+          cd /bot/marusia/air_orc
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          mkdir -p configs/secrets envoy monitoring
+          [ -f "envoy.prod.yaml" ] && mv envoy.prod.yaml envoy/envoy.prod.yaml || true
+
+          # base64-декодер: значения секретов переносятся байт-в-байт.
+          decode() { printf '%s' "$1" | base64 -d; }
+
+          # 1. Постоянные secret-файлы (без завершающего \n)
+          decode "$MINIO_ROOT_PASSWORD_B64" > configs/secrets/minio_root_password.txt
+          test -s configs/secrets/minio_root_password.txt
+          [ -n "$MYSQL_ROOT_PASSWORD_B64" ] && decode "$MYSQL_ROOT_PASSWORD_B64" > configs/secrets/mysql_root_password.txt
+          [ -n "$APP_MASTER_KEY_B64" ] && decode "$APP_MASTER_KEY_B64" > configs/secrets/app_master_key.txt
+
+          # 2. CORS для MinIO (файл может отсутствовать в чекауте — правим если есть)
+          FRONTEND_ORIGIN="$(decode "$FRONTEND_ORIGIN_B64")"
+          if [ -f minio-cors.json ] && [ -n "$FRONTEND_ORIGIN" ]; then
+            sed -i "s|FRONTEND_ORIGIN_PLACEHOLDER|$FRONTEND_ORIGIN|g" minio-cors.json
+          fi
+
+          # 3. Сети
+          docker network inspect app_internal >/dev/null 2>&1 || docker network create app_internal
+          docker network inspect air_shared >/dev/null 2>&1 || docker network create air_shared
+          docker network inspect monitoring_shared >/dev/null 2>&1 || docker network create monitoring_shared
+
+          # 4. .env для Docker Compose
+          DOMAIN_DEC="$(decode "$DOMAIN_B64")"
+          DB_USER_DEC="$(decode "$DB_USER_B64")"
+          DB_PASSWORD_DEC="$(decode "$DB_PASSWORD_B64")"
+          NOTIF_TG_IDS_DEC="$(decode "$NOTIF_TG_IDS_B64")"
+          MCP_SERVICE_KEY_DEC="$(decode "$MCP_SERVICE_KEY_B64")"
+          MCP_SESSION_SECRET_DEC="$(decode "$MCP_SESSION_SECRET_B64")"
+          echo "deploy: DB_USER='$DB_USER_DEC' DB_PASSWORD length=${#DB_PASSWORD_DEC} MCP_SERVICE_KEY length=${#MCP_SERVICE_KEY_DEC} MCP_SESSION_SECRET length=${#MCP_SESSION_SECRET_DEC}"
+          {
+            printf 'DOCKER_IMAGE=%s\n' "$REGISTRY/$REPO_OWNER/airorc:$GIT_SHA"
+            printf 'DOCKER_IMAGE_ALIAS=%s\n' "$REGISTRY/$REPO_OWNER/airorc:prod"
+            printf 'DOMAIN='; printf '%s' "$DOMAIN_DEC"; printf '\n'
+            printf 'DB_USER='; printf '%s' "$DB_USER_DEC"; printf '\n'
+            printf 'DB_PASSWORD='; printf '%s' "$DB_PASSWORD_DEC"; printf '\n'
+            printf 'NOTIF_TG_IDS='; printf '%s' "$NOTIF_TG_IDS_DEC"; printf '\n'
+            printf 'MCP_SERVICE_KEY='; printf '%s' "$MCP_SERVICE_KEY_DEC"; printf '\n'
+            printf 'MCP_SESSION_SECRET='; printf '%s' "$MCP_SESSION_SECRET_DEC"; printf '\n'
+          } > configs/.env
+          chmod 600 configs/.env
+
+          # 5. Инфраструктура
+          # Старые сервисы мониторинга занимают порты 9090/3000/3100, которые
+          # нужны VictoriaMetrics/Perses/VictoriaLogs. Их compose-файлы удалены
+          # из репозитория, поэтому убираем контейнеры по именам (идемпотентно).
+          docker rm -f airorc_prometheus airorc_grafana air_loki air_promtail 2>/dev/null || true
+          COMPOSE="docker compose --env-file configs/.env"
+
+          # Инфраструктурные контейнеры (air_db/air_redis) созданы вне текущего
+          # compose-проекта, поэтому compose пытается создать их заново и падает
+          # на конфликте имён. Если контейнер уже есть — только стартуем его.
+          ensure_container() {
+            name="$1"
+            file="$2"
+            if docker inspect "$name" >/dev/null 2>&1; then
+              docker start "$name" >/dev/null 2>&1 || true
+            else
+              $COMPOSE -f "$file" up -d
+            fi
+          }
+          ensure_container air_db build/air-db.yml
+
+          # Идемпотентные миграции air_phantom. MariaDB стартует не мгновенно —
+          # повторяем, пока клиент не подключится.
+          if [ -f migrations/air_phantom.sql ]; then
+            mig=0
+            for i in $(seq 1 30); do
+              if docker exec -i air_db mariadb -u"$DB_USER_DEC" -p"$DB_PASSWORD_DEC" air < migrations/air_phantom.sql 2>/tmp/air_mig.err; then
+                mig=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$mig" != "1" ]; then
+              echo "air_phantom migration failed"
+              cat /tmp/air_mig.err || true
+              exit 1
+            fi
+            echo "air_phantom migration OK"
+          fi
+
+          ensure_container air_redis build/air-redis.yml
+          ensure_container cadvisor build/air-mon.yml
+          ensure_container airorc_victoriametrics build/air-vm.yml
+          ensure_container airorc_victorialogs build/air-vlogs.yml
+          ensure_container airorc_vector build/air-vector.yml
+          ensure_container airorc_perses build/air-perses.yml
+          ensure_container airorc_minio build/air-s3.yml
+          $COMPOSE -f build/air-s3.yml run --rm -T --no-deps minio-init < /dev/null
+
+          # 6. Приложение
+          # airorc_app/airorc_envoy могли быть созданы вне текущего compose-проекта,
+          # из-за чего compose падает на конфликте имён. Удаляем их (состояния в
+          # контейнерах нет) и пересоздаём из свежего образа.
+          docker rm -f airorc_app airorc_envoy 2>/dev/null || true
+          $COMPOSE -f build/prod.yml pull
+          $COMPOSE -f build/prod.yml up -d --force-recreate
+          $COMPOSE -f build/prod.yml ps
+          $COMPOSE -f build/air-s3.yml ps
+
+          # /v1/storage/health требует авторизации (401), а приложение стартует
+          # не мгновенно — ждём /readyz с ретраями.
+          ready=0
+          for i in $(seq 1 30); do
+            if docker run --rm --network app_internal curlimages/curl:8.10.1 \
+                 -fsS http://airorc:8080/readyz >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "1" ]; then
+            echo "airorc is not ready after 60s"
+            docker logs --tail 100 airorc_app || true
+            exit 1
+          fi
+          docker image prune -f
+          REMOTE
+
+          for i in $(seq 1 5); do
+            if ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -i ~/.ssh/id_deploy "$USERNAME@$HOST" \
+                "GH_TOKEN='$GH_TOKEN' ACTOR='$ACTOR' REGISTRY='$REGISTRY' REPO_OWNER='$REPO_OWNER' GIT_SHA='$GIT_SHA' DOMAIN_B64='$DOMAIN_B64' DB_USER_B64='$DB_USER_B64' DB_PASSWORD_B64='$DB_PASSWORD_B64' NOTIF_TG_IDS_B64='$NOTIF_TG_IDS_B64' FRONTEND_ORIGIN_B64='$FRONTEND_ORIGIN_B64' MINIO_ROOT_PASSWORD_B64='$MINIO_ROOT_PASSWORD_B64' MYSQL_ROOT_PASSWORD_B64='$MYSQL_ROOT_PASSWORD_B64' APP_MASTER_KEY_B64='$APP_MASTER_KEY_B64' MCP_SERVICE_KEY_B64='$MCP_SERVICE_KEY_B64' MCP_SESSION_SECRET_B64='$MCP_SESSION_SECRET_B64' bash -s" < /tmp/remote-deploy.sh; then
+              echo "deploy OK (attempt $i)"
+              exit 0
+            fi
+            echo "deploy attempt $i failed; retry in 15s"
+            sleep 15
+          done
+          echo "deploy failed after 5 attempts"
+          exit 1
