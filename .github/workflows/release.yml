@@ -1,0 +1,126 @@
+name: Build and Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test
+        run: go test ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Linux binary
+        env:
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p dist
+          version="$(sed -n 's/^var Version = "\([^"]*\)"/\1/p' internal/gateway/update.go)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "v${version}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "Version ${version} does not match tag ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+          CGO_ENABLED=0 GOOS=linux go build \
+            -trimpath \
+            -ldflags="-s -w -X github.com/T-Matrix/Refract/internal/gateway.Version=${version}" \
+            -o "dist/refract-linux-${GOARCH}" \
+            ./cmd/gateway
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: refract-linux-${{ matrix.goarch }}
+          path: dist/refract-linux-${{ matrix.goarch }}
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v7
+
+      - name: Download binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: refract-linux-*
+          path: release
+          merge-multiple: true
+
+      - name: Package release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME}"
+          bundle="Refract-${version}"
+          chmod 755 release/refract-linux-*
+          mkdir -p "package/${bundle}/dist"
+          git archive HEAD | tar -x -C "package/${bundle}"
+          cp release/refract-linux-* "package/${bundle}/dist/"
+          tar -czf "release/${bundle}-linux.tar.gz" -C package "${bundle}"
+          cd release
+          sha256sum refract-linux-* "${bundle}-linux.tar.gz" > SHA256SUMS.txt
+
+      - name: Generate release notes
+        shell: bash
+        run: scripts/release-notes.sh "${GITHUB_REF_NAME}" > release-notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          prerelease_flag=()
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            prerelease_flag=(--prerelease)
+          fi
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" release/* --clobber
+            gh release edit "${GITHUB_REF_NAME}" \
+              "${prerelease_flag[@]}" \
+              --title "Refract ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" release/* \
+              --verify-tag \
+              "${prerelease_flag[@]}" \
+              --title "Refract ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md
+          fi
