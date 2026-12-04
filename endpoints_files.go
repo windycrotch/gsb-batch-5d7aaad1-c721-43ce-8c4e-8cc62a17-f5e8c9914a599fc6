@@ -173,8 +173,12 @@ func validateFileOperation(operation *fileOperation, process *ExposedProcess) st
 		source = operation.Path
 	}
 	source, err := resolvePath(process.Directory, source)
-	if err != nil || source == filepath.Clean(process.Directory) {
+	if err != nil {
 		return "Invalid source path: " + err.Error()
+	}
+	if samePath(source, process.Directory) {
+		// The server directory itself must never be moved, copied or removed.
+		return "Invalid source path: the server directory itself cannot be operated upon!"
 	}
 	if operation.Operation == "rm" {
 		operation.Path = source
@@ -201,26 +205,28 @@ func performMoveCopyOperation(operation *fileOperation) (int, string) {
 		return http.StatusInternalServerError, "Internal Server Error! " + err.Error()
 	}
 
-	// Validate destination
-	destStat, err := os.Stat(operation.Dest)
+	// Validate destination. If the destination is an existing folder, the source is placed
+	// inside it, so resolve the effective destination before performing the operation.
+	dest := operation.Dest
+	destStat, err := os.Stat(dest)
 	if err == nil && destStat.IsDir() {
-		operation.Dest = filepath.Join(operation.Dest, filepath.Base(operation.Src))
-		_, err := os.Stat(operation.Dest)
+		dest = filepath.Join(dest, filepath.Base(operation.Src))
+		_, err := os.Stat(dest)
 		if err == nil {
 			return http.StatusConflict, "This file already exists!"
 		} else if !os.IsNotExist(err) {
-			log.Println("An error occurred in mv/cp API when checking for "+operation.Dest, err)
+			log.Println("An error occurred in mv/cp API when checking for "+dest, err)
 			return http.StatusInternalServerError, "Internal Server Error! " + err.Error()
 		}
 	} else if err == nil {
 		return http.StatusConflict, "This file already exists!"
 	} else if !os.IsNotExist(err) {
-		log.Println("An error occurred in mv/cp API when checking for "+operation.Dest, err)
+		log.Println("An error occurred in mv/cp API when checking for "+dest, err)
 		return http.StatusInternalServerError, "Internal Server Error! " + err.Error()
 	}
 
 	// Ensure parent directory of dest exists and is a directory
-	parent := filepath.Dir(operation.Dest)
+	parent := filepath.Dir(dest)
 	if parentStat, pErr := os.Stat(parent); pErr != nil {
 		if os.IsNotExist(pErr) {
 			return http.StatusBadRequest, "Destination parent folder does not exist!"
@@ -231,18 +237,26 @@ func performMoveCopyOperation(operation *fileOperation) (int, string) {
 		return http.StatusBadRequest, "Destination parent is not a folder!"
 	}
 
+	// Never let a copy/move end up at the same location as the source: the rollback of a copy
+	// deletes its destination, which would destroy the original object.
+	if samePath(dest, operation.Src) {
+		return http.StatusConflict, "Source and destination are the same path!"
+	}
+
 	// Perform move/copy operation
 	if operation.Operation == "mv" {
-		err = os.Rename(operation.Src, operation.Dest)
+		err = os.Rename(operation.Src, dest)
 	} else {
-		err = system.Copy(srcStat.Mode(), operation.Src, operation.Dest)
+		err = system.Copy(srcStat.Mode(), operation.Src, dest)
 	}
 	if err != nil && system.IsFileLocked(err) {
 		return http.StatusConflict, err.(*os.LinkError).Err.Error()
 	} else if err != nil {
-		log.Println("An error occurred when performing "+operation.Operation+" from "+operation.Src+" to "+operation.Dest, err)
+		log.Println("An error occurred when performing "+operation.Operation+" from "+operation.Src+" to "+dest, err)
 		return http.StatusInternalServerError, "Internal Server Error! " + err.Error()
 	}
+	// Record the effective destination so that the operation can be reverted accurately.
+	operation.Dest = dest
 	return 0, ""
 }
 
@@ -265,34 +279,110 @@ func performRemoveOperation(operation *fileOperation) (int, string) {
 	return 0, ""
 }
 
+// undoStep records one fully completed operation so it can be reverted, in reverse order, if a
+// later operation in the same batch fails.
+type undoStep struct {
+	operation string // "mv", "cp" or "rm"
+	index     int    // index of the operation in the request, for error reporting
+	remove    string // path which must be removed to undo a cp
+	restoreTo string // original location which an mv/rm object must be moved back to
+	movedFrom string // current location of an mv/rm object, which must be moved back
+}
+
+// undo reverts one completed operation. cp removes the newly created copy; mv and rm move the
+// original object back to where it was before the transaction started (for rm this reads the
+// object out of the transaction's temporary folder).
+func (step undoStep) undo() error {
+	if step.operation == "cp" {
+		return os.RemoveAll(step.remove)
+	}
+	return os.Rename(step.movedFrom, step.restoreTo)
+}
+
+// rollback undoes the journaled operations in reverse order of execution. Reversing the order is
+// essential for dependent operations: if a batch copies then removes the same path, the rm must
+// be undone (restoring the object) before the cp is undone (deleting the copy), otherwise the
+// restored file would be deleted again.
+//
+// It returns an error entry per failed step plus whether a failed rm undo left the only copy of an
+// object in the temporary folder (in which case that folder must be preserved for recovery).
+func rollback(undoLog []undoStep) ([]fileOperationError, bool) {
+	errors := make([]fileOperationError, 0)
+	rollbackDataAtRisk := false
+	for i := len(undoLog) - 1; i >= 0; i-- {
+		step := undoLog[i]
+		if err := step.undo(); err != nil {
+			log.Println("An error occurred while rolling back "+step.operation+
+				" operation at index "+strconv.Itoa(step.index)+":", err)
+			errors = append(errors, fileOperationError{
+				Index:   step.index,
+				Message: "Failed to roll back " + step.operation + " operation: " + err.Error(),
+			})
+			if step.operation == "rm" {
+				// The removed object only exists in the temporary folder now; deleting the
+				// folder would destroy the only remaining copy, so preserve it.
+				rollbackDataAtRisk = true
+			}
+		}
+	}
+	return errors, rollbackDataAtRisk
+}
+
 func filesEndpointPatch(
 	connector *Connector, w http.ResponseWriter, r *http.Request,
 	process *ExposedProcess, id string, user string,
 ) {
-	// Parse all transactions
+	// Parse the request body first. A malformed body must be rejected before any file change.
 	var req struct {
 		Operations []fileOperation `json:"operations"`
 	}
-	err := json.NewDecoder(r.Body).Decode(&req)
-	if err != nil {
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&req); err != nil {
+		httpError(w, "Invalid JSON body!", http.StatusBadRequest)
+		return
+	}
+	// Reject any trailing data after the JSON document, since it means the body is malformed.
+	var trailing interface{}
+	if err := decoder.Decode(&trailing); err != io.EOF {
 		httpError(w, "Invalid JSON body!", http.StatusBadRequest)
 		return
 	}
 
-	// Validate all operations in the transaction.
+	// Serialize the whole transaction (validation, execution and rollback) with all other
+	// mutating file operations on the same server directory. This guarantees that no other
+	// batch can interleave between our validation and execution, or overwrite the results of
+	// another batch's rollback while we unwind.
+	// Take a read lock on the server config so the directory cannot change while we operate.
+	process.ServerConfigMutex.RLock()
+	defer process.ServerConfigMutex.RUnlock()
+	lock := directoryLock(process.Directory)
+	lock.Lock()
+	defer lock.Unlock()
+
+	// Validate every operation before touching the filesystem. Invalid operations or paths
+	// outside the server directory are rejected here, leaving the filesystem untouched.
 	response := filesEndpointPatchResponse{Errors: make([]fileOperationError, 0)}
 	for index := range req.Operations {
 		errMsg := validateFileOperation(&req.Operations[index], process)
 		if errMsg != "" {
-			w.WriteHeader(http.StatusBadRequest)
 			response.Errors = append(response.Errors, fileOperationError{
 				Index:   index,
 				Message: errMsg,
 			})
-			break
+			w.Header().Set("content-type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			writeJsonStructRes(w, response)
+			return
 		}
 	}
-	if len(response.Errors) != 0 {
+
+	// An empty operation list is a successful no-op and must not create a temporary directory.
+	if len(req.Operations) == 0 {
+		response.Success = true
+		connector.Info("server.files.bulk", "ip", GetIP(r), "user", user, "server", id,
+			"operations", req.Operations)
+		w.Header().Set("content-type", "application/json")
+		w.WriteHeader(http.StatusOK)
 		writeJsonStructRes(w, response)
 		return
 	}
@@ -300,74 +390,87 @@ func filesEndpointPatch(
 	// TODO: Perhaps we should lock all files on the Windows platform?
 
 	responseStatus := http.StatusOK
-	var index int
+	undoLog := make([]undoStep, 0, len(req.Operations))
 	var removeTmpFolder string
-	// Begin executing all operations sequentially
-	for index, _ = range req.Operations {
+	// rollbackDataAtRisk is set when a rollback step fails for an rm: the only copy of the
+	// removed object then lives in the temporary folder, so the folder must not be deleted.
+	rollbackDataAtRisk := false
+
+	// Begin executing all operations sequentially, journaling how to undo each completed one.
+	for index := range req.Operations {
 		operation := &req.Operations[index] // Use pointer to allow modifying the struct
-		if operation.Operation == "cp" || operation.Operation == "mv" {
-			errStatus, errMsg := performMoveCopyOperation(operation)
-			if errStatus != 0 {
-				responseStatus = errStatus
-				response.Errors = append(response.Errors, fileOperationError{
-					Index:   index,
-					Message: errMsg,
-				})
-				break
+		errStatus := 0
+		errMsg := ""
+		if operation.Operation == "mv" || operation.Operation == "cp" {
+			errStatus, errMsg = performMoveCopyOperation(operation)
+			if errStatus == 0 {
+				step := undoStep{operation: operation.Operation, index: index}
+				if operation.Operation == "cp" {
+					step.remove = operation.Dest
+				} else { // mv: move the object back from its destination to its source.
+					step.movedFrom = operation.Dest
+					step.restoreTo = operation.Src
+				}
+				undoLog = append(undoLog, step)
 			}
 		} else if operation.Operation == "rm" {
-			// Create temporary folder for deletions
+			// Create the temporary folder for deletions lazily, only when an rm actually runs.
 			if removeTmpFolder == "" {
-				removeTmpFolder, err = os.MkdirTemp(process.Directory, ".octyne-transaction-")
-				if err != nil {
-					responseStatus = http.StatusInternalServerError
-					response.Errors = append(response.Errors, fileOperationError{
-						Index:   index,
-						Message: "Internal Server Error! " + err.Error(),
-					})
-					break
+				var mkdirErr error
+				removeTmpFolder, mkdirErr = os.MkdirTemp(process.Directory, ".octyne-transaction-")
+				if mkdirErr != nil {
+					errStatus = http.StatusInternalServerError
+					errMsg = "Internal Server Error! " + mkdirErr.Error()
 				}
 			}
-			operation.Dest = filepath.Join(removeTmpFolder, strconv.Itoa(index))
-
-			errStatus, errMsg := performRemoveOperation(operation)
-			if errStatus != 0 {
-				responseStatus = errStatus
-				response.Errors = append(response.Errors, fileOperationError{
-					Index:   index,
-					Message: errMsg,
-				})
-				break
+			if errStatus == 0 {
+				// Place the removed object at a unique path inside the temporary folder. The
+				// original base name is retained so the folder remains diagnosable if manual
+				// recovery is ever required.
+				operation.Dest = filepath.Join(removeTmpFolder,
+					strconv.Itoa(index)+"-"+filepath.Base(operation.Path))
+				errStatus, errMsg = performRemoveOperation(operation)
+				if errStatus == 0 {
+					undoLog = append(undoLog, undoStep{
+						operation: "rm", index: index,
+						movedFrom: operation.Dest, restoreTo: operation.Path,
+					})
+				}
 			}
+		}
+		if errStatus != 0 {
+			responseStatus = errStatus
+			response.Errors = append(response.Errors, fileOperationError{
+				Index:   index,
+				Message: errMsg,
+			})
+			break
 		}
 	}
 
-	// Begin a revert upon failure
+	// Begin a rollback upon failure, undoing the completed operations in reverse order.
 	if responseStatus != http.StatusOK {
-		for revertIndex := index - 1; revertIndex >= 0; revertIndex-- {
-			source := req.Operations[revertIndex].Src
-			if req.Operations[revertIndex].Operation == "rm" {
-				source = req.Operations[revertIndex].Path
-			}
-			if req.Operations[revertIndex].Operation == "cp" {
-				err = os.RemoveAll(req.Operations[revertIndex].Dest)
-			} else {
-				err = os.Rename(req.Operations[revertIndex].Dest, source)
-			}
-			if err != nil {
-				responseStatus = http.StatusInternalServerError
-				response.Errors = append(response.Errors, fileOperationError{
-					Index:   revertIndex,
-					Message: "Internal Server Error! " + err.Error(),
-				})
-			}
+		var rollbackErrors []fileOperationError
+		rollbackErrors, rollbackDataAtRisk = rollback(undoLog)
+		if len(rollbackErrors) != 0 {
+			responseStatus = http.StatusInternalServerError
+			response.Errors = append(response.Errors, rollbackErrors...)
 		}
 	}
 
-	// Delete the folder containing deletions
-	if removeTmpFolder != "" && len(response.Errors) < 2 { // Reverts completed/Success
-		err = os.RemoveAll(removeTmpFolder)
-		if err != nil {
+	// Clean up the temporary folder containing deletions. This must happen on success and after
+	// a successful rollback. When a rollback failed and rm'd objects could not be restored, the
+	// folder is preserved and its location is reported, rather than silently swallowing the
+	// failure.
+	if removeTmpFolder != "" {
+		if rollbackDataAtRisk {
+			response.Errors = append(response.Errors, fileOperationError{
+				Index: -1,
+				Message: "Rollback failed! The temporary backup folder at " + removeTmpFolder +
+					" was preserved for manual recovery.",
+			})
+		} else if err := os.RemoveAll(removeTmpFolder); err != nil {
+			log.Println("An error occurred while removing the transaction folder "+removeTmpFolder, err)
 			responseStatus = http.StatusInternalServerError
 			response.Errors = append(response.Errors, fileOperationError{
 				Index:   -1,
@@ -376,7 +479,8 @@ func filesEndpointPatch(
 		}
 	}
 
-	if len(response.Errors) == 0 {
+	response.Success = len(response.Errors) == 0
+	if response.Success {
 		connector.Info("server.files.bulk", "ip", GetIP(r), "user", user, "server", id,
 			"operations", req.Operations)
 	} else if len(response.Errors) > 1 {
@@ -384,6 +488,7 @@ func filesEndpointPatch(
 			"operations", req.Operations, "errors", response.Errors)
 	}
 
+	w.Header().Set("content-type", "application/json")
 	w.WriteHeader(responseStatus)
 	writeJsonStructRes(w, response)
 }
@@ -517,10 +622,15 @@ func fileEndpointPatch(connector *Connector, w http.ResponseWriter, r *http.Requ
 		httpError(w, "Failed to read body!", http.StatusBadRequest)
 		return
 	}
+	trimmed := strings.TrimSpace(body.String())
+	if len(trimmed) == 0 {
+		httpError(w, "Invalid operation! Operations available: mv,cp", http.StatusBadRequest)
+		return
+	}
 	// If the body doesn't start with {, parse as a legacy request. Remove this in Octyne 2.0.
 	// Legacy requests will not support anything further than mv/cp operations.
 	var req fileOperation
-	if strings.TrimSpace(body.String())[0] != '{' {
+	if trimmed[0] != '{' {
 		split := strings.Split(body.String(), "\n")
 		if len(split) != 3 {
 			if split[0] == "mv" || split[0] == "cp" {
@@ -537,6 +647,13 @@ func fileEndpointPatch(connector *Connector, w http.ResponseWriter, r *http.Requ
 		httpError(w, "Invalid JSON body!", http.StatusBadRequest)
 		return
 	}
+	// Serialize this operation with batch transactions on the same directory so it cannot
+	// interleave with a batch's validation, execution or rollback.
+	// The caller holds process.ServerConfigMutex.RLock, so the directory cannot change here.
+	lock := directoryLock(process.Directory)
+	lock.Lock()
+	defer lock.Unlock()
+
 	// Validate operation
 	errMsg := validateFileOperation(&req, process)
 	if errMsg != "" {

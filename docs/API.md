@@ -368,12 +368,15 @@ A transactional file API for performing multiple file operations in a single req
 
 ⚠️ *Warning:* On older versions, this API endpoint would respond with the contents of the root folder (as if a `GET` request was made). An efficient way to check if the API is available is by passing `?path=..` with the request, which will error on older versions.
 
-Each operation is performed in order, and if any operation fails, the entire transaction is rolled back.
+Each operation is performed in order, and if any operation fails, the entire transaction is rolled back. The batch is transactional: either every operation takes effect or none does.
 
 *Note:*
 
-- Individual operations *can* depend upon each other, *but they should not!* As of v1.3, this could cause a triggered rollback to mangle the filesystem state if any link in a dependency chain fails to revert. This API currently does not guarantee atomicity.
-- For `mv` or `cp` operations, the destination must not already exist. Overwriting destination files is forbidden with v1.4.2, as it has not been implemented transactionally.
+- Batch requests on the same server directory are serialized: validation, execution and rollback cannot interleave with another batch on that directory. This prevents a later batch from validating against uncommitted state and prevents a rollback from overwriting another batch's results.
+- On failure, completed operations are undone in reverse order. `cp` deletes the newly created copy; `mv` and `rm` move the original object back to its original location. After the rollback the existence and content of the source and destination paths match the state before the request.
+- Individual operations *can* depend upon each other. Reversing the rollback order makes dependent chains (e.g. copying then removing the same path) roll back correctly.
+- For `mv` or `cp` operations, the destination must not already exist, and the destination must not be the same path as the source. Overwriting destination files is forbidden with v1.4.2, as it has not been implemented transactionally.
+- If a rollback step itself fails, `500 Internal Server Error` is returned with an explicit error entry; if the only copy of a removed object could not be restored, the temporary backup folder is preserved and its location is reported for manual recovery.
 
 **Request Body:**
 
