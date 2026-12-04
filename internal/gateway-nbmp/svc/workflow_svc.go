@@ -19,6 +19,7 @@ package svc
 import (
 	"context"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -35,14 +36,21 @@ import (
 type workflowService struct {
 	cfg *enginev1.GatewayNBMPWorkflowServiceConfig
 	k8s client.Client
+
+	// locks serializes mutating operations for the same Workflow inside this
+	// gateway process. Cross-replica coordination is provided by Kubernetes
+	// resource versions (optimistic concurrency) on the Workflow and Task
+	// objects.
+	locks *workflowLockRegistry
 }
 
 var _ nbmpsvcv2.WorkflowService = &workflowService{}
 
 func NewWorkflowService(cfg *enginev1.GatewayNBMPWorkflowServiceConfig, k8sClient client.Client) *workflowService {
 	return &workflowService{
-		cfg: cfg,
-		k8s: k8sClient,
+		cfg:   cfg,
+		k8s:   k8sClient,
+		locks: newWorkflowLockRegistry(),
 	}
 }
 
@@ -50,123 +58,37 @@ func (s *workflowService) Create(ctx context.Context, wf *nbmpv2.Workflow) error
 	l := log.FromContext(ctx, "workflowID", wf.General.ID)
 	l.V(1).Info("create workflow")
 
-	// convert to Kubernetes resources
-	w := enginev1.Workflow{}
-	convw := nbmpconvv2.NewWDDToWorkflowConverter(wf)
-	if err := convw.Convert(&w); err != nil {
+	// convert to Kubernetes resources (pure transformation, no cluster side effects)
+	desired, err := s.convertDesired(wf)
+	if err != nil {
 		return err
 	}
 
-	tsks := []enginev1.Task{}
-	convtsks := nbmpconvv2.NewWDDToTasksConverter(
-		s.k8s.Scheme(),
-		s.cfg.Kubernetes.GPUResourceName,
-		wf,
-	)
-	if err := convtsks.Convert(&tsks); err != nil {
+	lock := s.locks.mutex(wf.General.ID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	journal := newMutationJournal()
+
+	// create Workflow resource
+	w := desired.workflow
+	if err := s.k8s.Create(ctx, w); err != nil {
 		return err
 	}
+	journal.record(func(ctx context.Context) error {
+		return ignoreNotFound(s.k8s.Delete(ctx, w))
+	})
 
-	// create Kubernetes resources
-	if err := s.k8s.Create(ctx, &w); err != nil {
-		return err
-	}
-
-	for _, t := range tsks {
+	// create Task resources
+	for i := range desired.tasks {
+		t := &desired.tasks[i]
 		s.setCommonLabels(t.Labels, wf)
-		if err := s.k8s.Create(ctx, &t); err != nil {
-			return err
+		if err := s.k8s.Create(ctx, t); err != nil {
+			return s.abortMutation(ctx, wf.General.ID, err, journal)
 		}
-	}
-
-	// return latest version
-	return s.Retrieve(ctx, wf)
-}
-
-func (s *workflowService) Update(ctx context.Context, wf *nbmpv2.Workflow) error {
-	l := log.FromContext(ctx, "workflowID", wf.General.ID)
-	l.V(1).Info("update workflow")
-
-	// retrieve current Kubernetes resources
-	wOld := enginev1.Workflow{}
-	err := s.k8s.Get(ctx, client.ObjectKey{Name: wf.General.ID}, &wOld)
-	if err != nil {
-		return err
-	}
-
-	tsksOld := &enginev1.TaskList{}
-	sel := client.MatchingLabels{}
-	s.setCommonLabels(sel, wf)
-	err = s.k8s.List(ctx, tsksOld, sel)
-	if err != nil {
-		return err
-	}
-
-	// convert new to Kubernetes resources
-	wNew := enginev1.Workflow{}
-	convw := nbmpconvv2.NewWDDToWorkflowConverter(wf)
-	if err := convw.Convert(&wNew); err != nil {
-		return err
-	}
-
-	tsksNew := []enginev1.Task{}
-	convtsks := nbmpconvv2.NewWDDToTasksConverter(
-		s.k8s.Scheme(),
-		s.cfg.Kubernetes.GPUResourceName,
-		wf,
-	)
-	if err := convtsks.Convert(&tsksNew); err != nil {
-		return err
-	}
-
-	// compare old and new
-	tIDs := make(map[string]struct{}, len(tsksNew))
-	inOldTsks := make(map[string]*enginev1.Task, len(tsksOld.Items))
-	inNewTsks := make(map[string]*enginev1.Task, len(tsksNew))
-
-	for _, t := range tsksOld.Items {
-		tIDs[t.Name] = struct{}{}
-		inOldTsks[t.Name] = &t
-	}
-
-	for _, t := range tsksNew {
-		tIDs[t.Name] = struct{}{}
-		inNewTsks[t.Name] = &t
-	}
-
-	// update Kubernetes resources
-	// TODO: should we DeepCopy and try to merge with existing resources instead of overwrite?
-	wNew.SetResourceVersion(wOld.GetResourceVersion())
-	if err = s.k8s.Update(ctx, &wNew); err != nil {
-		return err
-	}
-
-	for id := range tIDs {
-		tOld, isOld := inOldTsks[id]
-		tNew, isNew := inNewTsks[id]
-
-		switch {
-		case !isOld && isNew:
-			// create task
-			s.setCommonLabels(tNew.Labels, wf)
-			if err = s.k8s.Create(ctx, tNew); err != nil {
-				return err
-			}
-
-		case isOld && !isNew:
-			// delete task
-			if err = s.k8s.Delete(ctx, tOld); err != nil {
-				return err
-			}
-
-		case isOld && isNew:
-			// update task
-			tNew.SetResourceVersion(tOld.GetResourceVersion())
-			s.setCommonLabels(tNew.Labels, wf)
-			if err = s.k8s.Update(ctx, tNew); err != nil {
-				return err
-			}
-		}
+		journal.record(func(ctx context.Context) error {
+			return ignoreNotFound(s.k8s.Delete(ctx, t))
+		})
 	}
 
 	// return latest version
@@ -183,6 +105,14 @@ func (s *workflowService) Delete(ctx context.Context, wf *nbmpv2.Workflow) error
 			Name: wf.General.ID,
 		},
 	}
+
+	// serialize against an in-flight Update of the same Workflow so that a
+	// deletion cannot interleave with the multi-resource update. The
+	// DeletionTimestamp guard in Update additionally prevents an update from
+	// reviving a Workflow that has already entered the deletion flow.
+	lock := s.locks.mutex(wf.General.ID)
+	lock.Lock()
+	defer lock.Unlock()
 
 	// delete Kubernetes resources
 	// Tasks have a owner reference and will be deleted automatically
@@ -235,4 +165,13 @@ func (s *workflowService) Retrieve(ctx context.Context, wf *nbmpv2.Workflow) err
 func (s *workflowService) setCommonLabels(labels map[string]string, wf *nbmpv2.Workflow) {
 	labels[enginev1.WorkflowNamespaceLabel] = s.cfg.Kubernetes.Namespace
 	labels[enginev1.WorkflowNameLabel] = wf.General.ID
+}
+
+// ignoreNotFound treats a NotFound error as success for compensation
+// operations (e.g. deleting a resource that was already removed).
+func ignoreNotFound(err error) error {
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
