@@ -1,6 +1,10 @@
 package main
 
 import (
+	"os"
+	"os/signal"
+	"syscall"
+
 	"github.com/bugsnag/bugsnag-go"
 	"github.com/spf13/viper"
 	"kassette.ai/kassette-server/backendconfig"
@@ -70,4 +74,13 @@ func main() {
 	processor.Setup(&gatewayDB, &routerDB, &batchRouterDB)
 	router.Setup(&routerDB, &configDB)
 	gateway.Setup(&gatewayDB, &routerDB, &configDB)
+
+	// Block until an interrupt/termination signal arrives, then drain the router
+	// worker pool. Jobs still executing when the process exits are reclaimed to a
+	// retryable state on the next startup rather than being lost or stuck.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	<-sigCh
+	logger.Info("Shutdown signal received, stopping router workers")
+	router.Shutdown()
 }

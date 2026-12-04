@@ -1,11 +1,14 @@
 package router
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/bugsnag/bugsnag-go"
+	"strconv"
+	"sync"
+	"time"
+
 	"github.com/google/uuid"
-	"github.com/tidwall/gjson"
 	"kassette.ai/kassette-server/backendconfig"
 	"kassette.ai/kassette-server/integrations"
 	"kassette.ai/kassette-server/integrations/anaplan"
@@ -15,42 +18,30 @@ import (
 	stats "kassette.ai/kassette-server/services"
 	"kassette.ai/kassette-server/utils"
 	"kassette.ai/kassette-server/utils/logger"
-	"sort"
-	"strconv"
-	"sync"
-	"time"
 )
 
 var (
-	DB_BATCH_FETCH_SIZE        int
-	MAX_PROCESS_WORKER         int
-	MAX_BATCH_PAYLOAD_SIZE     int
-	BATCH_JOB_PROCESS_TIMEOUT  time.Duration
-	JOB_RESPONSE_BATCH_TIMEOUT time.Duration
+	DB_BATCH_FETCH_SIZE    int
+	MAX_PROCESS_WORKER     int
+	MAX_BATCH_PAYLOAD_SIZE int
+	// RouterPollInterval controls how long an idle worker waits before re-claiming.
+	RouterPollInterval time.Duration
 
-	destinationDetailMap     map[int]backendconfig.DestinationDetailT
-	destinationRouterMap     map[int]DestinationRouterT
-	destinationMutexMap      map[int]*sync.RWMutex
-	destinationBatchMutexMap map[int]*sync.RWMutex
-	batchJobProcessMap       map[int][]JobProcessRequestT
-	lastProcessTimeMap       map[int]time.Time
-	jobResponseBatch         []*jobsdb.JobStatusT
+	// activeSender is the registry that backs every router HandleT's delivery
+	// path. UpdateRouterConfig populates it as backend config changes arrive.
+	activeSender         *productionSender
+	destinationDetailMap map[int]backendconfig.DestinationDetailT
+	destinationMutexMap  map[int]*sync.RWMutex
 )
 
 func init() {
 	DB_BATCH_FETCH_SIZE = 100
 	MAX_PROCESS_WORKER = 10
 	MAX_BATCH_PAYLOAD_SIZE = 10
-	BATCH_JOB_PROCESS_TIMEOUT = 2
-	JOB_RESPONSE_BATCH_TIMEOUT = 2
+	RouterPollInterval = 2 * time.Second
+	activeSender = newProductionSender()
 	destinationDetailMap = map[int]backendconfig.DestinationDetailT{}
-	destinationRouterMap = map[int]DestinationRouterT{}
 	destinationMutexMap = map[int]*sync.RWMutex{}
-	destinationBatchMutexMap = map[int]*sync.RWMutex{}
-	batchJobProcessMap = map[int][]JobProcessRequestT{}
-	lastProcessTimeMap = map[int]time.Time{}
-	jobResponseBatch = []*jobsdb.JobStatusT{}
-
 }
 
 type DBHandleI interface {
@@ -69,6 +60,8 @@ type DestinationRouterT struct {
 	Enabled    bool        `json:"Enabled"`
 }
 
+// JobProcessRequestT / JobProcessResponseT are retained for compatibility with
+// integrations and any external callers that construct router requests.
 type JobProcessRequestT struct {
 	JobID         int64           `json:"JobID"`
 	AttemptNum    int             `json:"AttemptNum"`
@@ -84,35 +77,40 @@ type JobProcessResponseT struct {
 	ErrorResponse json.RawMessage `json:"ErrorResponse"`
 }
 
+// HandleT is the router module handle. It owns the lifecycle worker pool and its
+// cancellation so that graceful shutdown can drain in-flight jobs.
 type HandleT struct {
-	JobsDB                  *jobsdb.HandleT
-	ConfigDB                *backendconfig.HandleT
-	JobProcessRequestQ      chan *JobProcessRequestT
-	JobProcessBatchRequestQ chan *JobProcessRequestT
-	JobProcessResponseQ     chan *JobProcessResponseT
-	destFailure             *stats.KassetteStats
-	destSuccess             *stats.KassetteStats
-	destDisabled            *stats.KassetteStats
+	JobsDB   *jobsdb.HandleT
+	ConfigDB *backendconfig.HandleT
+
+	sender    *productionSender
+	lifecycle *Lifecycle
+
+	cancel context.CancelFunc
+	stopWg sync.WaitGroup
+
+	destFailure  *stats.KassetteStats
+	destSuccess  *stats.KassetteStats
+	destDisabled *stats.KassetteStats
 }
 
+// CreateNewJobWithFailedEvents re-queues events that a destination individually
+// rejected as a brand new job, leaving the original job to be marked succeeded.
 func (router *HandleT) CreateNewJobWithFailedEvents(events []interface{}, destinationID int) {
 	batchPayload := integrations.BatchPayloadT{}
 	batchPayload.Payload = events
 	batchPayloadArr := []interface{}{batchPayload}
 	destBatchPayload, _ := json.Marshal(batchPayloadArr)
-	id := uuid.New()
 	newJob := jobsdb.JobT{
-		UUID:         id,
-		Parameters:   []byte(fmt.Sprintf(`{"destination_id": "%v"}`, destinationID)),
+		UUID:         uuid.New(),
+		Parameters:   []byte(fmt.Sprintf(`{"destination_id": "%d"}`, destinationID)),
 		CreatedAt:    time.Now(),
 		ExpireAt:     time.Now(),
 		CustomVal:    "",
 		EventPayload: destBatchPayload,
 	}
-	destJobs := []*jobsdb.JobT{&newJob}
-	router.JobsDB.Store(destJobs)
-
-	logger.Info(fmt.Sprintf("Storing Failed Jobs: %v", newJob))
+	router.JobsDB.Store([]*jobsdb.JobT{&newJob})
+	logger.Info(fmt.Sprintf("Storing failed events as new job for destination %d", destinationID))
 }
 
 func UpdateRouterConfig(connection backendconfig.ConnectionDetailT) {
@@ -122,8 +120,7 @@ func UpdateRouterConfig(connection backendconfig.ConnectionDetailT) {
 	oldDetail, exist := destinationDetailMap[destinationID]
 	if destCatalogue.Access == backendconfig.DestAccessType["DBPOLLING"] {
 		if !exist || newDetail.Destination.Config != oldDetail.Destination.Config {
-			_, exist := destinationMutexMap[destinationID]
-			if !exist {
+			if _, ok := destinationMutexMap[destinationID]; !ok {
 				destinationMutexMap[destinationID] = &sync.RWMutex{}
 			}
 			destinationMutexMap[destinationID].Lock()
@@ -132,16 +129,17 @@ func UpdateRouterConfig(connection backendconfig.ConnectionDetailT) {
 				dbHandle = &postgres.HandleT{}
 			}
 			status := dbHandle.Connect(newDetail.Destination.Config)
-			destinationRouterMap[destinationID] = DestinationRouterT{
+			// Publish the handle into the shared sender so the lifecycle workers
+			// deliver through the latest destination configuration.
+			activeSender.setRouter(destinationID, DestinationRouterT{
 				DBHandle: dbHandle,
 				Enabled:  status,
-			}
+			})
 			destinationMutexMap[destinationID].Unlock()
 		}
 	} else if destCatalogue.Access == backendconfig.DestAccessType["REST"] {
 		if !exist || newDetail.Destination.Config != oldDetail.Destination.Config {
-			_, exist := destinationMutexMap[destinationID]
-			if !exist {
+			if _, ok := destinationMutexMap[destinationID]; !ok {
 				destinationMutexMap[destinationID] = &sync.RWMutex{}
 			}
 			destinationMutexMap[destinationID].Lock()
@@ -152,12 +150,15 @@ func UpdateRouterConfig(connection backendconfig.ConnectionDetailT) {
 				restHandle = &anaplan.HandleT{}
 			}
 			status := restHandle.Init(newDetail.Destination.Config)
-			destinationRouterMap[destinationID] = DestinationRouterT{
+			activeSender.setRouter(destinationID, DestinationRouterT{
 				RestHandle: restHandle,
 				Enabled:    status,
-			}
+			})
 			destinationMutexMap[destinationID].Unlock()
 		}
+	}
+	if _, ok := destinationMutexMap[destinationID]; !ok {
+		destinationMutexMap[destinationID] = &sync.RWMutex{}
 	}
 	destinationMutexMap[destinationID].Lock()
 	destinationDetailMap[destinationID] = newDetail
@@ -176,230 +177,55 @@ func BackendConfigSubscriber() {
 	}
 }
 
-func (router *HandleT) ProcessRouterJobs(index int) {
-	logger.Info(fmt.Sprintf("Router Job Processor %d started!", index))
-	for {
-		jobRequest := <-router.JobProcessRequestQ
-		destID := jobRequest.DestinationID
-		logger.Info(fmt.Sprintf("Job request process for destination ID: %v", destID))
-		access := destinationDetailMap[destID].Catalogue.Access
-		if access == backendconfig.DestAccessType["DBPOLLING"] {
-			_, ok := destinationBatchMutexMap[destID]
-			if !ok {
-				destinationBatchMutexMap[destID] = &sync.RWMutex{}
-			}
-			destinationBatchMutexMap[destID].Lock()
-			batchJobProcessMap[destID] = append(batchJobProcessMap[destID], *jobRequest)
-			destinationBatchMutexMap[destID].Unlock()
-		} else if access == backendconfig.DestAccessType["REST"] {
-			_, ok := destinationBatchMutexMap[destID]
-			if !ok {
-				destinationBatchMutexMap[destID] = &sync.RWMutex{}
-			}
-			destinationBatchMutexMap[destID].Lock()
-			destRouter := destinationRouterMap[destID]
-			var errorCode string
-			var state string
-			errMsgMap := map[string]string{}
-			if !destRouter.Enabled {
-
-				errorCode = "500"
-				errMsgMap["error"] = "Destination Config Disabled"
-				state = jobsdb.FailedState
-
-			} else {
-				configMap := map[string]interface{}{
-					"JobID": jobRequest.JobID,
-				}
-				statusCodeInt, errMsg, failedJobs := destRouter.RestHandle.Send(jobRequest.EventPayload, configMap)
-				logger.Info(fmt.Sprintf("heyheyhye: %v %v %v", statusCodeInt, errMsg, failedJobs))
-				errorCode = strconv.Itoa(statusCodeInt)
-				if statusCodeInt != 200 && statusCodeInt != 202 {
-
-					bugsnag.Notify(fmt.Errorf("Destination %s. Error: %s", destinationDetailMap[jobRequest.DestinationID].Destination.Name, errMsg))
-
-					errMsgMap["error"] = errMsg
-
-					state = jobsdb.FailedState
-				} else {
-					errMsgMap["success"] = "OK"
-					state = jobsdb.SucceededState
-					if len(failedJobs) > 0 {
-						router.CreateNewJobWithFailedEvents(failedJobs, destID)
-					}
-				}
-			}
-			errMsgMapStr, _ := json.Marshal(errMsgMap)
-			router.JobProcessResponseQ <- &JobProcessResponseT{
-
-				JobID:         jobRequest.JobID,
-				AttemptNum:    jobRequest.AttemptNum + 1,
-				State:         state,
-				ErrorCode:     errorCode,
-				ErrorResponse: []byte(errMsgMapStr),
-			}
-			destinationBatchMutexMap[destID].Unlock()
-		}
-	}
-}
-
-func (router *HandleT) ProcessBatchRouterJobs() {
-	logger.Info("Batch Router Job Processor %d started!")
-	for {
-		select {
-		case <-time.After(BATCH_JOB_PROCESS_TIMEOUT * time.Second):
-			var firstDestID int
-			for destID, _ := range batchJobProcessMap {
-				if firstDestID == 0 || lastProcessTimeMap[destID].Before(lastProcessTimeMap[firstDestID]) {
-					firstDestID = destID
-				}
-			}
-			if firstDestID != 0 {
-				_, ok := destinationMutexMap[firstDestID]
-				if !ok {
-					destinationMutexMap[firstDestID] = &sync.RWMutex{}
-				}
-				destinationMutexMap[firstDestID].RLock()
-				destinationBatchMutexMap[firstDestID].RLock()
-				destRouter := destinationRouterMap[firstDestID]
-				jobProcesses := batchJobProcessMap[firstDestID]
-				if destinationDetailMap[firstDestID].Catalogue.Access == backendconfig.DestAccessType["DBPOLLING"] {
-					succeeded := true
-					errMsgMap := map[string]string{}
-					if destRouter.Enabled {
-						payloads := []json.RawMessage{}
-						for _, jobProcess := range jobProcesses {
-							payloads = append(payloads, jobProcess.EventPayload)
-						}
-						err := destRouter.DBHandle.InsertPayloadInTransaction(payloads)
-						if err != nil {
-
-							errMsgMap["error"] = err.Error()
-							succeeded = false
-						} else {
-							errMsgMap["success"] = "OK"
-						}
-					} else {
-						errMsgMap["error"] = "Destination NOT ENABLED"
-						succeeded = false
-
-					}
-					errMsgMapStr, _ := json.Marshal(errMsgMap)
-					for _, jobProcess := range jobProcesses {
-
-						if succeeded {
-							router.JobProcessResponseQ <- &JobProcessResponseT{
-								JobID:         jobProcess.JobID,
-								AttemptNum:    jobProcess.AttemptNum + 1,
-								State:         jobsdb.SucceededState,
-								ErrorCode:     "200",
-								ErrorResponse: []byte(errMsgMapStr),
-							}
-						} else {
-							router.destFailure.Increment(strconv.Itoa(jobProcess.DestinationID), 1)
-							router.JobProcessResponseQ <- &JobProcessResponseT{
-
-								JobID:         jobProcess.JobID,
-								AttemptNum:    jobProcess.AttemptNum + 1,
-								State:         jobsdb.FailedState,
-								ErrorCode:     "500",
-								ErrorResponse: []byte(errMsgMapStr),
-							}
-						}
-					}
-				}
-				batchJobProcessMap[firstDestID] = []JobProcessRequestT{}
-				lastProcessTimeMap[firstDestID] = time.Now()
-				destinationBatchMutexMap[firstDestID].RUnlock()
-				destinationMutexMap[firstDestID].RUnlock()
-			}
-		}
-	}
-}
-
-func (router *HandleT) JobsResponseWorker() {
-	logger.Info(fmt.Sprintf("Router Job Response Worker started!"))
-	for {
-		select {
-		case jobResponse := <-router.JobProcessResponseQ:
-			newStatus := &jobsdb.JobStatusT{
-				JobID:         jobResponse.JobID,
-				JobState:      jobResponse.State,
-				AttemptNum:    jobResponse.AttemptNum,
-				ExecTime:      time.Now(),
-				RetryTime:     time.Now(),
-				ErrorCode:     jobResponse.ErrorCode,
-				ErrorResponse: jobResponse.ErrorResponse,
-			}
-			jobResponseBatch = append(jobResponseBatch, newStatus)
-		case <-time.After(JOB_RESPONSE_BATCH_TIMEOUT * time.Second):
-			router.JobsDB.UpdateJobStatus(jobResponseBatch, []string{})
-			jobResponseBatch = []*jobsdb.JobStatusT{}
-		}
-	}
-}
-
-func (router *HandleT) JobsRequestWorker() {
-	logger.Info(fmt.Sprintf("Router Job Request Worker started!"))
-	for true {
-		retryList := router.JobsDB.GetToRetry([]string{}, DB_BATCH_FETCH_SIZE)
-		unprocessedList := router.JobsDB.GetUnprocessed([]string{}, DB_BATCH_FETCH_SIZE)
-
-		if len(unprocessedList)+len(retryList) == 0 {
-			logger.Debug("No unprocessed or retry router jobs to process")
-			time.Sleep(2 * time.Second)
-			continue
-		}
-
-		combinedList := append(unprocessedList, retryList...)
-		sort.Slice(combinedList, func(i, j int) bool {
-			return combinedList[i].JobID < combinedList[j].JobID
-		})
-
-		logger.Info(fmt.Sprintf("%s", string(combinedList[0].EventPayload)))
-
-		var statusList []*jobsdb.JobStatusT
-		for _, batchEvent := range combinedList {
-			newStatus := jobsdb.JobStatusT{
-				JobID:         batchEvent.JobID,
-				JobState:      jobsdb.ExecutingState,
-				AttemptNum:    batchEvent.LastJobStatus.AttemptNum + 1,
-				ExecTime:      time.Now(),
-				RetryTime:     time.Now(),
-				ErrorCode:     "200",
-				ErrorResponse: []byte(`{"success":"OK"}`),
-			}
-			statusList = append(statusList, &newStatus)
-			destinationID := int(gjson.Get(string(batchEvent.Parameters), "destination_id").Int())
-			router.JobProcessRequestQ <- &JobProcessRequestT{
-				JobID:      batchEvent.JobID,
-				AttemptNum: batchEvent.LastJobStatus.AttemptNum,
-
-				DestinationID: destinationID,
-				EventPayload:  batchEvent.EventPayload,
-			}
-		}
-		router.JobsDB.UpdateJobStatus(statusList, []string{})
-	}
-}
-
+// Setup wires the router lifecycle on top of the jobs DB. The worker pool claims
+// jobs atomically, delivers them through the production sender (which tracks
+// destination handles from backend config), and records outcomes through the
+// jobsdb state machine.
 func (router *HandleT) Setup(jobsDB *jobsdb.HandleT, configDB *backendconfig.HandleT) {
 	router.JobsDB = jobsDB
 	router.ConfigDB = configDB
-	router.JobProcessRequestQ = make(chan *JobProcessRequestT, MAX_PROCESS_WORKER)
-	router.JobProcessResponseQ = make(chan *JobProcessResponseT, MAX_PROCESS_WORKER)
 
 	router.destFailure = stats.NewStat("dest.failure")
 	router.destSuccess = stats.NewStat("dest.success")
 	router.destDisabled = stats.NewStat("dest.disabled")
 
+	// Use the package-level registry that UpdateRouterConfig keeps in sync with
+	// backend configuration.
+	router.sender = activeSender
+
+	ctx, cancel := context.WithCancel(context.Background())
+	router.cancel = cancel
+
+	router.lifecycle = NewLifecycle(jobsDB, router.sender, MAX_PROCESS_WORKER,
+		DB_BATCH_FETCH_SIZE, RouterPollInterval)
+	router.lifecycle.SetResultCallback(router.recordDelivery)
+
 	logger.Info("Router Started!")
 	go BackendConfigSubscriber()
+	router.lifecycle.Start(ctx)
+}
 
-	go router.JobsRequestWorker()
-	for i := 0; i < MAX_PROCESS_WORKER; i++ {
-		go router.ProcessRouterJobs(i)
+// recordDelivery updates destination-level delivery metrics. A disabled or
+// non-2xx destination counts as a failure; an accepted delivery counts as success.
+func (router *HandleT) recordDelivery(destinationID int, res DeliveryResult) {
+	switch {
+	case res.StatusCode == 200 || res.StatusCode == 202:
+		router.destSuccess.Increment(strconv.Itoa(destinationID), 1)
+	case res.StatusCode == 500 && res.ErrMsg == "Destination Config Disabled":
+		router.destDisabled.Increment(strconv.Itoa(destinationID), 1)
+	default:
+		router.destFailure.Increment(strconv.Itoa(destinationID), 1)
 	}
-	go router.ProcessBatchRouterJobs()
-	go router.JobsResponseWorker()
+}
+
+// Shutdown gracefully stops the worker pool and waits for in-flight workers to
+// finish their current iteration. Jobs still marked executing at shutdown are
+// reclaimed to a retryable state on the next process startup.
+func (router *HandleT) Shutdown() {
+	if router.cancel != nil {
+		router.cancel()
+	}
+	if router.lifecycle != nil {
+		router.lifecycle.Stop()
+	}
 }

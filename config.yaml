@@ -8,6 +8,11 @@ database:
 jobdb:
   maxDSJobs: 100
   maxRetryNumber: 10
+  # Exponential backoff applied to a failed job before it becomes claimable again.
+  # The first failure waits retryBackoffBase, the next 2x, then 4x, ... capped at
+  # retryBackoffMax. Durations are parsed by Viper (e.g. 500ms, 2s, 10m).
+  retryBackoffBase: 500ms
+  retryBackoffMax: 10m
 gateway:
   allowReqsWithoutUserIDAndAnonymousID: true
   batchTimeoutInMS: 2000

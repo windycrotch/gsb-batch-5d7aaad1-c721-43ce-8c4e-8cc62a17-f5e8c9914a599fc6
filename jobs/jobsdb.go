@@ -109,8 +109,12 @@ type HandleT struct {
 	MaxDSSize          *int
 	maxDSJobs          int
 	maxRetryNumber     int
-	backgroundCancel   context.CancelFunc
-	dsMigrationLock    sync.RWMutex
+	// retryBackoffBase / retryBackoffMax configure the exponential backoff applied
+	// to a failed job before it becomes claimable again.
+	retryBackoffBase time.Duration
+	retryBackoffMax  time.Duration
+	backgroundCancel context.CancelFunc
+	dsMigrationLock  sync.RWMutex
 
 	maxBackupRetryTime time.Duration
 
@@ -164,18 +168,25 @@ func (jd *HandleT) Setup(clearAll bool, tablePrefix string, retentionPeriod time
 	jd.tablePrefix = tablePrefix
 	jd.softDeletion = softDeletion
 	jd.maxRetryNumber = viper.GetInt("jobdb.maxRetryNumber")
+	jd.retryBackoffBase = viper.GetDuration("jobdb.retryBackoffBase")
+	jd.retryBackoffMax = viper.GetDuration("jobdb.retryBackoffMax")
 	//jd.dsRetentionPeriod = retentionPeriod
 	//jd.toBackup = toBackup
 	//jd.dsEmptyResultCache = map[dataSetT]map[string]map[string]bool{}
 
+	// Tests that provide their own connection skip all database initialization.
+	if jd.skipSetupDBSetup {
+		return
+	}
+
 	jd.dbHandle, err = sql.Open("postgres", psqlInfo)
 	if err != nil {
-		logger.Fatal(fmt.Sprintf("Failed to open DB connection", err))
+		logger.Fatal(fmt.Sprintf("Failed to open DB connection: %v", err))
 	}
 
 	err = jd.dbHandle.Ping()
 	if err != nil {
-		logger.Fatal(fmt.Sprintf("Failed to ping DB. ", err, psqlInfo))
+		logger.Fatal(fmt.Sprintf("Failed to ping DB: %v %s", err, psqlInfo))
 		bugsnag.Notify(err)
 	} else {
 		logger.Info("Connected to DB")
@@ -192,7 +203,11 @@ func (jd *HandleT) Setup(clearAll bool, tablePrefix string, retentionPeriod time
 		jd.getDSList(true)
 	}
 
-	jd.clearExecutingJobStatus()
+	// Recover jobs that were executing when the previous process stopped. They
+	// must return to a retryable state instead of being dropped or stuck forever.
+	if err := jd.ReclaimExecuting(); err != nil {
+		logger.Error(fmt.Sprintf("Failed to reclaim executing jobs on startup: %v", err))
+	}
 
 	// If softDeletion flag is set to true,
 	// this jobsDB is determined to be cleaned up regularly.
@@ -210,35 +225,6 @@ func GetConnectionString() string {
 		viper.GetString("database.user"),
 		viper.GetString("database.password"),
 		viper.GetString("database.name"))
-}
-
-func (jd *HandleT) clearExecutingJobStatus() {
-	logger.Info("Start clearing executing jobs")
-	dsList := jd.getDSList(false)
-	if len(dsList) == 0 {
-		logger.Error("No DsList to clear the executing jobs.")
-		return
-	}
-	lastDS := dsList[len(dsList)-1]
-	sqlStatement := fmt.Sprintf("SELECT id, job_state from %s where id in (SELECT MAX(id) from %s GROUP BY job_id)", lastDS.JobStatusTable, lastDS.JobStatusTable)
-	rows, err := jd.dbHandle.Query(sqlStatement)
-	if err != nil {
-		logger.Error(fmt.Sprintf("Error while clearing executing jobs. %v", err.Error()))
-	}
-	executingJobStatusIDSlice := []string{}
-	for rows.Next() {
-		var jobStatusID string
-		var jobStatus string
-		rows.Scan(&jobStatusID, &jobStatus)
-		if jobStatus == ExecutingState {
-			executingJobStatusIDSlice = append(executingJobStatusIDSlice, jobStatusID)
-		}
-	}
-	sqlStatement = fmt.Sprintf("DELETE from %s where %s", lastDS.JobStatusTable, jd.constructQuery("id", executingJobStatusIDSlice, "OR"))
-	_, err = jd.dbHandle.Exec(sqlStatement)
-	if err != nil {
-		logger.Error(fmt.Sprintf("Error while clearing executing jobs. %v", err.Error()))
-	}
 }
 
 func (jd *HandleT) setupEnumTypes(psqlInfo string) {
@@ -261,7 +247,7 @@ func (jd *HandleT) setupEnumTypes(psqlInfo string) {
 
 	_, err = dbHandle.Exec(sqlStatement)
 	if err != nil {
-		logger.Fatal(fmt.Sprintf("Failed to setup enum types", err))
+		logger.Fatal(fmt.Sprintf("Failed to setup enum types: %v", err))
 	}
 }
 
@@ -749,7 +735,7 @@ func (jd *HandleT) storeJobsDS(ds dataSetT, copyID bool, retryEach bool, jobList
 	} else {
 		err = txn.Commit()
 		if err != nil {
-			logger.Error(fmt.Sprint("Error committing txn: %s", err))
+			logger.Error(fmt.Sprintf("Error committing txn: %s", err))
 		}
 	}
 	return errorMessagesMap, err == nil
@@ -1019,7 +1005,7 @@ func (jd *HandleT) UpdateJobStatus(statusList []*JobStatusT, customValFilters []
 		//Update status in the last element
 		err := jd.updateJobStatusDS(dsList[len(dsList)-1], statusList[lastPos:], customValFilters)
 		if err != nil {
-			logger.Error(fmt.Sprintf("Error updating job status", err))
+			logger.Error(fmt.Sprintf("Error updating job status: %v", err))
 		}
 
 	}
@@ -1045,7 +1031,7 @@ func (jd *HandleT) getDSRangeList(refreshFromDB bool) []dataSetRangeT {
 		row := jd.dbHandle.QueryRow(sqlStatement)
 		err := row.Scan(&minID, &maxID)
 		if err != nil {
-			logger.Fatal(fmt.Sprintf("Error getting min/max job_id", err))
+			logger.Fatal(fmt.Sprintf("Error getting min/max job_id: %v", err))
 			continue
 		}
 
