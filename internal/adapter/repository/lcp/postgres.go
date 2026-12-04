@@ -312,6 +312,7 @@ func (r *postgresPublicationRepository) FindByID(ctx context.Context, id string)
 }
 
 func (r *postgresLicenseRepository) Save(ctx context.Context, license *domain.License) error {
+	status := normalizeLicenseStatus(license.Status)
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO licenses (
 			id, tenant_id, publication_id, user_id, passphrase, hint, publication_url,
@@ -327,12 +328,72 @@ func (r *postgresLicenseRepository) Save(ctx context.Context, license *domain.Li
 			right_copy = EXCLUDED.right_copy,
 			start_date = EXCLUDED.start_date,
 			end_date = EXCLUDED.end_date,
-			status = EXCLUDED.status,
+			status = CASE WHEN licenses.status = $15 THEN licenses.status ELSE EXCLUDED.status END,
 			lcpl = EXCLUDED.lcpl
 	`, license.ID, license.TenantID, license.PublicationID, license.UserID, license.Passphrase, license.Hint,
 		license.PublicationURL, license.RightPrint, license.RightCopy, license.StartDate,
-		license.EndDate, normalizeLicenseStatus(license.Status), license.CreatedAt, license.LCPL)
+		license.EndDate, status, license.CreatedAt, license.LCPL, domain.StatusRevoked)
 	return err
+}
+
+// Revoke performs the ready -> revoked transition with a single conditional
+// statement so concurrent requests cannot both observe the ready state. A
+// second revocation returns ErrLicenseRevoked without changing any data, which
+// lets the use case stay idempotent and emit side effects at most once.
+func (r *postgresLicenseRepository) Revoke(ctx context.Context, id string) (*domain.License, error) {
+	result, err := r.db.ExecContext(ctx, `
+		UPDATE licenses
+		SET status = $2
+		WHERE id = $1 AND status <> $2
+	`, id, domain.StatusRevoked)
+	if err != nil {
+		return nil, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		lic, findErr := r.FindByID(ctx, id)
+		if findErr != nil {
+			return nil, findErr
+		}
+		if lic == nil {
+			return nil, domain.ErrLicenseNotFound
+		}
+		return lic, domain.ErrLicenseRevoked
+	}
+	return r.FindByID(ctx, id)
+}
+
+// UpdateEndDate changes the end date only while the license is ready. The
+// conditional WHERE clause makes the check and the write atomic: a concurrent
+// revoke that commits first leaves the row in revoked and this statement
+// affects no rows, surfacing ErrLicenseRevoked to the caller.
+func (r *postgresLicenseRepository) UpdateEndDate(ctx context.Context, id string, endDate *time.Time) (*domain.License, error) {
+	result, err := r.db.ExecContext(ctx, `
+		UPDATE licenses
+		SET end_date = $2
+		WHERE id = $1 AND status = $3
+	`, id, endDate, domain.StatusReady)
+	if err != nil {
+		return nil, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		lic, findErr := r.FindByID(ctx, id)
+		if findErr != nil {
+			return nil, findErr
+		}
+		if lic == nil {
+			return nil, domain.ErrLicenseNotFound
+		}
+		return lic, domain.ErrLicenseRevoked
+	}
+	return r.FindByID(ctx, id)
 }
 
 func (r *postgresLicenseRepository) FindByID(ctx context.Context, id string) (*domain.License, error) {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/amirhdev/ebook-lcp-server/internal/domain/lcp"
 	usecaseLicense "github.com/amirhdev/ebook-lcp-server/internal/usecase/lcp/license"
 )
 
@@ -46,6 +47,16 @@ func (h *LicenseDownloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 	if lic == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
+		return
+	}
+
+	// Revocation is terminal: the license document is permanently gone and
+	// every download attempt must answer 410 Gone, reflecting the same
+	// persisted state exposed by the status document.
+	if lic.Status == lcp.StatusRevoked {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusGone)
+		_, _ = w.Write([]byte(`{"error":"license revoked"}`))
 		return
 	}
 

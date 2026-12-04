@@ -2,6 +2,13 @@ package lcp
 
 import "time"
 
+// License lifecycle statuses. New licenses are created in StatusReady and
+// StatusRevoked is a terminal state that no later mutation may leave.
+const (
+	StatusReady   = "ready"
+	StatusRevoked = "revoked"
+)
+
 // License captures access information for a publication.
 type License struct {
 	ID             string     `db:"id" json:"id"`

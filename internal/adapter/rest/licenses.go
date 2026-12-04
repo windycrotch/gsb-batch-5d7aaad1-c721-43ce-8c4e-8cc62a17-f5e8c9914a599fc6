@@ -2,6 +2,7 @@ package rest
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -95,11 +96,14 @@ func (h *AdminLicensesHandler) update(w http.ResponseWriter, r *http.Request, id
 	}
 	lic, err := h.licenses.UpdateEndDate(r.Context(), id, endDate)
 	if err != nil {
-		if err.Error() == "license not found" {
+		switch {
+		case errors.Is(err, lcp.ErrLicenseNotFound):
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
-			return
+		default:
+			// ErrLicenseRevoked and validation failures are client errors and
+			// must surface as 400 without changing the persisted state.
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, toAdminLicenseResponse(lic))
@@ -111,7 +115,7 @@ func (h *AdminLicensesHandler) revoke(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	if err := h.licenses.Revoke(r.Context(), id); err != nil {
-		if err.Error() == "license not found" {
+		if errors.Is(err, lcp.ErrLicenseNotFound) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
@@ -124,7 +128,7 @@ func (h *AdminLicensesHandler) revoke(w http.ResponseWriter, r *http.Request, id
 func toAdminLicenseResponse(lic *lcp.License) adminLicenseResponse {
 	status := lic.Status
 	if status == "" {
-		status = "ready"
+		status = lcp.StatusReady
 	}
 	return adminLicenseResponse{
 		ID:             lic.ID,

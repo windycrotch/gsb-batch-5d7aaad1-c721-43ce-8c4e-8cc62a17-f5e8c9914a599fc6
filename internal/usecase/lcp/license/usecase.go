@@ -2,7 +2,9 @@ package license
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	auditservice "github.com/amirhdev/ebook-lcp-server/internal/audit"
@@ -30,11 +32,17 @@ type lcpService interface {
 }
 
 type licenseUsecase struct {
-	repo    lcp.LicenseRepository
-	pubs    lcp.PublicationRepository
-	users   userdomain.UserRepository
-	enc     lcpencrypt.Encrypter
-	lcp     lcpService
+	repo  lcp.LicenseRepository
+	pubs  lcp.PublicationRepository
+	users userdomain.UserRepository
+	enc   lcpencrypt.Encrypter
+	lcp   lcpService
+	// locks serializes the read-check-write lifecycle transitions (revoke
+	// and end date updates) per license id. Together with the conditional
+	// writes in the repository this guarantees that a revoke and an end date
+	// update racing for the same license cannot both succeed and that the
+	// persisted state always converges to revoked.
+	locks   keyedMutex
 	baseURL string
 	hooks   webhook.Publisher
 	audit   auditservice.Recorder
@@ -97,7 +105,7 @@ func (u *licenseUsecase) Create(ctx context.Context, input *lcp.LicenseInput) (*
 		RightCopy:      input.RightCopy,
 		StartDate:      input.StartDate,
 		EndDate:        input.EndDate,
-		Status:         "ready",
+		Status:         lcp.StatusReady,
 		CreatedAt:      time.Now(),
 	}
 
@@ -168,21 +176,48 @@ func (u *licenseUsecase) GetByPublication(ctx context.Context, publicationID *st
 	return filtered, nil
 }
 
+// Revoke moves a license into the terminal revoked state. It is idempotent:
+// revoking an already revoked license succeeds without changing any state and
+// without re-emitting the license.revoked event or audit record. The
+// repository transition is conditional and atomic, so concurrent revokes or a
+// racing end date update cannot produce duplicate side effects or overwrite
+// the revoked state.
 func (u *licenseUsecase) Revoke(ctx context.Context, id string) error {
-	lic, err := u.GetByID(ctx, id)
+	unlock := u.locks.lock(id)
+	defer unlock()
+
+	// Idempotent fast path: a license already in the terminal state answers
+	// success without any external call, event or audit record.
+	existing, err := u.repo.FindByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	if lic == nil {
-		return fmt.Errorf("license not found")
+	if existing == nil {
+		return lcp.ErrLicenseNotFound
 	}
-	if err := u.lcp.RevokeLicense(ctx, id); err != nil {
+	if existing.Status == lcp.StatusRevoked {
+		return nil
+	}
+
+	// Propagate to the external LCP status server before flipping the local
+	// state. A failure leaves the license ready so the request stays
+	// retryable instead of stranding a revoked license without its event.
+	if u.lcp != nil {
+		if err := u.lcp.RevokeLicense(ctx, id); err != nil {
+			return err
+		}
+	}
+
+	// Conditional atomic transition. A concurrent actor (another process or
+	// replica) that revoked first makes this return ErrLicenseRevoked; the
+	// winner already emitted the side effects, so we stay idempotent.
+	if _, err := u.repo.Revoke(ctx, id); err != nil {
+		if errors.Is(err, lcp.ErrLicenseRevoked) {
+			return nil
+		}
 		return err
 	}
-	lic.Status = "revoked"
-	if err := u.repo.Save(ctx, lic); err != nil {
-		return err
-	}
+
 	_ = u.hooks.Publish(ctx, webhook.Event{
 		Type:      webhook.EventLicenseRevoked,
 		CreatedAt: time.Now(),
@@ -194,23 +229,67 @@ func (u *licenseUsecase) Revoke(ctx context.Context, id string) error {
 	return nil
 }
 
+// UpdateEndDate only applies to licenses in the ready state. A license that
+// has been revoked rejects every adjustment with ErrLicenseRevoked so the HTTP
+// layer can return 400 while the persisted state stays revoked.
 func (u *licenseUsecase) UpdateEndDate(ctx context.Context, id string, endDate *time.Time) (*lcp.License, error) {
-	lic, err := u.GetByID(ctx, id)
+	unlock := u.locks.lock(id)
+	defer unlock()
+
+	lic, err := u.repo.FindByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if lic == nil {
-		return nil, fmt.Errorf("license not found")
+		return nil, lcp.ErrLicenseNotFound
 	}
 	if lic.StartDate != nil && endDate != nil && endDate.Before(*lic.StartDate) {
 		return nil, fmt.Errorf("endDate must be after startDate")
 	}
-	lic.EndDate = endDate
-	if err := u.repo.Save(ctx, lic); err != nil {
+
+	updated, err := u.repo.UpdateEndDate(ctx, id, endDate)
+	if err != nil {
 		return nil, err
 	}
 	if u.audit != nil {
-		_ = u.audit.Record(ctx, "license.extended", "license", lic.ID)
+		_ = u.audit.Record(ctx, "license.extended", "license", id)
 	}
-	return lic, nil
+	return updated, nil
+}
+
+// keyedMutex hands out one lock per license id so lifecycle transitions for
+// different licenses never block each other.
+type keyedMutex struct {
+	mu    sync.Mutex
+	locks map[string]*lockEntry
+}
+
+type lockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (k *keyedMutex) lock(key string) func() {
+	k.mu.Lock()
+	if k.locks == nil {
+		k.locks = make(map[string]*lockEntry)
+	}
+	entry, ok := k.locks[key]
+	if !ok {
+		entry = &lockEntry{}
+		k.locks[key] = entry
+	}
+	entry.refs++
+	k.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		k.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(k.locks, key)
+		}
+		k.mu.Unlock()
+	}
 }

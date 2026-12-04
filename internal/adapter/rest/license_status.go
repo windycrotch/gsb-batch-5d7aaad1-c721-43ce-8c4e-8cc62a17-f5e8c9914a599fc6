@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	domainlcp "github.com/amirhdev/ebook-lcp-server/internal/domain/lcp"
 	usecaseLicense "github.com/amirhdev/ebook-lcp-server/internal/usecase/lcp/license"
 )
 
@@ -64,7 +65,7 @@ func LicenseStatusDocument(licenses usecaseLicense.LicenseUsecase) http.HandlerF
 		licenseLink := scheme + "://" + host + "/licenses/" + lic.ID + ".lcpl"
 		status := lic.Status
 		if status == "" {
-			status = "ready"
+			status = domainlcp.StatusReady
 		}
 
 		w.Header().Set("Content-Type", "application/vnd.readium.license.status.v1.0+json")
