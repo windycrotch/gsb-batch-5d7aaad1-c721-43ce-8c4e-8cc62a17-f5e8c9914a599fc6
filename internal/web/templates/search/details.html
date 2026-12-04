@@ -1,0 +1,518 @@
+{{ define "details" }}
+<script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+
+    mermaid.initialize({startOnLoad: true});
+
+</script>
+
+<style>
+
+    /*custom styling for the flowchart so that it is centered*/
+    pre {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden; /* Optional: Hide overflow if SVG exceeds boundaries */
+    }
+
+    svg {
+        max-width: 100%; /* Make sure SVG doesn't exceed pre's width */
+        max-height: 100%; /* Make sure SVG doesn't exceed pre's height */
+    }
+
+</style>
+
+
+<!-- Main Content -->
+<div class="flex flex-col flex-grow overflow-scroll" id="main-content">
+    <!-- Top Bar -->
+
+    <header class="bg-white shadow-md py-4 px-6 flex  justify-start grid grid-cols-1">
+        <div>
+            <h1 class="text-xl font-semibold text-gray-800">
+                {{- if .WorkflowDefinition.Name -}}
+                Workflow {{ .Workflow.ID }} - <a href="/definitions?open={{ .WorkflowDefinition.Name }}" title="Open the workflow definition" class="text-cyan-700 hover:underline">{{ .WorkflowDefinition.Name }}</a>
+                {{- else -}}
+                {{ .Title }}
+                {{- end -}}
+            </h1>
+        </div>
+        <div>
+            {{- with .WorkflowDefinition }}
+            <p>{{ .Description }}</p>
+            {{- end }}
+        </div>
+
+    </header>
+
+    <main class="p-6 flex-grow">
+        {{- if .Error }}
+        <div class="mb-4 p-3 rounded bg-red-100 text-red-700">{{ .Error }}</div>
+        {{- end }}
+        {{- if .Archived }}
+        <div class="mb-4 p-4 rounded bg-amber-100 text-amber-800 flex items-center justify-between">
+            <span>Archived on {{ .ArchivedOn }} &mdash; read only</span>
+            {{- if .IsAdmin }}
+            <form id="restoreForm" method="post" action="/details/{{ .Workflow.ID }}/restore"
+                  onsubmit="return confirm('Restore this workflow to the active tables?');">
+                <button type="submit" class="bg-cyan-600 text-white px-4 py-2 rounded hover:bg-cyan-700">Restore to active</button>
+            </form>
+            {{- end }}
+        </div>
+        {{- end }}
+        <div class="pb-6">
+            <section class="bg-white rounded shadow-md p-6">
+                <table class="min-w-full bg-white border border-gray-200">
+                    <tbody>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">ID</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.ID }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">State</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.State }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">Business Key</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.BusinessKey }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">External ID</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.ExternalId }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">Executor ID</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.ExecutorID }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">Status</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.Status }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">Priority</td>
+                        <td class="px-4 py-2 text-gray-800" data-priority>{{ .Workflow.Priority }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">Created</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.Created }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">Modified</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.Modified }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">NextActivation</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.NextActivation }}</td>
+                    </tr>
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">Started At</td>
+                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.StartedAt }}</td>
+                    </tr>
+                    {{- if .Workflow.ParentWorkflowID.Valid }}
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">Parent ID</td>
+                        <td class="px-4 py-2 text-gray-800">
+                            <a href="/details/{{ .Workflow.ParentWorkflowID.Int64 }}" class="text-blue-600 hover:text-blue-800 hover:underline">{{ .Workflow.ParentWorkflowID.Int64 }}</a>
+                        </td>
+                    </tr>
+                    {{- end }}
+                    {{- if .ChildWorkflows }}
+                    <tr class="border-b">
+                        <td class="px-4 py-2 text-gray-800">Child Workflows</td>
+                        <td class="px-4 py-2 text-gray-800">
+                            {{- range $index, $child := .ChildWorkflows }}
+                            {{- if $index }}&nbsp;&nbsp;{{- end }}
+                            <a href="/details/{{ $child.ID }}" class="text-blue-600 hover:text-blue-800 hover:underline">{{ $child.ID }}</a>{{ if $child.Archived }} <span data-archived-child class="px-2 py-0.5 text-xs rounded bg-amber-100 text-amber-800">Archived</span>{{ end }}
+                            {{- end }}
+                        </td>
+                    </tr>
+                    {{- end }}
+                    </tbody>
+                </table>
+            </section>
+        </div>
+        <div class="grid grid-cols-[0.4fr_0.6fr] gap-2">
+            <div class="space-y-2">
+                {{- if and .IsAdmin (not .Archived) }}
+                <section class="bg-white rounded shadow-md p-6">
+                    <h2 class="text-lg font-semibold mb-2">Update State</h2>
+                    <form id="updateStateForm" class="space-y-3">
+                        <div>
+                            <label for="newState" class="block text-sm font-medium text-gray-700">Select State</label>
+                            <select id="newState" data-search-select class="mt-1 block w-full border rounded px-3 py-2">
+                                {{- range .States }}
+                                <option value="{{ .Name }}" {{ if eq .Name $.Workflow.State }}selected{{ end }}>{{ .Name }}</option>
+                                {{- end }}
+                            </select>
+                        </div>
+                        <div>
+                            <label for="nextActivation" class="block text-sm font-medium text-gray-700">Next Activation (defaults to NOW)</label>
+                            <input id="nextActivation" type="datetime-local" class="mt-1 block w-full border rounded px-3 py-2" />
+                        </div>
+                        <div id="updateErr" class="hidden p-2 rounded bg-red-100 text-red-700"></div>
+                        <div id="updateOk" class="hidden p-2 rounded bg-green-100 text-green-700"></div>
+                        <div class="flex gap-2">
+                            <button id="updateApplyBtn" type="button" class="bg-cyan-600 text-white px-4 py-2 rounded hover:bg-cyan-700">Apply</button>
+                        </div>
+                    </form>
+
+                    <!-- Confirmation Modal -->
+                    <div id="confirmModal" class="fixed inset-0 bg-black/40 hidden items-center justify-center z-50">
+                        <div class="bg-white rounded shadow-lg w-full max-w-md border border-gray-200">
+                            <div class="px-4 py-3 border-b">
+                                <h3 class="text-lg font-semibold text-gray-800">Confirm Update</h3>
+                            </div>
+                            <div class="px-4 py-4 text-gray-700">
+                                <p class="mb-2">Are you sure you want to update the workflow state?</p>
+                                <ul class="list-disc ml-5 text-sm">
+                                    <li>New state: <span id="confirmState" class="font-medium"></span></li>
+                                    <li>Next activation: <span id="confirmNextAct" class="font-medium"></span></li>
+                                </ul>
+                            </div>
+                            <div class="px-4 py-3 border-t flex justify-end gap-2">
+                                <button id="confirmCancel" type="button" class="px-4 py-2 rounded border">Cancel</button>
+                                <button id="confirmProceed" type="button" class="px-4 py-2 rounded bg-cyan-600 text-white hover:bg-cyan-700">Confirm</button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+                {{- end }}
+                <section class="bg-white rounded shadow-md p-6">
+                    <h2>Flow Diagram</h2>
+                    <pre class="mermaid">{{ .WorkflowDefinition.FlowChartAnnotated }}</pre>
+                    <div class="mt-3 text-xs text-gray-600 flex flex-wrap gap-4">
+                        <span><span style="display:inline-block;width:20px;border-top:3px solid #2563eb;vertical-align:middle;"></span> executed transition</span>
+                        <span><span style="display:inline-block;width:12px;height:12px;background:#dbeafe;border:1px solid #2563eb;vertical-align:middle;"></span> visited state</span>
+                        <span><span style="display:inline-block;width:12px;height:12px;border:3px solid #1d4ed8;vertical-align:middle;"></span> current state</span>
+                    </div>
+                </section>
+            </div>
+            <div>
+                <section class="bg-white rounded shadow-md p-6">
+                    <div class="border-b border-gray-200 mb-4 flex gap-4">
+                        <button id="tab-btn-actions" class="px-3 py-2 text-sm font-medium border-b-2 border-cyan-600 text-cyan-600" onclick="wfShowTab('actions')">Actions</button>
+                        <button id="tab-btn-timeline" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('timeline')">Timeline</button>
+                        <button id="tab-btn-statevars" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('statevars')">StateVars</button>
+                        {{- if and .IsAdmin (not .Archived) }}
+                        <button id="tab-btn-updatevar" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('updatevar')">Update State Var</button>
+                        {{- end }}
+                    </div>
+                    {{- if and .IsAdmin (not .Archived) }}
+                    <div id="updateStateScriptMount"></div>
+                    {{- end }}
+
+                    <div id="tab-actions">
+                        {{- if .Actions }}
+                        <table class="min-w-full bg-white border border-gray-200">
+                            <thead class="bg-sky-50 border-b border-gray-200">
+                            <tr>
+                                <th class="text-left px-4 py-2 text-gray-600 font-medium">Type</th>
+                                <th class="text-left px-4 py-2 text-gray-600 font-medium">Name</th>
+                                <th class="text-left px-4 py-2 text-gray-600 font-medium">Text</th>
+                                <th class="text-left px-4 py-2 text-gray-600 font-medium">Date/Time</th>
+                                <th class="text-left px-4 py-2 text-gray-600 font-medium" title="Time since the action before it">Since previous</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            {{- range .Actions }}
+                            <tr class="border-b text-gray-800 odd:bg-white even:bg-gray-50">
+                                <td class="px-4 py-2">{{ .Type }}</td>
+                                <td class="px-4 py-2">{{ .Name }}</td>
+                                <td class="px-4 py-2 align-top">
+                                    {{- if .LongText }}
+                                    <div data-action-text class="line-clamp-2 break-all whitespace-pre-wrap">{{ .Text }}</div>
+                                    <button type="button" data-action-more class="text-xs text-cyan-700 hover:underline" onclick="wfToggleActionText(this)">show more</button>
+                                    {{- else }}
+                                    <div class="break-all whitespace-pre-wrap">{{ .Text }}</div>
+                                    {{- end }}
+                                </td>
+                                <td class="px-4 py-2 text-gray-500 whitespace-nowrap">{{ .DateTime }}</td>
+                                <td class="px-4 py-2">
+                                    {{- if .Since }}
+                                    <div class="flex items-center gap-2">
+                                        <span class="w-16 shrink-0 text-right text-sm text-gray-600 whitespace-nowrap">{{ .Since }}</span>
+                                        <span class="w-16 h-2 bg-slate-100 rounded"><span class="block h-2 rounded {{ if .SinceLong }}bg-amber-400{{ else }}bg-cyan-500{{ end }}" style="{{ .SinceBar }}"></span></span>
+                                    </div>
+                                    {{- end }}
+                                </td>
+                            </tr>
+                            {{- end }}
+                            </tbody>
+                        </table>
+                        {{- else }}
+                        <div class="text-gray-500">No actions recorded for this workflow.</div>
+                        {{- end }}
+                    </div>
+
+                    <!-- One row per stay in a state: hatched while it waited, solid while its method ran. -->
+                    <div id="tab-timeline" class="hidden">
+                        {{- with .Timeline }}
+                        {{- if .Rows }}
+                        <style>
+                            .tl-wait { background-image: repeating-linear-gradient(135deg, #cbd5e1 0 4px, #f1f5f9 4px 8px); }
+                            .tl-brk { background-image: repeating-linear-gradient(100deg, #fff 0 5px, #cbd5e1 5px 7px); width: 14px; margin-left: -7px; }
+                            .tl-bar { min-width: 3px; }
+                            .tl-row:hover { background: #f0f9ff; }
+                        </style>
+                        <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+                            <div class="text-sm text-gray-600">{{ .Start }} → {{ .End }} · <b>{{ .Total }}</b> in total · <b>{{ .Executing }}</b> executing · <b>{{ .Waiting }}</b> waiting</div>
+                            <div class="text-xs text-gray-500 flex gap-3">
+                                <span><span class="inline-block w-3 h-3 rounded-sm bg-cyan-500 align-middle"></span> executing</span>
+                                <span><span class="inline-block w-3 h-3 rounded-sm tl-wait align-middle border border-slate-300"></span> waiting</span>
+                                <span><span class="inline-block w-3 h-3 rounded-sm bg-red-400 align-middle"></span> error</span>
+                                <span><span class="inline-block w-3 h-3 rotate-45 bg-slate-500 align-middle" style="width:8px;height:8px"></span> reached, not run</span>
+                            </div>
+                        </div>
+                        {{- if .Hidden }}
+                        <div class="text-sm text-gray-500 mb-2">Showing the last {{ len .Rows }} state visits; {{ .Hidden }} earlier ones are left out.</div>
+                        {{- end }}
+                        <div class="flex text-xs text-gray-400">
+                            <div class="w-52 shrink-0"></div>
+                            <div class="relative flex-1 h-5">
+                                {{- range .Breaks }}
+                                <span class="absolute -translate-x-1/2 text-gray-500 whitespace-nowrap bg-white px-1" style="{{ .Style }}" title="A long wait, drawn shorter than it was">⋯ {{ .Label }} ⋯</span>
+                                {{- end }}
+                            </div>
+                            <div class="w-20 shrink-0"></div>
+                        </div>
+                        {{- range .Rows }}
+                        <div class="tl-row flex items-center text-sm border-b border-gray-100" data-tip="{{ .Tip }}">
+                            <div class="w-52 shrink-0 px-2 py-1 truncate">{{ .State }}{{ if .Attempt }} <span class="text-xs text-gray-400">attempt {{ .Attempt }}</span>{{ end }}</div>
+                            <div class="relative flex-1 h-6">
+                                {{- if .HasWait }}<div class="tl-bar tl-wait absolute top-1 h-4 rounded-sm" style="{{ .Wait }}"></div>{{ end }}
+                                {{- range .Breaks }}<div class="tl-brk absolute top-0 h-6" style="{{ . }}"></div>{{ end }}
+                                {{- if .HasExec }}<div class="tl-bar absolute top-1 h-4 rounded-sm {{ if .IsErr }}bg-red-400{{ else }}bg-cyan-500{{ end }}{{ if .Open }} animate-pulse{{ end }}" style="{{ .Exec }}"></div>{{ end }}
+                                {{- if .Marker }}<div class="absolute rotate-45 bg-slate-500" style="{{ .Exec }};top:8px;width:8px;height:8px;margin-left:-4px"></div>{{ end }}
+                            </div>
+                            <div class="w-20 shrink-0 text-right px-2 text-gray-500 text-xs whitespace-nowrap">{{ .Duration }}</div>
+                        </div>
+                        {{- end }}
+                        {{- else }}
+                        <div class="text-gray-500">No actions recorded for this workflow.</div>
+                        {{- end }}
+                        {{- end }}
+                    </div>
+
+                    <div id="tab-statevars" class="hidden">
+                        {{- if .StateVars }}
+                        <table class="min-w-full bg-white border border-gray-200">
+                            <thead class="bg-sky-50 border-b border-gray-200">
+                            <tr>
+                                <th class="text-left px-4 py-2 text-gray-600 font-medium">Key</th>
+                                <th class="text-left px-4 py-2 text-gray-600 font-medium">Value (JSON)</th>
+                                {{- if and $.IsAdmin (not $.Archived) }}
+                                <th class="px-4 py-2"></th>
+                                {{- end }}
+                            </tr>
+                            </thead>
+                            <tbody>
+                            {{- range $k, $v := .StateVars }}
+                            <tr class="border-b text-gray-800 odd:bg-white even:bg-gray-50">
+                                <td class="px-4 py-2 align-top font-medium">{{ $k }}</td>
+                                <td class="px-4 py-2">
+                                    <textarea class="w-full p-2 border border-gray-200 rounded font-mono text-sm" rows="6" readonly>{{ $v }}</textarea>
+                                </td>
+                                {{- if and $.IsAdmin (not $.Archived) }}
+                                <td class="px-4 py-2 align-top">
+                                    <button type="button" data-sv-edit="{{ $k }}" title="Edit this variable"
+                                            class="px-3 py-1 rounded border border-cyan-200 text-slate-700 hover:bg-cyan-600 hover:text-white">Edit</button>
+                                </td>
+                                {{- end }}
+                            </tr>
+                            {{- end }}
+                            </tbody>
+                        </table>
+                        {{- else }}
+                        <div class="text-gray-500">No state variables for this workflow.</div>
+                        {{- end }}
+                    </div>
+
+                    {{- if and .IsAdmin (not .Archived) }}
+                    <div id="tab-updatevar" class="hidden">
+                        <form id="updateVarForm" class="space-y-3">
+                            <div>
+                                <label for="svKey" class="block text-sm font-medium text-gray-700">Key</label>
+                                <input id="svKey" type="text" class="mt-1 block w-full border rounded px-3 py-2" placeholder="e.g. customerId" />
+                            </div>
+                            <div>
+                                <label for="svValue" class="block text-sm font-medium text-gray-700">Value (JSON or plain text)</label>
+                                <textarea id="svValue" class="mt-1 block w-full border rounded px-3 py-2 font-mono text-sm" rows="6" placeholder='{"foo":"bar"}'></textarea>
+                            </div>
+                            <div id="updateVarErr" class="hidden p-2 rounded bg-red-100 text-red-700"></div>
+                            <div id="updateVarOk" class="hidden p-2 rounded bg-green-100 text-green-700"></div>
+                            <div class="flex gap-2">
+                                <button id="updateVarBtn" type="button" class="bg-cyan-600 text-white px-4 py-2 rounded hover:bg-cyan-700">Save Variable</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    {{- end }}
+                    <script>
+                        // Expands or clamps a long action text. On first expand, a JSON object or array at the
+                        // end of the text is pretty-printed.
+                        function wfToggleActionText(btn) {
+                            var box = btn.previousElementSibling;
+                            if (box.dataset.full === undefined) {
+                                var text = box.textContent;
+                                box.dataset.full = text;
+                                var at = text.search(/[\[{]/);
+                                if (at >= 0) {
+                                    try {
+                                        var parsed = JSON.parse(text.slice(at));
+                                        box.dataset.pretty = text.slice(0, at) + '\n' + JSON.stringify(parsed, null, 2);
+                                    } catch (e) { /* not JSON: show as is */ }
+                                }
+                            }
+                            var expanding = box.classList.contains('line-clamp-2');
+                            box.classList.toggle('line-clamp-2', !expanding);
+                            box.textContent = expanding && box.dataset.pretty ? box.dataset.pretty : box.dataset.full;
+                            btn.textContent = expanding ? 'show less' : 'show more';
+                        }
+                        function wfShowTab(tab) {
+                            ['actions', 'timeline', 'statevars', 'updatevar'].forEach(function (name) {
+                                var pane = document.getElementById('tab-' + name);
+                                var btn = document.getElementById('tab-btn-' + name);
+                                if (!pane || !btn) return;
+                                pane.classList.toggle('hidden', name !== tab);
+                                ['border-b-2', 'border-cyan-600', 'text-cyan-600'].forEach(function (c) {
+                                    btn.classList.toggle(c, name === tab);
+                                });
+                            });
+                        }
+                    </script>
+                    {{- if and .IsAdmin (not .Archived) }}
+                    <script>
+                        (function(){
+                            const form = document.getElementById('updateStateForm');
+                            if (!form) return;
+                            const errBox = document.getElementById('updateErr');
+                            const okBox = document.getElementById('updateOk');
+                            const applyBtn = document.getElementById('updateApplyBtn');
+                            const modal = document.getElementById('confirmModal');
+                            const confirmState = document.getElementById('confirmState');
+                            const confirmNextAct = document.getElementById('confirmNextAct');
+                            const btnCancel = document.getElementById('confirmCancel');
+                            const btnProceed = document.getElementById('confirmProceed');
+
+                            function show(el, msg){ if (msg !== undefined) el.textContent = msg; el.classList.remove('hidden'); }
+                            function hide(el){ el.classList.add('hidden'); if (el === errBox || el === okBox) el.textContent=''; }
+                            function openModal(){
+                                modal.classList.remove('hidden');
+                                modal.classList.add('flex');
+                            }
+                            function closeModal(){
+                                modal.classList.add('hidden');
+                                modal.classList.remove('flex');
+                            }
+
+                            async function doSubmit(){
+                                hide(errBox); hide(okBox);
+                                const state = document.getElementById('newState').value;
+                                const dtVal = document.getElementById('nextActivation').value;
+                                const payload = { state };
+                                if (dtVal) {
+                                    const d = new Date(dtVal);
+                                    if (!isNaN(d.getTime())) payload.nextActivation = d.toISOString();
+                                }
+                                try {
+                                    const resp = await fetch('/api/workflows/{{ .Workflow.ID }}/state', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify(payload)
+                                    });
+                                    const text = await resp.text();
+                                    let data = null; try { data = text ? JSON.parse(text) : null; } catch{}
+                                    if (!resp.ok) {
+                                        show(errBox, (data && data.error) ? data.error : (text || 'Failed to update state'));
+                                        return;
+                                    }
+                                    show(okBox, 'State updated successfully.');
+                                    setTimeout(()=>{ window.location.reload(); }, 600);
+                                } catch (e) {
+                                    show(errBox, 'Network error: ' + e.message);
+                                }
+                            }
+
+                            // Intercept Apply
+                            applyBtn?.addEventListener('click', function(){
+                                const state = document.getElementById('newState').value;
+                                const dtVal = document.getElementById('nextActivation').value;
+                                confirmState.textContent = state || '(unchanged)';
+                                if (dtVal) {
+                                    confirmNextAct.textContent = new Date(dtVal).toLocaleString();
+                                } else {
+                                    confirmNextAct.textContent = 'NOW';
+                                }
+                                openModal();
+                            });
+
+                            btnCancel?.addEventListener('click', function(){ closeModal(); });
+                            modal?.addEventListener('click', function(e){ if (e.target === modal) closeModal(); });
+                            btnProceed?.addEventListener('click', async function(){
+                                closeModal();
+                                await doSubmit();
+                            });
+
+                            // Prevent direct form submit with Enter key; use modal flow
+                            form.addEventListener('submit', function(e){ e.preventDefault(); });
+                        })();
+                    </script>
+                    <script>
+                        (function(){
+                            const form = document.getElementById('updateVarForm');
+                            const keyEl = document.getElementById('svKey');
+                            const valEl = document.getElementById('svValue');
+                            const btn = document.getElementById('updateVarBtn');
+                            const err = document.getElementById('updateVarErr');
+                            const ok = document.getElementById('updateVarOk');
+                            function show(el, msg){ if (msg !== undefined) el.textContent = msg; el.classList.remove('hidden'); }
+                            function hide(el){ el.classList.add('hidden'); el.textContent=''; }
+                            async function submitVar(){
+                                hide(err); hide(ok);
+                                const key = keyEl.value.trim();
+                                const value = valEl.value;
+                                if (!key){ show(err, 'Key is required'); return; }
+                                try{
+                                    const resp = await fetch('/api/workflows/{{ .Workflow.ID }}/statevars', {
+                                        method: 'POST',
+                                        headers: {'Content-Type': 'application/json'},
+                                        body: JSON.stringify({ key, value })
+                                    });
+                                    const text = await resp.text();
+                                    let data = null; try { data = text ? JSON.parse(text) : null; } catch{}
+                                    if (!resp.ok){
+                                        show(err, (data && data.error) ? data.error : (text || 'Failed to update state var'));
+                                        return;
+                                    }
+                                    show(ok, 'State var saved.');
+                                    setTimeout(()=>{ window.location.reload(); }, 600);
+                                }catch(e){
+                                    show(err, 'Network error: ' + e.message);
+                                }
+                            }
+                            btn?.addEventListener('click', submitVar);
+                            // Edit on a StateVars row: open the update form with that key and its current value.
+                            document.querySelectorAll('[data-sv-edit]').forEach(function(b){
+                                b.addEventListener('click', function(){
+                                    hide(err); hide(ok);
+                                    keyEl.value = b.dataset.svEdit;
+                                    valEl.value = b.closest('tr').querySelector('textarea').value;
+                                    wfShowTab('updatevar');
+                                    valEl.focus();
+                                });
+                            });
+                            form?.addEventListener('submit', function(e){ e.preventDefault(); submitVar(); });
+                        })();
+                    </script>
+                    {{- end }}
+                </section>
+            </div>
+        </div>
+
+        </main>
+</div>
+{{ end }}
