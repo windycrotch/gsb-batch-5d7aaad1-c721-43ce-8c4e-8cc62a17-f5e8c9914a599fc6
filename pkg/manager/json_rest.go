@@ -81,14 +81,27 @@ func (r *RestfulAPI) getManagerStatusSummary(w rest.ResponseWriter, req *rest.Re
 	r.getManagerStatusCommon(w, req, false)
 }
 
+// ManagerActionResponse is the JSON body returned by the synchronous
+// start/stop/exit admin actions. The handlers invoke the Manager method
+// first (which only returns once the state transition -- and, for exit,
+// shutdown and checkpointing -- has completed) and then report the
+// resulting running state, so a caller reading the status endpoint right
+// after the action sees the same value.
+type ManagerActionResponse struct {
+	Running bool `json:"running"`
+}
+
 func (r *RestfulAPI) startManager(w rest.ResponseWriter, req *rest.Request) {
 	r.manager.Start()
+	_ = w.WriteJson(ManagerActionResponse{Running: r.manager.GetStatus().Running})
 }
 
 func (r *RestfulAPI) stopManager(w rest.ResponseWriter, req *rest.Request) {
 	r.manager.Stop()
+	_ = w.WriteJson(ManagerActionResponse{Running: r.manager.GetStatus().Running})
 }
 
 func (r *RestfulAPI) exitManager(w rest.ResponseWriter, req *rest.Request) {
 	r.manager.Exit()
+	_ = w.WriteJson(ManagerActionResponse{Running: r.manager.GetStatus().Running})
 }
