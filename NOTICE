@@ -1,0 +1,13 @@
+runbox
+Copyright 2026 BigBadByte
+
+This product includes software developed at BigBadByte
+(https://github.com/bigbadbyte, https://bigbadbyte.com/open-source/runbox?utm_source=github&utm_medium=referral&utm_campaign=runbox-2026q4&utm_content=notice).
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The runner image (image/Dockerfile) is built on top of
+ghcr.io/actions/actions-runner, the GitHub Actions runner, which is distributed
+by GitHub, Inc. under the MIT License; that image and the packages installed
+into it keep their own licenses. Go module dependencies are listed in go.mod;
+each keeps its own license.

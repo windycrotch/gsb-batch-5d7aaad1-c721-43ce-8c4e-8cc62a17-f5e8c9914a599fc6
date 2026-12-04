@@ -1,0 +1,124 @@
+name: probe — docker login probe
+
+# Live check for rfc GHA-021: where a job's `docker login` works, and whether
+# the registry cache serves the private image afterwards. Triggered by pushing
+# bench/gha-scaleset-login-* branches: on bench/gha-scaleset-login-prod-* it
+# runs on the prod scale set bbb-ci (after a deploy), otherwise on a SCRATCH
+# scale set gha-login-probe (docs/spikes/docker-logins-2026-11/probe.sh).
+# Note: a scratch daemon sharing the prod registry cache gets its runner
+# tokens removed by prod's 30 s token sync (rfc GHA-015), so cache hits are
+# only measurable on the prod scale set.
+#
+# The private image is this repo's devops-tools package (ghcr.io, private;
+# GITHUB_TOKEN with packages: read can pull it). Each check prints
+# "PROBE <job>:<check> <ok|FAIL|info> <detail>" into the job log and into
+# /mnt/shared/probe-results (the scratch shared volume), where the probe script
+# collects it; the script also reads the registry cache's log for what was
+# served from cache. Jobs never fail on a probe.
+
+on:
+  push:
+    branches: ['bench/gha-scaleset-login-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  PRIV: ghcr.io/bigbadbyte/lib-devops/devops-tools:dev
+  PUB: docker.io/library/alpine:3.20
+  # results file: the shared volume (scratch: /mnt/shared, prod bbb-ci: /cache)
+  RES: ${{ startsWith(github.ref_name, 'bench/gha-scaleset-login-prod-') && '/cache' || '/mnt/shared' }}/probe-results
+
+jobs:
+  # Steps on the runner itself: login, then pull the private image.
+  host:
+    runs-on: ${{ startsWith(github.ref_name, 'bench/gha-scaleset-login-prod-') && 'bbb-ci' || 'gha-login-probe' }}
+    steps:
+      - name: docker config is plain, login relayed, private pull
+        run: |
+          p() { echo "PROBE host:$1 $2 ${3:-}" | tee -a "$RES"; }
+          cfg=~/.docker/config.json
+          if [ -s "$cfg" ] && jq -e 'has("credsStore") or has("credHelpers")' "$cfg" >/dev/null; then p config-plain FAIL "$(cat "$cfg")"; else p config-plain ok; fi
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 && p login ok || p login FAIL
+          jq -e '.auths["ghcr.io"].auth' "$cfg" >/dev/null && p login-plain ok || p login-plain FAIL "$(jq -c 'del(.auths[].auth)' "$cfg")"
+          sleep 3   # the relay polls every second
+          grep -q 'watch: login ghcr.io' ~/.docker/gha-credstore.log 2>/dev/null && p relayed ok || p relayed FAIL "$(tail -3 ~/.docker/gha-credstore.log 2>/dev/null)"
+          docker pull -q "$PRIV" >/dev/null 2>&1 && p pull-private ok || p pull-private FAIL
+          docker pull -q "$PUB" >/dev/null 2>&1 && p pull-public ok || p pull-public FAIL
+          # second pull of the same image after removing it: must be a cache hit
+          docker rmi -f "$PRIV" >/dev/null 2>&1; docker pull -q "$PRIV" >/dev/null 2>&1 && p pull-private-again ok || p pull-private-again FAIL
+          for f in /etc/docker/certs.d/ghcr.io/hosts.toml; do [ -f "$f" ] && p routing info "ghcr.io via registry cache"; done
+
+  # The reported failure: a container that mounts the runner's Docker config
+  # (arx-nodes-monorepo Makefile style) and pulls with its own docker CLI.
+  mounted-config:
+    needs: host
+    runs-on: ${{ startsWith(github.ref_name, 'bench/gha-scaleset-login-prod-') && 'bbb-ci' || 'gha-login-probe' }}
+    steps:
+      - name: container mounting ~/.docker pulls public and private
+        run: |
+          p() { echo "PROBE mounted:$1 $2 ${3:-}" | tee -a "$RES"; }
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 && p login ok || p login FAIL
+          run() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.docker:/root/.docker:ro" docker:29-cli "$@"; }
+          sleep 1   # let the relay see the login (else the private pull goes direct: works, but uncached)
+          out=$(run docker pull -q mysql:8.4 2>&1) && p pull-public ok || p pull-public FAIL "$(echo "$out" | tail -1)"
+          out=$(run docker pull -q "$PRIV" 2>&1) && p pull-private ok || p pull-private FAIL "$(echo "$out" | tail -1)"
+
+  # A container job: docker CLI inside the job container, login there.
+  container-job:
+    needs: host
+    runs-on: ${{ startsWith(github.ref_name, 'bench/gha-scaleset-login-prod-') && 'bbb-ci' || 'gha-login-probe' }}
+    container:
+      image: docker:29-cli
+      volumes: ["${{ startsWith(github.ref_name, 'bench/gha-scaleset-login-prod-') && '/cache:/cache' || '/mnt/shared:/mnt/shared' }}"]
+    steps:
+      - name: login inside the job container, private pull
+        run: |
+          p() { echo "PROBE container:$1 $2 ${3:-}" | tee -a "$RES"; }
+          p home info "$HOME"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 && p login ok || p login FAIL
+          ls "$HOME/.docker/config.json" >/dev/null 2>&1 && p login-file ok "$HOME/.docker/config.json" || p login-file info missing
+          sleep 3
+          docker pull -q "$PRIV" >/dev/null 2>&1 && p pull-private ok || p pull-private FAIL
+
+  # container:/services: images with credentials: the runner logs in itself,
+  # with a temporary config (rfc GHA-030: relayed by glob watch + cache grace).
+  credentials-field:
+    needs: host
+    runs-on: ${{ startsWith(github.ref_name, 'bench/gha-scaleset-login-prod-') && 'bbb-ci' || 'gha-login-probe' }}
+    container:
+      image: ghcr.io/bigbadbyte/lib-devops/devops-tools:dev
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      volumes: ["${{ startsWith(github.ref_name, 'bench/gha-scaleset-login-prod-') && '/cache:/cache' || '/mnt/shared:/mnt/shared' }}"]
+    services:
+      svc:
+        image: ghcr.io/bigbadbyte/lib-devops/devops-tools:dev
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: private job and service images pulled with credentials
+        run: |
+          echo "PROBE credentials:job-image ok" | tee -a "$RES"
+          echo "PROBE credentials:service-image ok" | tee -a "$RES"
+
+  # A real dind daemon inside the job: plain Docker, never the cache.
+  dind:
+    needs: host
+    runs-on: ${{ startsWith(github.ref_name, 'bench/gha-scaleset-login-prod-') && 'bbb-ci' || 'gha-login-probe' }}
+    steps:
+      - name: login and pull through a nested dind daemon
+        run: |
+          p() { echo "PROBE dind:$1 $2 ${3:-}" | tee -a "$RES"; }
+          docker run -d --name dind --privileged -e DOCKER_TLS_CERTDIR= docker:29-dind >/dev/null
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' dind)
+          export DOCKER_HOST=tcp://$ip:2375 DOCKER_CONFIG=$(mktemp -d)
+          for _ in $(seq 90); do docker info >/dev/null 2>&1 && break; sleep 1; done
+          docker info >/dev/null 2>&1 && p daemon ok || { p daemon FAIL "$(DOCKER_HOST= docker logs --tail 5 dind 2>&1 | tr '\n' ' ')"; exit 0; }
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 && p login ok || p login FAIL
+          docker pull -q "$PRIV" >/dev/null 2>&1 && p pull-private ok || p pull-private FAIL
+          docker pull -q "$PUB" >/dev/null 2>&1 && p pull-public ok || p pull-public FAIL

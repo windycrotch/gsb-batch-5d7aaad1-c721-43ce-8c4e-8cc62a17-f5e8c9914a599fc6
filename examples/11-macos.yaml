@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 11 - macOS (Apple Silicon): runbox-<ver>-darwin-arm64.
+#
+# The daemon runs natively on macOS and drives a Docker engine that lives in a
+# Linux VM (OrbStack, Colima, Lima; DOCKER_HOST / docker context as usual).
+# Runners are LINUX ARM64 containers in that VM, so workflows target
+# runs-on: [self-hosted, linux, arm64]. This does not run macOS jobs.
+#
+# Isolation: install Sysbox (arm64 package, same contract as on amd64) inside
+# the VM and register it with that VM's dockerd. Without Sysbox, set a different
+# runner.runtime knowingly: jobs then have no private dockerd isolation.
+#
+# The runner DNS forwarder (dns:, runner.dns) needs the runner bridge on the
+# daemon's host: on macOS runner.dns.use: auto resolves to host (Docker's own DNS).
+#
+# NOT AVAILABLE on macOS (the daemon can't mount into the VM's kernel), rejected
+# at startup with an explicit error:
+#   - volumes.repo, volumes.workflow  (per-job volumes)
+#   - any volume mode without x       (noexec): use rx / rwx instead
+#   - nosuid,nodev on volumes.shared  (applied on Linux only; a warning is logged)
+# Read-only modes (rx) work. If you need the features above, run the
+# linux-arm64 binary INSIDE the VM instead of on macOS.
+#
+# hostPath of every volume refers to the Docker engine's view: with OrbStack,
+# Colima and Docker Desktop your /Users/... paths are shared into the VM.
+url: https://github.com/bigbadbyte
+name: mac-ci
+labels: [self-hosted, linux, arm64]   # replace the x64 default
+maxRunners: 2
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /Users/ci/.config/runbox/app.pem
+runner:
+  # the default image is multi-arch; Docker picks linux/arm64 automatically
+  resources:
+    max:
+      cpus: 4
+      memoryMB: 6144
+  # network + firewall: on Linux the daemon sets them up itself; from macOS
+  # it can't reach the VM's iptables. Create them once inside the VM with
+  # deploy/setup-network.sh (legacy script, same rules), or run the
+  # linux-arm64 binary inside the VM instead.
+volumes:
+  shared:
+    hostPath: /Users/ci/gha/shared     # rwx (default); no nosuid,nodev on macOS
+  toolchains:
+    hostPath: /Users/ci/gha/toolchains
+    mountPath: /opt/toolchains         # rx (default): read-only works on macOS
+metrics:
+  listen: 127.0.0.1:9464

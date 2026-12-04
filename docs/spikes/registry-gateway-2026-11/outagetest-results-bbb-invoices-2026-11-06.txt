@@ -1,0 +1,10 @@
+warm-up (A, upstream reachable): 200
+outage on: gateway user can't reach any https registry
+RESULT 1: cached public image served to A during outage
+RESULT 2: cached public image served to B (never pulled it) during outage
+RESULT 3: uncached tag not served during outage (502)
+stats: {"blobHits":2,"blobMisses":1,"bytesFromCache":5185726,"bytesUpstream":2592863,"evicted":0,"evictedBytes":0,"limitBytes":1073741824,"manifestHits":4,"manifestMisses":2,"notStored":0,"objects":3,"refused":1,"reservedBytes":0,"runners":2,"staleServed":4,"unknownRunner":0,"upstreamGET":3,"upstreamHEAD":7,"usedBytes":2595686}
+stale log lines: 4
+RESULT 4: after outage, normal path works
+DONE
+cleanup: outage rule 0

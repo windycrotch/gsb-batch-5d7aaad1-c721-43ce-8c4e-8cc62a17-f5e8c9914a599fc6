@@ -1,0 +1,5 @@
+# Accepted exceptions to the size caps (DEVELOPMENT.md §2.6). Format:
+#   <check> <file>:<name> <reason>
+# Every entry needs a reason and is reviewed; one that no longer matches fails
+# `make sizecaps`, so this list can't go stale.
+func-lines cmd/volprobe/main.go:main manual live diagnostic (not shipped): one linear scripted check reads best top to bottom; splitting it would scatter the steps

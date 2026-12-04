@@ -1,0 +1,18 @@
+# Optional Docker Hub pull-through cache for the runners' private dockerds.
+# Listens only on the gha-ci gateway IP. Enable with:
+#   runner.registryMirror: http://10.213.0.1:5000  (config.yaml)
+#   GHA_MIRROR_PORT=5000                           (gha-scaleset.service Environment)
+# Note: only caches Docker Hub; ghcr.io / quay.io pulls go direct.
+services:
+  mirror:
+    image: registry:2
+    container_name: gha-registry-mirror
+    restart: unless-stopped
+    environment:
+      REGISTRY_PROXY_REMOTEURL: https://registry-1.docker.io
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      REGISTRY_PROXY_TTL: 168h
+    ports:
+      - "10.213.0.1:5000:5000"
+    volumes:
+      - /srv/gha-registry-mirror:/var/lib/registry

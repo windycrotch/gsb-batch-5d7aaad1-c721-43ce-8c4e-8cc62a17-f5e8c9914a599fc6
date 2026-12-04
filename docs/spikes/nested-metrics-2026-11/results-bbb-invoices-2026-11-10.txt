@@ -1,0 +1,80 @@
+level=INFO msg=listening profile=default driver=github scaleSet=gha-ctr-probe id=19 labels=gha-ctr-probe max=3
+READY 14:41:41
+--- daemon (jobs, volumes, prep)
+15:42:41 level=INFO msg="job started" runner=gha-ctrprobe-ce2cc9bc job=host repo=bigbadbyte/lib-devops 
+15:42:41 level=INFO msg="runner prep" runner=gha-ctrprobe-ce2cc9bc job=host phases="dispatch=0.07s register=0.45s prepare=0.01s container=2.47s boot=0.05s config=0.18s dockerd=5.97s runner_start=0.69s
+15:42:44 level=INFO msg="job completed" runner=gha-ctrprobe-ce2cc9bc job=host repo=lib-devops result=succeeded
+15:42:45 level=INFO msg="runner removed" name=gha-ctrprobe-ce2cc9bc reason="job completed"
+15:43:43 level=INFO msg="job started" runner=gha-ctrprobe-9375500d job=container-no-volumes repo=bigbadbyte/lib-devops 
+15:43:43 level=INFO msg="job started" runner=gha-ctrprobe-b735f4fd job=load-in-container repo=bigbadbyte/lib-devops 
+15:43:43 level=INFO msg="job started" runner=gha-ctrprobe-19312190 job=docker-and-cache repo=bigbadbyte/lib-devops 
+15:43:43 level=INFO msg="runner prep" runner=gha-ctrprobe-9375500d job=container-no-volumes phases="dispatch=0.74s register=0.78s prepare=0.01s container=1.60s boot=0.03s config=0.18s dockerd=3.28s ru
+15:43:43 level=INFO msg="runner prep" runner=gha-ctrprobe-b735f4fd job=load-in-container phases="dispatch=3.13s register=0.65s prepare=0.01s container=1.76s boot=0.03s config=0.16s dockerd=3.20s runne
+15:43:43 level=INFO msg="runner prep" runner=gha-ctrprobe-19312190 job=docker-and-cache phases="dispatch=5.53s register=0.63s prepare=0.01s container=1.37s boot=0.03s config=0.13s dockerd=3.52s runner
+15:43:58 level=INFO msg="job completed" runner=gha-ctrprobe-9375500d job=container-no-volumes repo=lib-devops result=succeeded
+15:44:00 level=INFO msg="runner removed" name=gha-ctrprobe-9375500d reason="job completed"
+15:44:08 level=INFO msg="job completed" runner=gha-ctrprobe-19312190 job=docker-and-cache repo=lib-devops result=succeeded
+15:44:10 level=INFO msg="runner removed" name=gha-ctrprobe-19312190 reason="job completed"
+15:44:39 level=INFO msg="job started" runner=gha-ctrprobe-d095a41d job=container-root repo=bigbadbyte/lib-devops 
+15:44:39 level=INFO msg="job started" runner=gha-ctrprobe-c911634d job=container-nonroot repo=bigbadbyte/lib-devops 
+15:44:39 level=INFO msg="job completed" runner=gha-ctrprobe-b735f4fd job=load-in-container repo=lib-devops result=succeeded
+15:44:40 level=INFO msg="runner prep" runner=gha-ctrprobe-c911634d job=container-nonroot phases="dispatch=1.65s register=0.34s prepare=0.01s container=2.47s boot=0.04s config=0.16s dockerd=4.11s runne
+15:44:40 level=INFO msg="runner prep" runner=gha-ctrprobe-d095a41d job=container-root phases="dispatch=2.05s register=0.58s prepare=0.01s container=4.56s boot=0.05s config=0.38s dockerd=4.22s runner_s
+15:44:44 level=INFO msg="runner removed" name=gha-ctrprobe-b735f4fd reason="job completed"
+15:45:03 level=INFO msg="job started" runner=gha-ctrprobe-683783f8 job=load-on-host repo=bigbadbyte/lib-devops 
+15:45:04 level=INFO msg="job completed" runner=gha-ctrprobe-c911634d job=container-nonroot repo=lib-devops result=succeeded
+15:45:05 level=INFO msg="runner prep" runner=gha-ctrprobe-683783f8 job=load-on-host phases="dispatch=5.04s register=0.41s prepare=0.01s container=1.68s boot=0.02s config=0.20s dockerd=3.93s runner_sta
+15:45:13 level=INFO msg="runner removed" name=gha-ctrprobe-c911634d reason="job completed"
+15:45:19 level=INFO msg="job completed" runner=gha-ctrprobe-d095a41d job=container-root repo=lib-devops result=succeeded
+15:45:43 level=INFO msg="job started" runner=gha-ctrprobe-b8d2f7f8 job=container-cache repo=bigbadbyte/lib-devops 
+15:45:43 level=INFO msg="job completed" runner=gha-ctrprobe-683783f8 job=load-on-host repo=lib-devops result=succeeded
+15:45:44 level=INFO msg="runner prep" runner=gha-ctrprobe-b8d2f7f8 job=container-cache phases="dispatch=9.96s register=0.47s prepare=0.00s container=1.94s boot=0.03s config=0.38s dockerd=3.73s runner_
+15:45:44 level=INFO msg="runner removed" name=gha-ctrprobe-683783f8 reason="job completed"
+15:46:00 level=INFO msg="job completed" runner=gha-ctrprobe-b8d2f7f8 job=container-cache repo=lib-devops result=succeeded
+15:46:08 level=INFO msg="runner removed" name=gha-ctrprobe-b8d2f7f8 reason="job completed"
+--- live per-container series (while jobs ran)
+gha_scaleset_runner_container_cpu_seconds_total{container="8e8ef87e0a53460b8146fb50b6f6b3f1_docker27cli_ab3a2d",image="docker:27-cli",job="container-cache",job_mode="container",mode="user",role="job",runner="gha-ctrprobe-b8d2f7f8",service="",workflow="tools-gha-scaleset-containers.yaml"} 0.171011
+gha_scaleset_runner_container_memory_peak_bytes{container="8e8ef87e0a53460b8146fb50b6f6b3f1_docker27cli_ab3a2d",image="docker:27-cli",job="container-cache",job_mode="container",role="job",runner="gha-ctrprobe-b8d2f7f8",service="",workflow="tools-gha-scaleset-containers.yaml"} 8.25344e+06
+--- raw nested container configs seen
+RAW /28eb71f00cea4851aea5a8f3f67a1283_node22bookwormslim_bbfaf3 node:22-bookworm-slim ['4753a9'] ['tail'] {'github_network_51cc856d779b48da83b1d44f24f7436c': None}
+RAW /558ab99fb73947dbb3f0eaf1a1c531d9_redis7alpine_f3697f redis:7-alpine ['935160'] ['docker-entrypoint.sh'] {'github_network_ff56b53f065642b0a455066f6e3ef06b': ['db']}
+RAW /73c42c9acc78456fa2bb1711d2fc6903_alpine320_ca0dbc alpine:3.20 ['ed30ff'] ['sh'] {'github_network_92ff84f414e043bbaca13e245ae7c50b': ['svc']}
+RAW /8da7b61249ee46fe967180b422917892_alpine320_a9d870 alpine:3.20 ['60e2d9'] ['tail'] {'github_network_49c6e567eea2447099e03ca05d627268': None}
+RAW /8e8ef87e0a53460b8146fb50b6f6b3f1_docker27cli_ab3a2d docker:27-cli ['f4e8a7'] ['tail'] {'github_network_aca93623970b46618c08065a41b7e1af': None}
+RAW /aa1a933d9ed54b42ae0d383bbf20559d_debian12slim_55a4ad debian:12-slim ['935160'] ['tail'] {'github_network_ff56b53f065642b0a455066f6e3ef06b': None}
+RAW /c-a-1 alpine:3.20 ['com.docker.compose.config-hash', 'com.docker.compose.container-number', 'com.docker.compose.depends_on'] None {'c_default': ['c-a-1', 'a']}
+RAW /c5e3ab652c3f433d900d71411b1c5a40_debian12slim_96421b debian:12-slim ['ed30ff'] ['tail'] {'github_network_92ff84f414e043bbaca13e245ae7c50b': None}
+RAW /nervous_keldysh alpine:3.20 [] None {'bridge': None}
+RAW /probe-step alpine:3.20 [] None {'bridge': None}
+RAW /sweet_hugle alpine:3.20 [] None {'bridge': None}
+--- job_info
+job="container-cache",job_mode="container"
+--- per-job histograms after the jobs
+gha_scaleset_job_container_cpu_seconds_count{image="alpine:3.20",job="container-no-volumes",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_container_cpu_seconds_count{image="alpine:3.20",job="docker-and-cache",job_mode="host",role="step",workflow="tools-gha-scaleset-containers.yaml"} 3
+gha_scaleset_job_container_cpu_seconds_count{image="alpine:3.20",job="load-on-host",job_mode="host",role="step",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_container_cpu_seconds_count{image="debian:12-slim",job="container-root",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_container_cpu_seconds_count{image="debian:12-slim",job="load-in-container",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_container_cpu_seconds_count{image="docker:27-cli",job="container-cache",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_container_cpu_seconds_count{image="node:22-bookworm-slim",job="container-nonroot",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_container_cpu_seconds_count{image="redis:7-alpine",job="load-in-container",job_mode="container",role="service",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_cpu_seconds_count{job="container-cache",job_mode="container",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_cpu_seconds_count{job="container-no-volumes",job_mode="container",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_cpu_seconds_count{job="container-nonroot",job_mode="container",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_cpu_seconds_count{job="container-root",job_mode="container",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_cpu_seconds_count{job="docker-and-cache",job_mode="host",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_cpu_seconds_count{job="host",job_mode="host",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_cpu_seconds_count{job="load-in-container",job_mode="container",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_cpu_seconds_count{job="load-on-host",job_mode="host",workflow="tools-gha-scaleset-containers.yaml"} 1
+gha_scaleset_job_container_cpu_seconds_sum{image="alpine:3.20",job="container-no-volumes",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 0.368862
+gha_scaleset_job_container_cpu_seconds_sum{image="alpine:3.20",job="docker-and-cache",job_mode="host",role="step",workflow="tools-gha-scaleset-containers.yaml"} 0.5747849999999999
+gha_scaleset_job_container_cpu_seconds_sum{image="alpine:3.20",job="load-on-host",job_mode="host",role="step",workflow="tools-gha-scaleset-containers.yaml"} 14.735501
+gha_scaleset_job_container_cpu_seconds_sum{image="debian:12-slim",job="container-root",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 0.5464330000000001
+gha_scaleset_job_container_cpu_seconds_sum{image="debian:12-slim",job="load-in-container",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 16.222443
+gha_scaleset_job_container_cpu_seconds_sum{image="docker:27-cli",job="container-cache",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 0.637406
+gha_scaleset_job_container_cpu_seconds_sum{image="node:22-bookworm-slim",job="container-nonroot",job_mode="container",role="job",workflow="tools-gha-scaleset-containers.yaml"} 0.420613
+gha_scaleset_job_container_cpu_seconds_sum{image="redis:7-alpine",job="load-in-container",job_mode="container",role="service",workflow="tools-gha-scaleset-containers.yaml"} 0.64774
+DONE
+scale set gha-ctr-probe deleted
+cleanup: containers=0 mounts=0
+EXIT=0

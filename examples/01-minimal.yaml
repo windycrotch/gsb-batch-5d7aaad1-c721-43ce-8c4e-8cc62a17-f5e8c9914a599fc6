@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 01 - Minimal: org-level scale set with a GitHub App, everything else default.
+#
+# Defaults that apply here:
+#   name: bbb-ci, labels: [self-hosted, linux, x64]  -> takes `runs-on: self-hosted`,
+#     `[self-hosted, linux, x64]` and `bbb-ci` jobs
+#   0..4 runners, 4 CPU / 10 GiB each, sysbox-runc, network runbox, no shared cache
+#   runner.image: ghcr.io/bigbadbyte/runbox/gha-runner:<release>
+#
+# Run: runbox -config 01-minimal.yaml
+url: https://github.com/bigbadbyte
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem

@@ -1,0 +1,36 @@
+name: go-env
+description: >
+  Go for a job without actions/setup-go's per-job download, tool-cache copy and
+  cache restore (rfc GHA-036). With the shared host cache (volumes.shared,
+  default /cache) writable: the go.mod toolchain from the runner image if it
+  ships that version, else from <cache>/go/sdk (downloaded once, then reused
+  by every job); GOCACHE and GOMODCACHE on the cache too. Without the shared
+  cache: actions/setup-go as before.
+inputs:
+  go-mod:
+    description: path of the go.mod whose `go` line is the wanted version
+    required: true
+  cache-dependency-path:
+    description: passed to actions/setup-go on the fallback path
+    required: true
+  shared-cache:
+    description: shared cache directory (volumes.shared mountPath)
+    default: /cache
+outputs:
+  source:
+    description: "image, shared (toolchain from the shared cache) or setup-go"
+    value: ${{ steps.probe.outputs.source }}
+runs:
+  using: composite
+  steps:
+    - id: probe
+      shell: bash
+      env:
+        GO_MOD: ${{ inputs.go-mod }}
+        SHARED: ${{ inputs.shared-cache }}
+      run: bash "$GITHUB_ACTION_PATH/go-env.sh"
+    - if: steps.probe.outputs.source == 'setup-go'
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ inputs.go-mod }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}

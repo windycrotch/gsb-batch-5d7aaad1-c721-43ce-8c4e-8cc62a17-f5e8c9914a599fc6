@@ -1,0 +1,71 @@
+dangling volumes before: 192
+check: level=INFO msg="preflight ok" profile=rc driver=github url=https://github.com/bigbadbyte pool=gha-rt-runc runtime=runc network=gha-ci image=bbb-gha-runner:g17
+level=WARN msg="runners of this profile are NOT isolated from the host (root runner.allowedRuntimes acknowledges it): trusted jobs only" profile=rc driver=github runtime=runc confinement=none
+level=INFO msg="preflight ok" profile=sb driver=github url=https://github.com/bigbadbyte pool=gha-rt-sysbox runtime=sysbox-runc network=gha-ci image=bbb-gha-runner:g17
+level=WARN msg="runners of this profile are NOT isolated from the host (root runner.allowedRuntimes acknowledges it): trusted jobs only" profile=rc driver=github runtime=runc confinement=none
+level=INFO msg=listening profile=rc driver=github scaleSet=gha-rt-runc id=39 labels=gha-rt-runc max=1
+level=INFO msg=listening profile=sb driver=github scaleSet=gha-rt-sysbox id=40 labels=gha-rt-sysbox max=1
+READY 06:40:00
+--- daemon
+07:39:57 level=WARN msg="runners of this profile are NOT isolated from the host (root runner.allowedRuntimes acknowledges it): trusted jobs only" profile=rc driver=github runtime=runc confinement=none
+07:40:10 level=INFO msg="runner started" profile=rc name=gha-rtprobe-rc-1b43a6c2 container=0055bb62bab9 runners=1 register=337ms prepare=4ms container=674ms
+07:40:11 level=INFO msg="runner started" profile=sb name=gha-rtprobe-sb-2982bd4b container=35bc8d56159c runners=1 register=535ms prepare=1ms container=1.455s
+07:41:00 level=INFO msg="job started" profile=rc runner=gha-rtprobe-rc-1b43a6c2 job="probe (runc)" repo=bigbadbyte/lib-devops 
+07:41:02 level=INFO msg="job started" profile=sb runner=gha-rtprobe-sb-2982bd4b job="probe (sysbox)" repo=bigbadbyte/lib-devops 
+07:42:00 level=INFO msg="job completed" profile=rc runner=gha-rtprobe-rc-1b43a6c2 job="probe (runc)" repo=lib-devops result=succeeded
+07:42:01 level=INFO msg="runner removed" profile=rc name=gha-rtprobe-rc-1b43a6c2 reason="job completed"
+07:42:08 level=INFO msg="job completed" profile=sb runner=gha-rtprobe-sb-2982bd4b job="probe (sysbox)" repo=lib-devops result=succeeded
+07:42:12 level=INFO msg="runner removed" profile=sb name=gha-rtprobe-sb-2982bd4b reason="job completed"
+--- probes
+PROBE runc:bwrap:fixture ok 
+PROBE runc:cgroup:delegated ok 
+PROBE runc:cgroup:nested-limit ok 
+PROBE runc:dev:block ok none
+PROBE runc:dev:mknod-read ok denied
+PROBE runc:docker:info ok 29.9.2 overlayfs
+PROBE runc:docker:run ok 
+PROBE runc:id info 1001:1001 sudo caps=000001ffffbcffff
+PROBE runc:kernel info 6.8.0-147-generic
+PROBE runc:kmod ok denied
+PROBE runc:proc:sysctl ok read-only
+PROBE runc:proc:sysrq info write accepted (masked => /dev/null)
+PROBE runc:rmrf:nested ok runner intact
+PROBE runc:sys:write ok read-only
+PROBE sysbox:bwrap:fixture FAIL bwrap: Can't mount proc on /newroot/proc: No such file or directory
+PROBE sysbox:cgroup:delegated ok 
+PROBE sysbox:cgroup:nested-limit ok 
+PROBE sysbox:dev:block ok none
+PROBE sysbox:dev:mknod-read ok denied
+PROBE sysbox:docker:info ok 29.9.2 overlayfs
+PROBE sysbox:docker:run ok 
+PROBE sysbox:id info 1001:1001 sudo caps=000001ffffffffff
+PROBE sysbox:kernel info 6.8.0-147-generic
+PROBE sysbox:kmod ok denied
+PROBE sysbox:proc:sysctl FAIL kernel sysctl writable
+PROBE sysbox:proc:sysrq ok denied
+PROBE sysbox:rmrf:nested ok runner intact
+PROBE sysbox:sys:write ok read-only
+CHECK jobs:succeeded ok 2
+CHECK runc:bwrap ok 
+CHECK runc:nested-docker ok 
+CHECK sysbox:bwrap-still-fails info (expected: Sysbox bug)
+CHECK sysbox:nested-docker ok 
+CHECK log:runc-warn ok 
+CHECK log:sysbox-no-warn ok 
+gha_scaleset_runtime_info{confinement="none",driver="github",profile="rc",runtime="runc",scale_set="gha-rt-runc"} 1
+gha_scaleset_runtime_info{confinement="userns",driver="github",profile="sb",runtime="sysbox-runc",scale_set="gha-rt-sysbox"} 1
+CHECK metrics:runtime_info ok 
+CHECK metrics:runc-runner-series ok 
+CHECK metrics:runc-docker-disk ok 
+CHECK runc:dev:block ok 
+CHECK runc:dev:mknod-read ok 
+CHECK runc:proc:sysctl ok 
+CHECK runc:sys:write ok 
+CHECK runc:kmod ok 
+CHECK runc:cgroup:nested-limit ok 
+CHECK runc:rmrf:nested ok 
+CHECK log:no-errors ok 
+DONE
+scale set of sb deleted
+scale set of rc deleted
+cleanup: containers=0 volumes-dangling=192

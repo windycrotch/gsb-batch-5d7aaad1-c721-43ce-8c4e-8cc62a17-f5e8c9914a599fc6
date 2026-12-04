@@ -1,0 +1,11 @@
+# Per-package coverage floors below the default 80% (DEVELOPMENT.md §3.2).
+# Format: <package path suffix> <percent> <reason>
+# Only for code that can't be exercised without a real host; every entry is
+# reviewed. `make cover` fails if an entry matches no package or its floor is
+# more than 10 points below the actual coverage (floors only go up).
+cmd/runbox 75 daemon wiring: root setup (iptables, systemd slices, privilege drop) and loop-mounted cache storage need root/Docker; covered by the live checks in docs/spikes
+cmd/labelprobe 0 manual diagnostic against the GitHub API (not shipped)
+cmd/volprobe 0 manual live volume check on a host with Sysbox (not shipped)
+internal/testutil 0 test fakes; exercised by the tests of the packages that use them
+internal/runtime/host 60 host runtime: systemd-run/systemctl, overlay mounts and the namespace helper need root; covered by docs/spikes/runtime-host-2026-11
+internal/runtime/host/sandbox 60 Enter/pivot/mount steps need root inside fresh namespaces; the plan is fully unit-tested, the executor by docs/spikes/runtime-host-2026-11

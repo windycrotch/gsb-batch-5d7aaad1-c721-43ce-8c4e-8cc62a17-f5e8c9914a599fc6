@@ -1,0 +1,33 @@
+# bbb-invoices, kernel 6.8.0-147, apparmor_restrict_unprivileged_userns=1, 2026-11-13
+# image ghcr.io/bigbadbyte/lib-devops/gha-runner:0.16.0 unpacked as lower; proto/ + probe.sh from this dir
+overlay on an ID-mapped lower: ok
+P id info uid=0 map=0 300000 65536 caps=000001ffffffffff
+P lower-owner info apt owned by 0 inside
+P cgroup:delegated ok cpuset cpu io memory hugetlb pids rdma misc
+P docker:info ok 29.9.2 overlayfs
+P docker:run ok 
+P cgroup:nested-limit ok 
+P docker:privileged ok 
+P apt ok 
+P bwrap:runner ok 
+P bwrap:fixture ok 
+P dev:block ok none
+P dev:mknod-read ok mknod denied: mknod: /tmp/sda: Operation not permitted
+P proc:sysctl ok denied
+P proc:sysrq ok denied
+P sys:mount info rw
+P sys:write ok denied /sys/kernel/mm/ksm/run
+P sys:write ok denied /sys/kernel/mm/transparent_hugepage/enabled
+P sys:write ok denied /sys/bus/pci/rescan
+P sys:write ok denied /sys/power/state
+P sys:write ok denied /sys/block/loop0/queue/scheduler
+P sys:own-netns info lo mtu not writable
+P kmod ok denied
+P escape:pid1 info pid 1 here is bash (own pid namespace)
+P escape:sys-rw ok denied
+P escape:mount-disk ok denied
+P escape:debugfs ok denied
+P uts info hostname now evil (own uts namespace)
+P nested-userns info allowed
+host view: file written by runner root is owned by 300000:300000
+host view: image lower still owned by 0 (no chown)

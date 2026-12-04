@@ -1,0 +1,103 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 12 - Registry cache: cache public AND private images for all runners.
+#
+# Every runner starts with an empty Docker, so every job pulls every image
+# again. The registry cache (own service: runbox-registry-cache, unprivileged, no
+# Docker access) keeps one copy per host and serves it to every runner, with
+# the access decision always made upstream:
+#
+#   - each runner gets its own random token; its Docker (containerd hosts.toml)
+#     and BuildKit pull <registry> images through the cache with that token
+#   - for every image a runner asks for, the cache asks the registry first, AS
+#     THAT RUNNER (the job's own `docker login` / login-action credentials,
+#     relayed by the runner image's credential helper, or anonymous)
+#   - upstream says 200 -> cached layers are served; 401/403/404 -> refused,
+#     even if the private image is fully cached
+#
+# Checked on bbb-invoices with a private GHCR artifact: runner A (logged in)
+# fetched it, runner B (logged in) got it from the cache with zero upstream
+# bytes, runner C (no login) was refused although it was cached
+# (docs/spikes/registry-cache-image-2026-11/ghcrtest-results-*.txt).
+#
+# Jobs change nothing. Private images: log in as usual, e.g.
+#   - uses: docker/login-action@v3
+#     with: {registry: ghcr.io, username: ${{ github.actor }}, password: ${{ secrets.GITHUB_TOKEN }}}
+#   - run: docker pull ghcr.io/my-org/private-image:1.2.3     # through the cache
+# BuildKit (docker/setup-buildx-action, docker-container driver) needs:
+#   with: {buildkitd-config: /etc/runbox/buildkitd.toml}
+# Bypass for one job: `sudo runbox-registries off` as the first step (0.2x name gha-registries works too);
+# `runbox-registries show` lists the routing.
+#
+# Setup (once, after deploy/install.sh):
+#   sudo ./deploy/install-registry-cache.sh /etc/runbox/config.yaml
+#   sudo systemctl enable --now runbox-registry-cache-storage runbox-registry-cache
+#   sudo systemctl restart runbox        # opens the cache port for runners
+# Re-run install-registry-cache.sh after changing this file (the cache reads
+# a copy, /etc/runbox/registry-cache.yaml; this file stays root-only).
+url: https://github.com/bigbadbyte
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+
+runner:
+  # Registries routed through the cache. The registry comes from the image
+  # name (busybox = docker.io); others go direct. No fallback to OTHER
+  # registries (an image only ever comes from its own registry).
+  registries: [docker.io, ghcr.io, quay.io, public.ecr.aws]
+
+registryCache:
+  enabled: true
+  # The runner network's bridge IP (runbox); the daemon opens this port in the
+  # runner firewall itself. Never 0.0.0.0.
+  listen: auto                       # the runner network's gateway IP:5500 (detected by the daemon)
+  storage:
+    # cap: hard (default): the cache lives on an ext4 image of exactly this
+    # size, /srv/runbox/registry-cache.img, loop-mounted at the cache dir by
+    # runbox-registry-cache-storage.service: it can never use more disk. Needs
+    # an explicit limit. Larger later = grown online; smaller = refused.
+    limit: 50GiB
+    # preallocate: true        # reserve the 50 GiB now instead of a sparse file
+    # image: none              # plain directory instead (limit then only
+    #                          #   enforced by the cache, not the filesystem)
+  # Defaults for every image. Whole images are evicted (manifest + layers;
+  # a layer another cached image still uses stays).
+  eviction:
+    strategy: lru              # when the cache is above highWater: least recently used image first
+    maxAge: 30d                # TTL: an image unused for 30 days is deleted from disk
+    # base images used by every job: never evicted (same as eviction.pin rules)
+    exclude: ['^docker\.io/library/(alpine|busybox|ubuntu|debian)$']
+  # Registry down (timeout/5xx, never 401/403/404): keep jobs running from the
+  # cache, public images for anyone, private ones only for runners that pulled
+  # them, up to staleMaxAge after the last successful check. An image deleted
+  # by its TTL can't be served, so the outage window is min(maxAge, staleMaxAge).
+  staleOnError: true
+  staleMaxAge: 7d
+  # Per image (rfc GHA-010): first rule whose match regexp matches
+  # "<registry>/<repo>" wins; it overrides only what it sets.
+  rules:
+    - match: '^ghcr\.io/bigbadbyte/.+-pr-'     # PR images: gone a day after the last pull
+      eviction: {maxAge: 1d}
+      staleMaxAge: 1d                          # (the outage window can't outlive the TTL anyway)
+    - match: '^ghcr\.io/bigbadbyte/'           # our private images
+      staleOnError: false                      # outage: fail instead of serving them
+      upstreamTimeout: 10s
+    - match: '^docker\.io/library/postgres$'   # service container of most jobs
+      eviction: {pin: true}                    # never evicted, neither by TTL nor when full
+    - match: '^docker\.io/'
+      eviction: {maxAge: 7d}
+  # Rule keys: eviction.maxAge | eviction.pin, staleOnError, staleMaxAge,
+  # upstreamTimeout, cache (false: pass through, never stored). Cache-wide
+  # only: strategy, highWater, lowWater, sweepInterval, storage.*.
+
+metrics:
+  # registry cache series: /metrics?segments=registry_cache
+  #   runbox_registry_cache_{up,used_bytes,limit_bytes,objects,
+  #   blob_hits_total,blob_misses_total,bytes_served_total,upstream_bytes_total,
+  #   refused_total,stale_served_total,pinned_bytes,...}
+  #   ..._rule_bytes{rule="<index>:<match>"|"default"}
+  #   ..._evicted_by_reason_total{reason="ttl|full|orphan"}, ..._evicted_bytes_by_reason_total
+  listen: 127.0.0.1:9464
+  # perRun: {enabled: true, ttl: 24h}   # per-workflow-run job histograms (see 99-advanced)
+  # runLabels: true                     # run ids on runner series; exemplars (default on), nativeHistograms: see 99-advanced

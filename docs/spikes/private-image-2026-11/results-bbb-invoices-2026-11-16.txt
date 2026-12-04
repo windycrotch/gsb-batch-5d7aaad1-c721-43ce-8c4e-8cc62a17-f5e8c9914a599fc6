@@ -1,0 +1,25 @@
+rfc GHA-028 live check, bbb-invoices, 2026-11-16 (probe.sh; binary built from
+the GHA-028 working tree, user: gha-scaleset like prod).
+
+Registry: scratch registry:3 with htpasswd auth on 127.0.0.1:5099, holding a
+copy of gha-runner:0.17.1 (not present in the host's Docker before each step).
+
+CHECK setup:image-only-in-registry ok
+CHECK setup:anonymous-refused ok          (registry answers 401 without auth)
+CHECK 1:no-auth-refused ok runner image 127.0.0.1:5099/gha-runner-private:probe not present, and pulling it failed: Error response from daemon: failed to resolve reference ...
+CHECK 2:secret-not-in-output ok           (wrong password: not in any output)
+CHECK 2:error-names-user ok               ("(as probe)")
+CHECK 3:env-auth-sysbox-runc ok           (GHA_SCALESET_RUNNER_IMAGEAUTH_PASSWORD; preflight pulled)
+CHECK 3:secret-not-in-output-sysbox-runc ok
+CHECK 3:env-auth-host ok                  (host runtime: same pull path)
+CHECK 3:secret-not-in-output-host ok
+CHECK 4:passwordFile-user ok              (root reads the file, hands it to the user: child)
+CHECK 4:file-unreadable-by-daemon-user ok (gha-scaleset can't read it itself)
+cleanup: registry=0 image=0
+
+Not covered live: a real private GHCR package (no read:packages token on the
+host). GHCR uses the same Docker registry auth flow (token as password).
+
+First run failed in setup, not in GHA-028: the scratch config had
+registryCache disabled while prod's firewall chain allows the cache port, and
+-check refuses a differing chain. The probe uses prod's registryCache settings.

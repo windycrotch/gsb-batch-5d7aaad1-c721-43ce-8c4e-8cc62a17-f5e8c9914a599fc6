@@ -1,0 +1,2221 @@
+{
+  "$defs": {
+    "extraVolume": {
+      "additionalProperties": false,
+      "description": "Extra volume: a host path (dir, file, socket, device) bind-mounted as-is at container start (default mode rx), or with source.clone a per-runner copy-on-write clone (no hostPath; mountPath required; default mode rwx; nosuid,nodev unless flags lift them).",
+      "if": {
+        "properties": {
+          "hostPath": {
+            "minLength": 1
+          }
+        },
+        "required": [
+          "hostPath"
+        ]
+      },
+      "properties": {
+        "flags": {
+          "description": "Extra mount flags in the runner. Restricting (ro, noexec, nosuid, nodev): always allowed. Loosening (suid, dev): lift the nosuid,nodev default of managed and cloned volumes, need unsafe: true.",
+          "items": {
+            "enum": [
+              "dev",
+              "nodev",
+              "noexec",
+              "nosuid",
+              "ro",
+              "suid"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hostPath": {
+          "description": "Host path. Empty disables the volume.",
+          "pattern": "^(/.*)?$",
+          "type": "string"
+        },
+        "maxSize": {
+          "description": "Cloned volume only: per-runner limit, base + its own growth (quota on the clone). Empty = unlimited. E.g. 80GiB.",
+          "pattern": "^([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)?$",
+          "type": "string"
+        },
+        "mode": {
+          "default": "rx",
+          "description": "Access: r, w, x letters or one octal digit (rwx/7, rx/5, r/4). Without w the mount is read-only, without x noexec. Read is required.",
+          "pattern": "^([0-7]|[-rwx]{1,3})$",
+          "type": "string"
+        },
+        "mountPath": {
+          "description": "Path inside the runner.",
+          "pattern": "^/.+",
+          "type": "string"
+        },
+        "source": {
+          "additionalProperties": false,
+          "description": "Where the volume's data comes from: exactly one type. Unset: the directory hostPath. clone: every runner gets a writable copy-on-write clone of a shared base at mountPath; selected finished jobs refresh the base (rfc GHA-032). Nothing is specific to what the volume holds: mountPath /var/lib/docker makes it Docker's state.",
+          "properties": {
+            "clone": {
+              "additionalProperties": false,
+              "properties": {
+                "backend": {
+                  "default": "btrfs",
+                  "description": "Copy-on-write provider. btrfs: btrfs subvolume snapshots; growth quota as a qgroup limit (simple quotas, enabled automatically); zfs: zfs datasets and clones; refquota; needs zfs allow delegation to the daemon user. uri must be on that backend's file system (or use image).",
+                  "enum": [
+                    "btrfs",
+                    "zfs"
+                  ],
+                  "type": "string"
+                },
+                "image": {
+                  "additionalProperties": false,
+                  "description": "Daemon-managed btrfs image for hosts without a spare disk: at start (as root) the daemon creates a sparse image file, formats it btrfs and loop-mounts it at uri (direct I/O, discard=async so deleted clones free space in the file). Slower than a real disk; backend btrfs only. Off unless size is set.",
+                  "properties": {
+                    "file": {
+                      "description": "Image file. Default: <uri>.img. Must not be inside uri.",
+                      "pattern": "^/.+",
+                      "type": "string"
+                    },
+                    "preallocate": {
+                      "default": false,
+                      "description": "Reserve the whole size on disk up front (fallocate) instead of a sparse file. Recommended in production: the image can then never grow into the host file system.",
+                      "type": "boolean"
+                    },
+                    "size": {
+                      "description": "File system size, e.g. 200GiB (>= 1GiB, at least twice source.clone.maxSize). The file is sparse: it takes only what is written. Raising it grows the mounted image on config reload, without a restart; shrinking is refused. E.g. 80GiB.",
+                      "pattern": "^([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)?$",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "maxSize": {
+                  "description": "A base never exceeds this: a larger prepared clone is not promoted (logged, counted). Smaller than the volume's maxSize. Empty = unlimited. E.g. 80GiB.",
+                  "pattern": "^([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)?$",
+                  "type": "string"
+                },
+                "refresh": {
+                  "additionalProperties": false,
+                  "description": "Which finished jobs may become the next base. A matching, finished runner's clone is prepared and staged as latest; latest replaces active no sooner than interval. Without when the base is never refreshed.",
+                  "properties": {
+                    "interval": {
+                      "default": "10m0s",
+                      "description": "New data becomes visible no sooner than this (>= 1m).",
+                      "type": "string"
+                    },
+                    "prepare": {
+                      "description": "Applied in order to the finished clone before it is staged.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "delete": {
+                            "description": "files: path patterns (relative to the volume) removed before promotion.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "gid": {
+                            "description": "owner: numeric group id every matching path gets.",
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "paths": {
+                            "description": "owner: only paths matching these patterns (anchored, relative to the volume); empty = everything.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "type": {
+                            "default": "files",
+                            "description": "Step type. files: delete paths matching the `delete` patterns (relative to the volume); owner: chown (no symlink following) to uid:gid, all paths or those matching `paths`: no root-owned leftovers of a container job in the base.",
+                            "enum": [
+                              "files",
+                              "owner"
+                            ],
+                            "type": "string"
+                          },
+                          "uid": {
+                            "description": "owner: numeric user id every matching path gets.",
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "when": {
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "All set fields must match; rules are ORed. Facts come from the CI driver only, never from the job. Patterns are anchored regexps. refs/protectedRef cost one API lookup per finished job that the other fields matched; a failed lookup never promotes.",
+                        "properties": {
+                          "events": {
+                            "description": "Triggering events (push, schedule, ...). A fork PR is never push.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "fork": {
+                            "description": "false: only runs whose head is in the same repository (pull requests from branches of the repo, never from forks); true: only fork runs. Read from the GitHub REST API at job end (App: Actions: Read); an unknown head repository counts as a fork. Unset: rules with refs/protectedRef never match a fork run.",
+                            "type": "boolean"
+                          },
+                          "protectedRef": {
+                            "description": "true: the run's branch is protected (GitHub REST API at job end; GitHub App: Actions: Read and Contents: Read). Fork and PR runs never match.",
+                            "type": "boolean"
+                          },
+                          "refs": {
+                            "description": "Git ref patterns, e.g. refs/heads/main, refs/tags/v.+. Read from the GitHub REST API at job end (GitHub App: Actions: Read). Fork and PR runs never match.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "repo": {
+                            "description": "owner/repo pattern.",
+                            "type": "string"
+                          },
+                          "result": {
+                            "description": "Job result, e.g. succeeded.",
+                            "type": "string"
+                          },
+                          "workflows": {
+                            "description": "Workflow file patterns (e.g. build\\.ya?ml).",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "space": {
+                  "additionalProperties": false,
+                  "description": "Free-space levels for every file system the volume can fill: the pool's, and for a sparse image also the host file system holding it. Each a size (5GiB) or a percentage of that file system (20%); all counted on top of slack.",
+                  "properties": {
+                    "reserve": {
+                      "description": "Below it no clone is made and nothing is promoted; profiles mounting the volume start no runner (jobs stay queued, queue_length reason space); resumes above 1.5 x. Default min(5GiB, 20%).",
+                      "pattern": "^(([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)|([0-9]+(\\.[0-9]+)?\\s*%))?$",
+                      "type": "string"
+                    },
+                    "slack": {
+                      "description": "Never used by runbox: room to log in and repair a full host. Default 1GiB.",
+                      "pattern": "^(([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)|([0-9]+(\\.[0-9]+)?\\s*%))?$",
+                      "type": "string"
+                    },
+                    "warn": {
+                      "description": "Below it: alarm only (log line, runbox_volume_fs_below{level=warn}). Default 20%.",
+                      "pattern": "^(([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)|([0-9]+(\\.[0-9]+)?\\s*%))?$",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "uri": {
+                  "description": "Host directory ON the backend's filesystem (btrfs: any directory on a btrfs mount; zfs: the mountpoint of a dataset), holding the base slots (active, latest, previous) and the live clones. Without image, it must already be on that filesystem (runbox creates none); with image.size the daemon mounts a btrfs image here. Empty base at first. Volumes with the same uri share one base.",
+                  "pattern": "^/.+",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "uri"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "clone"
+          ],
+          "type": "object"
+        },
+        "unsafe": {
+          "default": false,
+          "description": "Required to mount host paths that break isolation (docker/containerd sockets, /, /proc, /sys, /dev, /etc, /var/lib/docker, ...) and for loosening flags (suid, dev).",
+          "type": "boolean"
+        }
+      },
+      "then": {
+        "required": [
+          "mountPath"
+        ]
+      },
+      "type": "object"
+    },
+    "profile": {
+      "additionalProperties": false,
+      "description": "Overrides for one aux profile. Any key omitted is inherited from the root. An explicit null (key: ~) resets the inherited value instead, e.g. app: ~ to use a token, labels: ~, volumes.<name>: ~ to drop a volume, volumes.<name>.<field>: ~.",
+      "properties": {
+        "app": {
+          "additionalProperties": false,
+          "description": "GitHub App credentials (recommended). Set all three, or use token instead.",
+          "properties": {
+            "clientID": {
+              "description": "GitHub App Client ID (Iv...) or numeric App ID. App needs Organization > Self-hosted runners: Read & write. {profile: free override} {reload: restarts this profile's session}",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "installationID": {
+              "description": "GitHub App installation ID (number in the installation settings URL). {profile: free override} {reload: restarts this profile's session}",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "privateKey": {
+              "description": "GitHub App private key inline (PEM text), instead of app.privateKeyFile; set exactly one. Prefer the file or env RUNBOX_APP_PRIVATEKEY: inline keys end up in config backups, and on the CLI in the process list. Never printed by -print-config. {profile: free override} {reload: restarts this profile's session}",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "privateKeyFile": {
+              "description": "Path to the GitHub App private key (PEM). Keep it root:root 0600. {profile: free override} {reload: restarts this profile's session}",
+              "pattern": "^(/.*)?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "driver": {
+          "default": "github",
+          "description": "CI system this profile connects to. Each driver needs a matching runner image (contract label io.github.bigbadbyte.runbox.contract). {profile: free override} {reload: restarts this profile's session}",
+          "enum": [
+            "github"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "labels": {
+          "default": [
+            "self-hosted",
+            "linux",
+            "x64"
+          ],
+          "description": "Extra labels announced to GitHub besides the name. A job is routed here when ALL its runs-on labels are in this set (case-insensitive). Changing labels recreates the scale set on restart (only when it has no runners). CLI: comma-separated; empty string clears. {profile: free override} {reload: restarts this profile's session}",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true
+        },
+        "limits": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "cpus": {
+              "default": 0,
+              "description": "Total CPUs all runners may use together (root: server-wide slice runbox-runners.slice; profile: its own sub-slice, may only lower the root's). 0 = no cap. {profile: may only lower root value} {reload: graceful daemon restart}",
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "memoryMB": {
+              "default": 0,
+              "description": "Total memory in MB all runners may use together (root: server-wide; profile: its own, may only lower). 0 = no cap. {profile: may only lower root value} {reload: graceful daemon restart}",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "maxRunners": {
+          "default": 4,
+          "description": "Maximum concurrent runner containers. At the root this is the server-wide cap: all profiles together never run more than this. An aux profile may lower its own maxRunners but not exceed the root's. {profile: may only lower root value} {reload: restarts this profile's session}",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "minRunners": {
+          "default": 0,
+          "description": "Idle runners kept warm. Target = min(maxRunners, minRunners + assigned jobs). At the root this is the floor for every profile: an aux profile may raise its own minRunners but not go below the root's. The sum of all active profiles' minRunners must fit within the root maxRunners. {profile: may only raise root value} {reload: applied live}",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "default": "bbb-ci",
+          "description": "Scale set name. Unique within the runner group; always announced as a label. {profile: free override} {reload: restarts this profile's session}",
+          "maxLength": 45,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runner": {
+          "additionalProperties": false,
+          "description": "How each per-job runner container is created.",
+          "properties": {
+            "dns": {
+              "additionalProperties": false,
+              "description": "",
+              "properties": {
+                "aaaa": {
+                  "default": "onlyIfNoA",
+                  "description": "IPv6 answers on the IPv4-only runner network: onlyIfNoA (AAAA only for names without an A record; a failed A lookup is SERVFAIL, never IPv6 alone), strip (never AAAA), pass (unchanged). HTTPS/SVCB ipv6hint follows (removed unless pass). {profile: free override} {reload: restarts this profile's session}",
+                  "enum": [
+                    "onlyIfNoA",
+                    "strip",
+                    "pass"
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fallback": {
+                  "default": true,
+                  "description": "With use: forwarder, also list the host's upstream servers after the forwarder: if the forwarder is down, runners resolve directly (as before) instead of not at all. {profile: free override} {reload: applied live}",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "use": {
+                  "default": "auto",
+                  "description": "Which DNS this runner config's runners (and every container their jobs start) use: forwarder (needs dns.enabled), host (Docker's default: the host's resolvers, as before 0.14), or auto (forwarder where dns.enabled and the platform supports it, else host). A job can still pick its own (resolv.conf, --dns). {profile: free override} {reload: graceful daemon restart}",
+                  "enum": [
+                    "auto",
+                    "forwarder",
+                    "host"
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "image": {
+              "default": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+              "description": "Runner container image. Must contain the actions runner, its own dockerd and the runbox-entrypoint (see image/). {profile: free override} {reload: applied live}",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "imageAuth": {
+              "additionalProperties": false,
+              "description": "",
+              "properties": {
+                "password": {
+                  "description": "Registry password or token for runner.image (GHCR: a token with read:packages). Prefer env RUNBOX_RUNNER_IMAGEAUTH_PASSWORD (aux: RUNBOX_AUX_<P>_RUNNER_IMAGEAUTH_PASSWORD) or passwordFile; set exactly one. Never printed by -print-config. {profile: free override} {reload: applied live}",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "passwordFile": {
+                  "description": "Path to the registry password/token for runner.image (root:root 0600; read by root, handed to the unprivileged daemon with user:). {profile: free override} {reload: applied live}",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "username": {
+                  "description": "Registry user for pulling runner.image when it is private (rfc GHA-028; GHCR: any non-empty name). Needs a password (runner.imageAuth.password, passwordFile or env). The daemon pulls the runner image itself; these credentials never reach a runner or a job. Empty: anonymous pull. {profile: free override} {reload: applied live}",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "namePrefix": {
+              "description": "Runner/container name prefix (default rbx-<name>-; aux profiles rbx-<profile>-; up to 0.23.0 gha-..., whose leftovers are still found). Used to find leftovers after restarts. {profile: free override} {reload: restarts this profile's session}",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "priority": {
+              "default": 0,
+              "description": "When several profiles wait for room, higher priority gets it first (ties: first come first served). While one waits, other profiles only start runners that leave it its room. {profile: free override} {reload: applied live}",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "registries": {
+              "description": "Registries whose pulls go through the registry cache (needs registryCache.enabled), e.g. docker.io,ghcr.io,quay.io. Others go direct. Image names decide the registry (busybox = docker.io). Empty/null: no registry cache for this profile. {profile: free override} {reload: restarts this profile's session}",
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ],
+              "uniqueItems": true
+            },
+            "registryMirror": {
+              "description": "Optional registry mirror for the runners' dockerd, e.g. http://10.213.0.1:5000. {profile: free override} {reload: graceful daemon restart}",
+              "pattern": "^(https?://.+)?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "resources": {
+              "additionalProperties": false,
+              "description": "",
+              "properties": {
+                "advertise": {
+                  "default": "max",
+                  "description": "What this scale set tells GitHub it can take on every poll (rfc GHA-041). max: maxRunners, always (GitHub keeps assigning jobs to a full host; they wait for room here). admittable: the runners it has plus how many more of its min fit on the host now (as admission decides, waiting profiles' room excluded), so a full host stops being given jobs and GitHub sends them to other scale sets with the same labels. Needs a min; without one it is the same as max. {profile: free override} {reload: applied live}",
+                  "enum": [
+                    "max",
+                    "admittable"
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "max": {
+                  "additionalProperties": false,
+                  "description": "",
+                  "properties": {
+                    "cpus": {
+                      "default": 4,
+                      "description": "CPU limit per runner (cores, fractional allowed; CFS quota). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "diskMB": {
+                      "default": 0,
+                      "description": "Hard cap on each runner's own disk (its writable layer and its /var/lib/docker): an ext4 image of exactly this size, created at runner start and removed with it. 0 = no cap (shares the host disk). {profile: may only lower root value} {reload: restarts this profile's session}",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "ioReadIOPS": {
+                      "default": 0,
+                      "description": "Per-runner read operations per second limit (cgroup io.max riops). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "ioReadMBps": {
+                      "default": 0,
+                      "description": "Per-runner read bandwidth limit in MB/s on the disk holding its data (cgroup io.max). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "ioWriteIOPS": {
+                      "default": 0,
+                      "description": "Per-runner write operations per second limit (cgroup io.max wiops). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "ioWriteMBps": {
+                      "default": 0,
+                      "description": "Per-runner write bandwidth limit in MB/s (cgroup io.max). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "memoryMB": {
+                      "default": 10240,
+                      "description": "Memory limit per runner in MiB (memory.max, no extra swap). {profile: may only lower root value} {reload: applied live}",
+                      "minimum": 512,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "pids": {
+                      "default": 16384,
+                      "description": "Max processes per runner container. {profile: may only lower root value} {reload: applied live}",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "min": {
+                  "additionalProperties": false,
+                  "description": "",
+                  "properties": {
+                    "cpus": {
+                      "default": 0,
+                      "description": "Guaranteed CPUs per runner: booked against host.capacity - host.reserve before a runner starts (no room = the job stays queued at GitHub), and the runner's CPU share under contention (cpu.weight; also its io.weight). Idle CPU stays usable by anyone. 0 = no guarantee, not booked. {profile: free override} {reload: graceful daemon restart}",
+                      "minimum": 0,
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "diskMB": {
+                      "default": 0,
+                      "description": "Guaranteed disk per runner in MiB, booked against the host's free disk. Needs max.diskMB (the cap) >= it. 0 = no guarantee. {profile: free override} {reload: graceful daemon restart}",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "memoryMB": {
+                      "default": 0,
+                      "description": "Guaranteed memory per runner in MiB: booked like min.cpus (plus a check of MemAvailable) and protected from reclaim (memory.low; runners then run in runbox-runners.slice). <= max.memoryMB. 0 = no guarantee. {profile: free override} {reload: graceful daemon restart}",
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "runtime": {
+              "default": "sysbox-runc",
+              "description": "Runtime runners run under (rfc GHA-017). sysbox-runc (default): unprivileged container with its own dockerd and a user namespace. runc: confined container without a user namespace (nested namespaces such as bwrap work; no host devices, read-only /sys). host: process tree on the host in a copy-on-write sandbox, as a systemd service (with user:, the root parent starts and stops them for the daemon). runc and host protect the host from accidents, not from a job escaping on purpose: trusted jobs only. Per profile; must be listed in the root runner.allowedRuntimes. See -h \"Runtimes\". {profile: free override} {reload: restarts this profile's session}",
+              "enum": [
+                "host",
+                "runc",
+                "sysbox-runc"
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sandbox": {
+              "additionalProperties": false,
+              "description": "",
+              "properties": {
+                "readOnly": {
+                  "description": "Paths inside the runner made read-only (absolute, e.g. /etc/ssl,/usr/local/share/ca-certificates): jobs can't change them, even as root in the runner. {profile: free override} {reload: applied live}",
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "uniqueItems": true
+                },
+                "shmMB": {
+                  "default": 0,
+                  "description": "Size of the runner's /dev/shm in MiB. 0 = the runtime's default (Docker: 64 MiB; host: unbounded). {profile: free override} {reload: applied live}",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "tmpMB": {
+                  "default": 0,
+                  "description": "Size of the runner's /tmp (a tmpfs) in MiB; it counts against the runner's memory. 0 = the runtime's default (containers: /tmp on their disk; host: unbounded tmpfs). {profile: free override} {reload: applied live}",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "tmpNoexec": {
+                  "default": false,
+                  "description": "Mount /tmp noexec (needs tmpMB > 0 on container runtimes). Some build tools run binaries from /tmp. {profile: free override} {reload: applied live}",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "sticky": {
+              "additionalProperties": false,
+              "description": "",
+              "properties": {
+                "enabled": {
+                  "default": false,
+                  "description": "Keep this profile's runner state from job to job: root filesystem (installed packages), its Docker images/volumes and work dir (rfc GHA-026). Give the profile its own labels so only the repo/workflow it is meant for lands on it, and maxRunners: 1 (one state). Jobs then share state like volumes.shared: trusted workloads only. Reset: runbox -sticky-reset -profile <p>; also automatic when the runner image changes or a runner hit a timeout or failed to start. {profile: free override} {reload: applied live}",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "timeouts": {
+              "additionalProperties": false,
+              "description": "",
+              "properties": {
+                "admission": {
+                  "default": "0s",
+                  "description": "A runner waiting longer than this for room (its runner.resources.min) logs a warning and counts in runbox_admission_overdue_total; it keeps waiting (nothing is evicted). 0 = never warn. Was runner.resources.maxWait. {profile: free override} {reload: applied live}",
+                  "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "idle": {
+                  "default": "30m",
+                  "description": "Runners that never get a job are recycled after this long (above minRunners). Was runner.idleTimeout. {profile: may only lower root value} {reload: applied live}",
+                  "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "job": {
+                  "default": "0s",
+                  "description": "A job running longer than this is stopped: its runner is removed (GitHub marks the job failed). 0 = off (GitHub's own job timeout applies). Checked every 30s. {profile: may only lower root value} {reload: applied live}",
+                  "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lifetime": {
+                  "default": "6h",
+                  "description": "Hard cap on a runner's life from its creation, busy or not. Was runner.maxLifetime. {profile: may only lower root value} {reload: applied live}",
+                  "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "start": {
+                  "default": "0s",
+                  "description": "A runner whose image hasn't started its runner process this long after the runner was created (stuck image pull, registration or its dockerd) is replaced; GitHub then hands a waiting job to the replacement. 0 = off. Checked every 30s. {profile: may only lower root value} {reload: applied live}",
+                  "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "stop": {
+                  "default": "30s",
+                  "description": "How long one removal attempt may take (stop, then kill); a failed attempt is retried and the runner keeps its slot. Sticky runners get at least 10m (their state is saved first). {profile: may only lower root value} {reload: applied live}",
+                  "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "runnerGroup": {
+          "default": "default",
+          "description": "Runner group the scale set belongs to (controls which repos may use it). {profile: free override} {reload: restarts this profile's session}",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token": {
+          "description": "Personal access token alternative to the GitHub App (not recommended). Prefer env RUNBOX_TOKEN over the CLI. {profile: free override} {reload: restarts this profile's session}",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "GitHub org (or repo/enterprise) URL the scale set is registered at, e.g. https://github.com/bigbadbyte. {profile: free override} {reload: restarts this profile's session}",
+          "examples": [
+            "https://github.com/bigbadbyte"
+          ],
+          "format": "uri",
+          "pattern": "^https?://",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "volumes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/profileExtraVolume"
+          },
+          "description": "Named mounts. shared, repo and workflow are predefined, managed volumes; any other name is an extra volume: a host path (hostPath) or a cloned volume (source.clone). Profiles inherit every volume and may override single fields or add volumes. CLI: --volumes.<name>.<field>, env: RUNBOX_VOLUMES_<NAME>_<FIELD>. {profile: free override} {reload: graceful daemon restart}",
+          "properties": {
+            "repo": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/profileVolume"
+                }
+              ],
+              "description": "Managed: <hostPath>/<owner>/<repo>, attached per job when it starts (default /mnt/repo, $RUNNER_REPO_DIR).",
+              "properties": {
+                "mountPath": {
+                  "default": "/mnt/repo"
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "shared": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/profileVolume"
+                }
+              ],
+              "description": "Managed: one directory mounted into every runner of the profile (default /mnt/shared, $RUNNER_SHARED_DIR).",
+              "properties": {
+                "mountPath": {
+                  "default": "/mnt/shared"
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "workflow": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/profileVolume"
+                }
+              ],
+              "description": "Managed: <hostPath>/<owner>/<repo>/<workflow file>, attached per job (default /mnt/workflow, $RUNNER_WORKFLOW_DIR).",
+              "properties": {
+                "mountPath": {
+                  "default": "/mnt/workflow"
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]{0,31}$"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "profileExtraVolume": {
+      "additionalProperties": false,
+      "description": "Extra volume: a host path (dir, file, socket, device) bind-mounted as-is at container start (default mode rx), or with source.clone a per-runner copy-on-write clone (no hostPath; mountPath required; default mode rwx; nosuid,nodev unless flags lift them).",
+      "if": {
+        "properties": {
+          "hostPath": {
+            "minLength": 1
+          }
+        },
+        "required": [
+          "hostPath"
+        ]
+      },
+      "properties": {
+        "flags": {
+          "description": "Extra mount flags in the runner. Restricting (ro, noexec, nosuid, nodev): always allowed. Loosening (suid, dev): lift the nosuid,nodev default of managed and cloned volumes, need unsafe: true.",
+          "items": {
+            "enum": [
+              "dev",
+              "nodev",
+              "noexec",
+              "nosuid",
+              "ro",
+              "suid"
+            ],
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hostPath": {
+          "description": "Host path. Empty disables the volume.",
+          "pattern": "^(/.*)?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxSize": {
+          "description": "Cloned volume only: per-runner limit, base + its own growth (quota on the clone). Empty = unlimited. E.g. 80GiB.",
+          "pattern": "^([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "default": "rx",
+          "description": "Access: r, w, x letters or one octal digit (rwx/7, rx/5, r/4). Without w the mount is read-only, without x noexec. Read is required.",
+          "pattern": "^([0-7]|[-rwx]{1,3})$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mountPath": {
+          "description": "Path inside the runner.",
+          "pattern": "^/.+",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "additionalProperties": false,
+          "description": "Where the volume's data comes from: exactly one type. Unset: the directory hostPath. clone: every runner gets a writable copy-on-write clone of a shared base at mountPath; selected finished jobs refresh the base (rfc GHA-032). Nothing is specific to what the volume holds: mountPath /var/lib/docker makes it Docker's state.",
+          "properties": {
+            "clone": {
+              "additionalProperties": false,
+              "properties": {
+                "backend": {
+                  "default": "btrfs",
+                  "description": "Copy-on-write provider. btrfs: btrfs subvolume snapshots; growth quota as a qgroup limit (simple quotas, enabled automatically); zfs: zfs datasets and clones; refquota; needs zfs allow delegation to the daemon user. uri must be on that backend's file system (or use image).",
+                  "enum": [
+                    "btrfs",
+                    "zfs"
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "image": {
+                  "additionalProperties": false,
+                  "description": "Daemon-managed btrfs image for hosts without a spare disk: at start (as root) the daemon creates a sparse image file, formats it btrfs and loop-mounts it at uri (direct I/O, discard=async so deleted clones free space in the file). Slower than a real disk; backend btrfs only. Off unless size is set.",
+                  "properties": {
+                    "file": {
+                      "description": "Image file. Default: <uri>.img. Must not be inside uri.",
+                      "pattern": "^/.+",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "preallocate": {
+                      "default": false,
+                      "description": "Reserve the whole size on disk up front (fallocate) instead of a sparse file. Recommended in production: the image can then never grow into the host file system.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "size": {
+                      "description": "File system size, e.g. 200GiB (>= 1GiB, at least twice source.clone.maxSize). The file is sparse: it takes only what is written. Raising it grows the mounted image on config reload, without a restart; shrinking is refused. E.g. 80GiB.",
+                      "pattern": "^([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)?$",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "maxSize": {
+                  "description": "A base never exceeds this: a larger prepared clone is not promoted (logged, counted). Smaller than the volume's maxSize. Empty = unlimited. E.g. 80GiB.",
+                  "pattern": "^([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)?$",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "refresh": {
+                  "additionalProperties": false,
+                  "description": "Which finished jobs may become the next base. A matching, finished runner's clone is prepared and staged as latest; latest replaces active no sooner than interval. Without when the base is never refreshed.",
+                  "properties": {
+                    "interval": {
+                      "default": "10m0s",
+                      "description": "New data becomes visible no sooner than this (>= 1m).",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "prepare": {
+                      "description": "Applied in order to the finished clone before it is staged.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "delete": {
+                            "description": "files: path patterns (relative to the volume) removed before promotion.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "gid": {
+                            "description": "owner: numeric group id every matching path gets.",
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "paths": {
+                            "description": "owner: only paths matching these patterns (anchored, relative to the volume); empty = everything.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "type": {
+                            "default": "files",
+                            "description": "Step type. files: delete paths matching the `delete` patterns (relative to the volume); owner: chown (no symlink following) to uid:gid, all paths or those matching `paths`: no root-owned leftovers of a container job in the base.",
+                            "enum": [
+                              "files",
+                              "owner"
+                            ],
+                            "type": "string"
+                          },
+                          "uid": {
+                            "description": "owner: numeric user id every matching path gets.",
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "when": {
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "All set fields must match; rules are ORed. Facts come from the CI driver only, never from the job. Patterns are anchored regexps. refs/protectedRef cost one API lookup per finished job that the other fields matched; a failed lookup never promotes.",
+                        "properties": {
+                          "events": {
+                            "description": "Triggering events (push, schedule, ...). A fork PR is never push.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "fork": {
+                            "description": "false: only runs whose head is in the same repository (pull requests from branches of the repo, never from forks); true: only fork runs. Read from the GitHub REST API at job end (App: Actions: Read); an unknown head repository counts as a fork. Unset: rules with refs/protectedRef never match a fork run.",
+                            "type": "boolean"
+                          },
+                          "protectedRef": {
+                            "description": "true: the run's branch is protected (GitHub REST API at job end; GitHub App: Actions: Read and Contents: Read). Fork and PR runs never match.",
+                            "type": "boolean"
+                          },
+                          "refs": {
+                            "description": "Git ref patterns, e.g. refs/heads/main, refs/tags/v.+. Read from the GitHub REST API at job end (GitHub App: Actions: Read). Fork and PR runs never match.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "repo": {
+                            "description": "owner/repo pattern.",
+                            "type": "string"
+                          },
+                          "result": {
+                            "description": "Job result, e.g. succeeded.",
+                            "type": "string"
+                          },
+                          "workflows": {
+                            "description": "Workflow file patterns (e.g. build\\.ya?ml).",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "space": {
+                  "additionalProperties": false,
+                  "description": "Free-space levels for every file system the volume can fill: the pool's, and for a sparse image also the host file system holding it. Each a size (5GiB) or a percentage of that file system (20%); all counted on top of slack.",
+                  "properties": {
+                    "reserve": {
+                      "description": "Below it no clone is made and nothing is promoted; profiles mounting the volume start no runner (jobs stay queued, queue_length reason space); resumes above 1.5 x. Default min(5GiB, 20%).",
+                      "pattern": "^(([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)|([0-9]+(\\.[0-9]+)?\\s*%))?$",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "slack": {
+                      "description": "Never used by runbox: room to log in and repair a full host. Default 1GiB.",
+                      "pattern": "^(([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)|([0-9]+(\\.[0-9]+)?\\s*%))?$",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "warn": {
+                      "description": "Below it: alarm only (log line, runbox_volume_fs_below{level=warn}). Default 20%.",
+                      "pattern": "^(([0-9]+(\\.[0-9]+)?\\s*([KMGT]i?B?)?)|([0-9]+(\\.[0-9]+)?\\s*%))?$",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "uri": {
+                  "description": "Host directory ON the backend's filesystem (btrfs: any directory on a btrfs mount; zfs: the mountpoint of a dataset), holding the base slots (active, latest, previous) and the live clones. Without image, it must already be on that filesystem (runbox creates none); with image.size the daemon mounts a btrfs image here. Empty base at first. Volumes with the same uri share one base.",
+                  "pattern": "^/.+",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "uri"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "clone"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "unsafe": {
+          "default": false,
+          "description": "Required to mount host paths that break isolation (docker/containerd sockets, /, /proc, /sys, /dev, /etc, /var/lib/docker, ...) and for loosening flags (suid, dev).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "mountPath"
+        ]
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "profileVolume": {
+      "additionalProperties": false,
+      "description": "Managed volume (directory owned by uid 1001). Default mode rwx; nosuid,nodev always.",
+      "properties": {
+        "flags": {
+          "description": "Extra mount flags in the runner. Restricting (ro, noexec, nosuid, nodev): always allowed. Loosening (suid, dev): lift the nosuid,nodev default of managed and cloned volumes, need unsafe: true.",
+          "items": {
+            "enum": [
+              "dev",
+              "nodev",
+              "noexec",
+              "nosuid",
+              "ro",
+              "suid"
+            ],
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hostPath": {
+          "description": "Host path. Empty disables the volume.",
+          "pattern": "^(/.*)?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "default": "rwx",
+          "description": "Access: r, w, x letters or one octal digit (rwx/7, rx/5, r/4). Without w the mount is read-only, without x noexec. Read is required.",
+          "pattern": "^([0-7]|[-rwx]{1,3})$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mountPath": {
+          "description": "Path inside the runner.",
+          "pattern": "^/.+",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "volume": {
+      "additionalProperties": false,
+      "description": "Managed volume (directory owned by uid 1001). Default mode rwx; nosuid,nodev always.",
+      "properties": {
+        "flags": {
+          "description": "Extra mount flags in the runner. Restricting (ro, noexec, nosuid, nodev): always allowed. Loosening (suid, dev): lift the nosuid,nodev default of managed and cloned volumes, need unsafe: true.",
+          "items": {
+            "enum": [
+              "dev",
+              "nodev",
+              "noexec",
+              "nosuid",
+              "ro",
+              "suid"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hostPath": {
+          "description": "Host path. Empty disables the volume.",
+          "pattern": "^(/.*)?$",
+          "type": "string"
+        },
+        "mode": {
+          "default": "rwx",
+          "description": "Access: r, w, x letters or one octal digit (rwx/7, rx/5, r/4). Without w the mount is read-only, without x noexec. Read is required.",
+          "pattern": "^([0-7]|[-rwx]{1,3})$",
+          "type": "string"
+        },
+        "mountPath": {
+          "description": "Path inside the runner.",
+          "pattern": "^/.+",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/bigbadbyte/runbox/config.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Config file for runbox (formerly gha-scaleset; GitHub Actions runner scale sets on Docker + Sysbox). Every key can also be set with --<dotted.key> on the CLI or RUNBOX_<KEY> in the environment (precedence: defaults < file < env < flags). url and either app.* or token are required, but may come from flags/env.",
+  "properties": {
+    "app": {
+      "additionalProperties": false,
+      "description": "GitHub App credentials (recommended). Set all three, or use token instead.",
+      "properties": {
+        "clientID": {
+          "description": "GitHub App Client ID (Iv...) or numeric App ID. App needs Organization > Self-hosted runners: Read & write. {profile: free override} {reload: restarts this profile's session}",
+          "type": "string"
+        },
+        "installationID": {
+          "description": "GitHub App installation ID (number in the installation settings URL). {profile: free override} {reload: restarts this profile's session}",
+          "type": "integer"
+        },
+        "privateKey": {
+          "description": "GitHub App private key inline (PEM text), instead of app.privateKeyFile; set exactly one. Prefer the file or env RUNBOX_APP_PRIVATEKEY: inline keys end up in config backups, and on the CLI in the process list. Never printed by -print-config. {profile: free override} {reload: restarts this profile's session}",
+          "type": "string"
+        },
+        "privateKeyFile": {
+          "description": "Path to the GitHub App private key (PEM). Keep it root:root 0600. {profile: free override} {reload: restarts this profile's session}",
+          "pattern": "^(/.*)?$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "aux": {
+      "additionalProperties": {
+        "$ref": "#/$defs/profile"
+      },
+      "description": "Extra GitHub connections served by the same daemon (other orgs/repos/Apps/clients). Each entry is a profile: one scale set + listener, with its values overriding the root for that profile only. The root is the \"default\" profile (\"root\" in metrics; both names are reserved) and is active only when it has a url. CLI: --aux.<profile>.<key>, env: RUNBOX_AUX_<PROFILE>_<KEY>. Global keys (root only): see runbox -h, e.g. logLevel, metrics.*, runner.runtime, runner.network, registryCache.*, dns.*. Root values are absolute limits: a profile may only lower maxRunners, runner.resources.max.*, runner.maxLifetime/idleTimeout and only raise minRunners; all profiles together never exceed the root maxRunners, and the sum of profile minRunners must fit within it. Profiles of different GitHub owners must not share volumes.shared.hostPath.",
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "default",
+            "root"
+          ]
+        },
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+      },
+      "type": "object"
+    },
+    "dns": {
+      "additionalProperties": false,
+      "description": "",
+      "properties": {
+        "attempts": {
+          "default": 3,
+          "description": "Upstream attempts per query, rotating across the servers (SERVFAIL, REFUSED and timeouts move on; never a partial answer). {global: root only} {reload: graceful daemon restart}",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "cache": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "maxEntries": {
+              "default": 50000,
+              "description": "Cache size (entries, all runner configs together; LRU). {global: root only} {reload: graceful daemon restart}",
+              "minimum": 100,
+              "type": "integer"
+            },
+            "maxTTL": {
+              "default": "1h",
+              "description": "Answers are cached at most this long. {global: root only} {reload: graceful daemon restart}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            },
+            "minTTL": {
+              "default": "0s",
+              "description": "Answers are cached at least this long (raises short TTLs). {global: root only} {reload: graceful daemon restart}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            },
+            "negativeTTL": {
+              "default": "5m",
+              "description": "NXDOMAIN/NODATA are cached for the zone's SOA minimum, at most this long. {global: root only} {reload: graceful daemon restart}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            },
+            "serveStale": {
+              "default": "1h",
+              "description": "While every upstream fails, answer from entries expired less than this long ago (TTL 30s). 0 = never. {global: root only} {reload: graceful daemon restart}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "checkInterval": {
+          "default": "2m",
+          "description": "How often the daemon checks that the firewall still lets runners reach the forwarder (another daemon on the same runner network may rewrite the chain; rfc GHA-015). A missing rule logs a warning and sets runbox_dns_firewall_ok 0. {global: root only} {reload: graceful daemon restart}",
+          "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+          "type": "string"
+        },
+        "control": {
+          "default": "/run/runbox-dns/control.sock",
+          "description": "Unix socket between daemon and forwarder (runner registration, stats). Never exposed to runners. {global: root only} {reload: graceful daemon restart}",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Run the runner DNS forwarder (runbox dns, own service runbox-dns): caching, retrying, IPv6-aware resolver on the runner bridge (rfc GHA-018). Runners use it by default (runner.dns.use). {global: root only} {reload: graceful daemon restart}",
+          "type": "boolean"
+        },
+        "listen": {
+          "default": "auto",
+          "description": "Address the forwarder listens on (UDP+TCP) and runners use. auto (default; auto:<port> for another port than 53): the runner network's gateway IP, detected by the daemon and announced to the forwarder (rfc GHA-020). An explicit ip:port must be that IP (checked at start). Opened in the runner firewall. {global: root only} {reload: graceful daemon restart}",
+          "type": "string"
+        },
+        "timeout": {
+          "default": "1s",
+          "description": "Timeout of one upstream attempt. {global: root only} {reload: graceful daemon restart}",
+          "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+          "type": "string"
+        },
+        "upstreams": {
+          "default": [
+            "host"
+          ],
+          "description": "Servers the forwarder asks: \"host\" (what the host uses: systemd-resolved's uplinks, else /etc/resolv.conf, re-read when it changes) and/or IPv4 addresses[:port]. Same for every runner config. {global: root only} {reload: graceful daemon restart}",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "driver": {
+      "default": "github",
+      "description": "CI system this profile connects to. Each driver needs a matching runner image (contract label io.github.bigbadbyte.runbox.contract). {profile: free override} {reload: restarts this profile's session}",
+      "enum": [
+        "github"
+      ],
+      "type": "string"
+    },
+    "host": {
+      "additionalProperties": false,
+      "description": "",
+      "properties": {
+        "capacity": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "cpus": {
+              "default": 0,
+              "description": "CPUs the server has for runner mins (cores). 0 = detected (online CPUs). {global: root only} {reload: graceful daemon restart}",
+              "minimum": 0,
+              "type": "number"
+            },
+            "diskMB": {
+              "default": 0,
+              "description": "Disk in MiB for runner disks. 0 = detected (free space of the runner disk's filesystem at start). {global: root only} {reload: graceful daemon restart}",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "memoryMB": {
+              "default": 0,
+              "description": "Memory the server has in MiB. 0 = detected (MemTotal). {global: root only} {reload: graceful daemon restart}",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "reserve": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "cpus": {
+              "default": 0,
+              "description": "CPUs never booked for runners (OS, other services on the host). {global: root only} {reload: graceful daemon restart}",
+              "minimum": 0,
+              "type": "number"
+            },
+            "diskMB": {
+              "default": 0,
+              "description": "Disk in MiB never booked for runners. {global: root only} {reload: graceful daemon restart}",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "memoryMB": {
+              "default": 0,
+              "description": "Memory in MiB never booked for runners. {global: root only} {reload: graceful daemon restart}",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "labels": {
+      "default": [
+        "self-hosted",
+        "linux",
+        "x64"
+      ],
+      "description": "Extra labels announced to GitHub besides the name. A job is routed here when ALL its runs-on labels are in this set (case-insensitive). Changing labels recreates the scale set on restart (only when it has no runners). CLI: comma-separated; empty string clears. {profile: free override} {reload: restarts this profile's session}",
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "limits": {
+      "additionalProperties": false,
+      "description": "",
+      "properties": {
+        "cpus": {
+          "default": 0,
+          "description": "Total CPUs all runners may use together (root: server-wide slice runbox-runners.slice; profile: its own sub-slice, may only lower the root's). 0 = no cap. {profile: may only lower root value} {reload: graceful daemon restart}",
+          "minimum": 0,
+          "type": "number"
+        },
+        "memoryMB": {
+          "default": 0,
+          "description": "Total memory in MB all runners may use together (root: server-wide; profile: its own, may only lower). 0 = no cap. {profile: may only lower root value} {reload: graceful daemon restart}",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "logFormat": {
+      "default": "text",
+      "description": "Log format. {global: root only} {reload: graceful daemon restart}",
+      "enum": [
+        "text",
+        "json"
+      ],
+      "type": "string"
+    },
+    "logLevel": {
+      "default": "info",
+      "description": "Log level. {global: root only} {reload: applied live}",
+      "enum": [
+        "debug",
+        "info",
+        "warn",
+        "error"
+      ],
+      "type": "string"
+    },
+    "maxRunners": {
+      "default": 4,
+      "description": "Maximum concurrent runner containers. At the root this is the server-wide cap: all profiles together never run more than this. An aux profile may lower its own maxRunners but not exceed the root's. {profile: may only lower root value} {reload: restarts this profile's session}",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "metrics": {
+      "additionalProperties": false,
+      "description": "",
+      "properties": {
+        "exemplars": {
+          "default": true,
+          "description": "Attach an exemplar {workflow_run_id, runner, event} to every observation of the job histograms (runbox_job_*, job_container_*, job_duration/queue, runner_startup/prep): which run is behind a bucket, no extra series. Served in the OpenMetrics format when the scraper asks for it (Prometheus stores them with --enable-feature=exemplar-storage, others ignore them). false: plain text format only, as before 0.10.0. Note: OpenMetrics writes le=\"16.0\" where text has le=\"16\"; Prometheus stores what it gets, so its _bucket series start anew once (histogram_quantile / sum by (le) unaffected). {global: root only} {reload: graceful daemon restart}",
+          "type": "boolean"
+        },
+        "legacyNames": {
+          "default": true,
+          "description": "Also serve every metric under its name before 1.0.0 (runbox_* next to runbox_*), so dashboards, alerts and recording rules keep working while they are moved over. Doubles the scrape size. Default true through 1.x; removed in 2.0.0 (rfc RBX-001). {global: root only} {reload: graceful daemon restart}",
+          "type": "boolean"
+        },
+        "listen": {
+          "description": "Address for the Prometheus endpoint (/metrics, plus /healthz and /readyz), e.g. 127.0.0.1:9464. Empty disables. Binding a public address exposes runner/job counts per profile; prefer localhost or a firewalled port. {global: root only} {reload: graceful daemon restart}",
+          "type": "string"
+        },
+        "nativeHistograms": {
+          "default": false,
+          "description": "Also expose every histogram as a Prometheus native histogram (sparse buckets, ~9% wide), in the protobuf format only. The classic _bucket/_sum/_count series stay as they are, so text scrapers (vmagent, Vector, curl) see no change. Prometheus 3.8+: scrape_native_histograms: true in the scrape config (2.40-3.7: --enable-feature=native-histograms); keep the classic series with always_scrape_classic_histograms: true. {global: root only} {reload: graceful daemon restart}",
+          "type": "boolean"
+        },
+        "perRun": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "description": "Also export the per-job histograms per workflow run: runbox_run_job_* (and run_job_container_*) with workflow_run_id and event labels, next to the unchanged runbox_job_* ones. High cardinality: ~85 series per job (~2 KiB daemon memory, ~18 KiB of /metrics); Prometheus keeps scraped series for its own retention regardless of metrics.perRun.ttl. Off by default (rfc GHA-013). {global: root only} {reload: graceful daemon restart}",
+              "type": "boolean"
+            },
+            "maxRuns": {
+              "default": 2000,
+              "description": "Safety cap on workflow runs kept in the per-run histograms; the oldest (by last finished job) are dropped first, with a log line. {global: root only} {reload: graceful daemon restart}",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "ttl": {
+              "default": "24h",
+              "description": "How long a job's per-run series stay exported after the job ended (daemon memory and scrape size only). Kept across daemon restarts. {global: root only} {reload: graceful daemon restart}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "runLabels": {
+          "default": false,
+          "description": "Add workflow_run_id, job_id and event to every runbox_runner_* and runner_container_* series, so no join with runbox_runner_job_info is needed. No extra series in the daemon (a runner runs one job), but it changes the label set of all runner series (recording rules and dashboards matching exact label sets) and an idle runner's series restart when it picks up its job (rfc GHA-013). {global: root only} {reload: graceful daemon restart}",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "minRunners": {
+      "default": 0,
+      "description": "Idle runners kept warm. Target = min(maxRunners, minRunners + assigned jobs). At the root this is the floor for every profile: an aux profile may raise its own minRunners but not go below the root's. The sum of all active profiles' minRunners must fit within the root maxRunners. {profile: may only raise root value} {reload: applied live}",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "name": {
+      "default": "bbb-ci",
+      "description": "Scale set name. Unique within the runner group; always announced as a label. {profile: free override} {reload: restarts this profile's session}",
+      "maxLength": 45,
+      "minLength": 1,
+      "type": "string"
+    },
+    "network": {
+      "additionalProperties": false,
+      "description": "",
+      "properties": {
+        "allow": {
+          "description": "Private destinations runners may reach despite the firewall: <ip|cidr>[:<port>[/tcp|/udp]] (no port = all ports, default tcp). Hostnames not accepted. Everything else about the network (subnet, bridge IP, bridge, DNS) is detected. {global: root only} {reload: graceful daemon restart}",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "registryCache": {
+      "additionalProperties": false,
+      "description": "Registry cache (rfc GHA-006): caching pull-through for public and private images, one per host (root only). Runs as its own unprivileged service, runbox-registry-cache (runbox registry-cache); with storage.cap: hard on an ext4 image of exactly storage.limit. See examples/12-registry-cache.yaml.",
+      "properties": {
+        "control": {
+          "default": "/run/runbox-registry-cache/control.sock",
+          "description": "Unix socket between daemon and registry cache (runner registration). Never exposed to runners. {global: root only} {reload: graceful daemon restart}",
+          "pattern": "^(/.*)?$",
+          "type": "string"
+        },
+        "dir": {
+          "default": "/srv/runbox/registry-cache",
+          "description": "Cache directory (owned by the registry cache user). {global: root only} {reload: graceful daemon restart}",
+          "pattern": "^(/.*)?$",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Run pulls of runner.registries through the registry cache (runbox registry-cache, own service). Caches public and private images; a runner gets cached content only after the upstream registry accepted that runner's own credentials (rfc GHA-006). {global: root only} {reload: graceful daemon restart}",
+          "type": "boolean"
+        },
+        "eviction": {
+          "additionalProperties": false,
+          "description": "What the sweeper removes when the cache is above highWater.",
+          "properties": {
+            "exclude": {
+              "description": "Regexes on <registry>/<repository> never evicted, e.g. ^docker\\.io/library/(alpine|busybox)$. {global: root only} {reload: graceful daemon restart}",
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "highWater": {
+              "default": 90,
+              "description": "Sweep when the cache exceeds this percent of the limit. {global: root only} {reload: graceful daemon restart}",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "lowWater": {
+              "default": 80,
+              "description": "Sweep down to this percent of the limit. {global: root only} {reload: graceful daemon restart}",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxAge": {
+              "default": "720h",
+              "description": "ttl strategy: entries older than this are evicted. Any strategy: layers no cached image refers to are removed after this long unused. {global: root only} {reload: graceful daemon restart}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            },
+            "strategy": {
+              "default": "lru",
+              "description": "What to evict above highWater: lru (least recently used), oldest (first stored), ttl (only entries older than maxAge). {global: root only} {reload: graceful daemon restart}",
+              "enum": [
+                "lru",
+                "oldest",
+                "ttl"
+              ],
+              "type": "string"
+            },
+            "sweepInterval": {
+              "default": "5m",
+              "description": "How often the sweeper runs. {global: root only} {reload: graceful daemon restart}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "listen": {
+          "default": "auto",
+          "description": "Address the registry cache listens on and runners reach. auto (default; auto:<port> for another port than 5500): the runner network's gateway IP, detected by the daemon and announced to the cache (rfc GHA-020). An explicit ip:port must be that IP (checked at start). Opened in the runner firewall. {global: root only} {reload: graceful daemon restart}",
+          "type": "string"
+        },
+        "rules": {
+          "description": "Per-image rules (rfc GHA-010), first match wins. Override eviction.maxAge (or pin), staleOnError, staleMaxAge, upstreamTimeout, or disable caching, for matching images. eviction.exclude entries act as leading pin rules. CLI/env: the same list as JSON. {global: root only}",
+          "items": {
+            "additionalProperties": false,
+            "description": "Overrides for images whose \"<registry>/<repo>\" matches; unset keys keep the registryCache defaults.",
+            "properties": {
+              "cache": {
+                "description": "false: pass through, never stored (access checks still apply).",
+                "type": "boolean"
+              },
+              "eviction": {
+                "additionalProperties": false,
+                "description": "Per-image eviction: a TTL or a pin (not both).",
+                "properties": {
+                  "maxAge": {
+                    "description": "Evict this image this long after its last use (pull), e.g. 7d, 36h. Default: registryCache.eviction.maxAge.",
+                    "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+                    "type": "string"
+                  },
+                  "pin": {
+                    "description": "Never evict: no TTL, not when the cache is full. The hard cap still holds (new images pass through uncached when pinned data fills the cache).",
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "match": {
+                "description": "Go regexp on <registry>/<repo>, e.g. '^docker\\.io/library/(alpine|busybox)$' or '^ghcr\\.io/my-org/'.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "staleMaxAge": {
+                "description": "With staleOnError: only if the last successful upstream check is newer than this.",
+                "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+                "type": "string"
+              },
+              "staleOnError": {
+                "description": "Serve this image from cache while its registry is unreachable.",
+                "type": "boolean"
+              },
+              "upstreamTimeout": {
+                "description": "Timeout of the upstream manifest check for this image (1s..10m).",
+                "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "match"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "staleMaxAge": {
+          "default": "168h",
+          "description": "With staleOnError: serve a cached image only if its last successful upstream check is newer than this. {global: root only} {reload: graceful daemon restart}",
+          "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+          "type": "string"
+        },
+        "staleOnError": {
+          "default": true,
+          "description": "Keep jobs running while a registry is unreachable: serve cached images (public ones to any runner, private ones only to a runner that pulled them before). Never on 401/403/404. {global: root only} {reload: graceful daemon restart}",
+          "type": "boolean"
+        },
+        "storage": {
+          "additionalProperties": false,
+          "description": "Cache size bound.",
+          "properties": {
+            "cap": {
+              "default": "hard",
+              "description": "hard: the cache lives on an ext4 image of exactly the limit (storage.image, default <dir>.img), so it can never use more disk; it also never stores beyond the limit (full = images pass through uncached). soft: plain directory, the sweeper enforces the limit. {global: root only} {reload: graceful daemon restart}",
+              "enum": [
+                "hard",
+                "soft"
+              ],
+              "type": "string"
+            },
+            "image": {
+              "description": "With cap: hard, the ext4 image file holding the cache, loop-mounted at registryCache.dir on the host by runbox-registry-cache-storage.service (runbox registry-cache-storage, root) before the cache starts. Empty: <dir>.img. \"none\": plain directory (the limit is then only enforced by the cache itself, not by the filesystem). Grows online when the limit grows; shrinking is refused. {global: root only} {reload: graceful daemon restart}",
+              "pattern": "^(/.*)?$",
+              "type": "string"
+            },
+            "limit": {
+              "description": "Cache size limit, e.g. 50GiB, 512MiB; required with cap: hard (the disk image is exactly this size). Empty (cap: soft or image: none only): min(50 GiB, 30% of the filesystem, 50% of its free space at first start); the decision is logged. {global: root only} {reload: graceful daemon restart}",
+              "examples": [
+                "50GiB",
+                "512MiB"
+              ],
+              "pattern": "^([0-9]+(\\.[0-9]+)?\\s*(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB)?)?$",
+              "type": "string"
+            },
+            "preallocate": {
+              "default": false,
+              "description": "With the disk image (cap: hard): reserve the whole limit on disk up front (fallocate) instead of a sparse file. {global: root only} {reload: graceful daemon restart}",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "upstreamTimeout": {
+          "default": "30s",
+          "description": "Timeout for manifest requests to upstream registries (blob transfers: 30m). {global: root only} {reload: graceful daemon restart}",
+          "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "runner": {
+      "additionalProperties": false,
+      "description": "How each per-job runner container is created.",
+      "properties": {
+        "allowedRuntimes": {
+          "default": [
+            "sysbox-runc"
+          ],
+          "description": "Runtimes any profile may use (runner.runtime). Listing runc or host acknowledges that their runners are not isolated from the host like sysbox-runc runners (a job with root in the runner can deliberately escape); the daemon then logs a WARN per such profile (rfc GHA-017). {global: root only} {reload: graceful daemon restart}",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "dns": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "aaaa": {
+              "default": "onlyIfNoA",
+              "description": "IPv6 answers on the IPv4-only runner network: onlyIfNoA (AAAA only for names without an A record; a failed A lookup is SERVFAIL, never IPv6 alone), strip (never AAAA), pass (unchanged). HTTPS/SVCB ipv6hint follows (removed unless pass). {profile: free override} {reload: restarts this profile's session}",
+              "enum": [
+                "onlyIfNoA",
+                "strip",
+                "pass"
+              ],
+              "type": "string"
+            },
+            "fallback": {
+              "default": true,
+              "description": "With use: forwarder, also list the host's upstream servers after the forwarder: if the forwarder is down, runners resolve directly (as before) instead of not at all. {profile: free override} {reload: applied live}",
+              "type": "boolean"
+            },
+            "use": {
+              "default": "auto",
+              "description": "Which DNS this runner config's runners (and every container their jobs start) use: forwarder (needs dns.enabled), host (Docker's default: the host's resolvers, as before 0.14), or auto (forwarder where dns.enabled and the platform supports it, else host). A job can still pick its own (resolv.conf, --dns). {profile: free override} {reload: graceful daemon restart}",
+              "enum": [
+                "auto",
+                "forwarder",
+                "host"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "image": {
+          "default": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+          "description": "Runner container image. Must contain the actions runner, its own dockerd and the runbox-entrypoint (see image/). {profile: free override} {reload: applied live}",
+          "type": "string"
+        },
+        "imageAuth": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "password": {
+              "description": "Registry password or token for runner.image (GHCR: a token with read:packages). Prefer env RUNBOX_RUNNER_IMAGEAUTH_PASSWORD (aux: RUNBOX_AUX_<P>_RUNNER_IMAGEAUTH_PASSWORD) or passwordFile; set exactly one. Never printed by -print-config. {profile: free override} {reload: applied live}",
+              "type": "string"
+            },
+            "passwordFile": {
+              "description": "Path to the registry password/token for runner.image (root:root 0600; read by root, handed to the unprivileged daemon with user:). {profile: free override} {reload: applied live}",
+              "type": "string"
+            },
+            "username": {
+              "description": "Registry user for pulling runner.image when it is private (rfc GHA-028; GHCR: any non-empty name). Needs a password (runner.imageAuth.password, passwordFile or env). The daemon pulls the runner image itself; these credentials never reach a runner or a job. Empty: anonymous pull. {profile: free override} {reload: applied live}",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "namePrefix": {
+          "description": "Runner/container name prefix (default rbx-<name>-; aux profiles rbx-<profile>-; up to 0.23.0 gha-..., whose leftovers are still found). Used to find leftovers after restarts. {profile: free override} {reload: restarts this profile's session}",
+          "type": "string"
+        },
+        "network": {
+          "default": "runbox",
+          "description": "Docker network runners attach to. Adopted if it exists, else created (first free /24 in 10.213.0.0/16); the daemon firewalls it at start (internet + DNS only; exceptions: network.allow). {global: root only} {reload: graceful daemon restart}",
+          "type": "string"
+        },
+        "priority": {
+          "default": 0,
+          "description": "When several profiles wait for room, higher priority gets it first (ties: first come first served). While one waits, other profiles only start runners that leave it its room. {profile: free override} {reload: applied live}",
+          "type": "integer"
+        },
+        "registries": {
+          "description": "Registries whose pulls go through the registry cache (needs registryCache.enabled), e.g. docker.io,ghcr.io,quay.io. Others go direct. Image names decide the registry (busybox = docker.io). Empty/null: no registry cache for this profile. {profile: free override} {reload: restarts this profile's session}",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "registryMirror": {
+          "description": "Optional registry mirror for the runners' dockerd, e.g. http://10.213.0.1:5000. {profile: free override} {reload: graceful daemon restart}",
+          "pattern": "^(https?://.+)?$",
+          "type": "string"
+        },
+        "resources": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "advertise": {
+              "default": "max",
+              "description": "What this scale set tells GitHub it can take on every poll (rfc GHA-041). max: maxRunners, always (GitHub keeps assigning jobs to a full host; they wait for room here). admittable: the runners it has plus how many more of its min fit on the host now (as admission decides, waiting profiles' room excluded), so a full host stops being given jobs and GitHub sends them to other scale sets with the same labels. Needs a min; without one it is the same as max. {profile: free override} {reload: applied live}",
+              "enum": [
+                "max",
+                "admittable"
+              ],
+              "type": "string"
+            },
+            "max": {
+              "additionalProperties": false,
+              "description": "",
+              "properties": {
+                "cpus": {
+                  "default": 4,
+                  "description": "CPU limit per runner (cores, fractional allowed; CFS quota). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "diskMB": {
+                  "default": 0,
+                  "description": "Hard cap on each runner's own disk (its writable layer and its /var/lib/docker): an ext4 image of exactly this size, created at runner start and removed with it. 0 = no cap (shares the host disk). {profile: may only lower root value} {reload: restarts this profile's session}",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ioReadIOPS": {
+                  "default": 0,
+                  "description": "Per-runner read operations per second limit (cgroup io.max riops). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ioReadMBps": {
+                  "default": 0,
+                  "description": "Per-runner read bandwidth limit in MB/s on the disk holding its data (cgroup io.max). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ioWriteIOPS": {
+                  "default": 0,
+                  "description": "Per-runner write operations per second limit (cgroup io.max wiops). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ioWriteMBps": {
+                  "default": 0,
+                  "description": "Per-runner write bandwidth limit in MB/s (cgroup io.max). 0 = unlimited. {profile: may only lower root value} {reload: applied live}",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "memoryMB": {
+                  "default": 10240,
+                  "description": "Memory limit per runner in MiB (memory.max, no extra swap). {profile: may only lower root value} {reload: applied live}",
+                  "minimum": 512,
+                  "type": "integer"
+                },
+                "pids": {
+                  "default": 16384,
+                  "description": "Max processes per runner container. {profile: may only lower root value} {reload: applied live}",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "min": {
+              "additionalProperties": false,
+              "description": "",
+              "properties": {
+                "cpus": {
+                  "default": 0,
+                  "description": "Guaranteed CPUs per runner: booked against host.capacity - host.reserve before a runner starts (no room = the job stays queued at GitHub), and the runner's CPU share under contention (cpu.weight; also its io.weight). Idle CPU stays usable by anyone. 0 = no guarantee, not booked. {profile: free override} {reload: graceful daemon restart}",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "diskMB": {
+                  "default": 0,
+                  "description": "Guaranteed disk per runner in MiB, booked against the host's free disk. Needs max.diskMB (the cap) >= it. 0 = no guarantee. {profile: free override} {reload: graceful daemon restart}",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "memoryMB": {
+                  "default": 0,
+                  "description": "Guaranteed memory per runner in MiB: booked like min.cpus (plus a check of MemAvailable) and protected from reclaim (memory.low; runners then run in runbox-runners.slice). <= max.memoryMB. 0 = no guarantee. {profile: free override} {reload: graceful daemon restart}",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "runtime": {
+          "default": "sysbox-runc",
+          "description": "Runtime runners run under (rfc GHA-017). sysbox-runc (default): unprivileged container with its own dockerd and a user namespace. runc: confined container without a user namespace (nested namespaces such as bwrap work; no host devices, read-only /sys). host: process tree on the host in a copy-on-write sandbox, as a systemd service (with user:, the root parent starts and stops them for the daemon). runc and host protect the host from accidents, not from a job escaping on purpose: trusted jobs only. Per profile; must be listed in the root runner.allowedRuntimes. See -h \"Runtimes\". {profile: free override} {reload: restarts this profile's session}",
+          "enum": [
+            "host",
+            "runc",
+            "sysbox-runc"
+          ],
+          "type": "string"
+        },
+        "sandbox": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "host": {
+              "additionalProperties": false,
+              "description": "",
+              "properties": {
+                "dir": {
+                  "default": "/var/lib/runbox-host-runners",
+                  "description": "runtime host: where runner roots and the unpacked runner images live (an image takes ~2 GiB, one dir per runner). Must be an absolute path the daemon owns; not under /tmp, /proc, /sys, /dev, /run. {global: root only} {reload: graceful daemon restart}",
+                  "type": "string"
+                },
+                "runMB": {
+                  "default": 0,
+                  "description": "runtime host: size of the runner's /run (tmpfs) in MiB; 0 = unbounded. {global: root only} {reload: graceful daemon restart}",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "userns": {
+                  "default": false,
+                  "description": "runtime host: runners run in a user namespace (rfc GHA-026 §5). Root in the runner is an unprivileged uid on the host, so a deliberate escape is stopped; dockerd, nested and privileged containers, apt and bwrap still work. Needs Linux >= 5.11 and the line runbox-host-runners:1879048192:4194304 (or the 0.2x gha-host-runners one) in /etc/subuid and /etc/subgid (deploy/install.sh adds it; preflight checks it): 64 ranges of 65536 ids, one per running runner, so other tools never hand them out. Give such a profile its own labels: a job asking only for self-hosted may land on any profile. {global: root only} {reload: graceful daemon restart}",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "readOnly": {
+              "description": "Paths inside the runner made read-only (absolute, e.g. /etc/ssl,/usr/local/share/ca-certificates): jobs can't change them, even as root in the runner. {profile: free override} {reload: applied live}",
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "shmMB": {
+              "default": 0,
+              "description": "Size of the runner's /dev/shm in MiB. 0 = the runtime's default (Docker: 64 MiB; host: unbounded). {profile: free override} {reload: applied live}",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tmpMB": {
+              "default": 0,
+              "description": "Size of the runner's /tmp (a tmpfs) in MiB; it counts against the runner's memory. 0 = the runtime's default (containers: /tmp on their disk; host: unbounded tmpfs). {profile: free override} {reload: applied live}",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tmpNoexec": {
+              "default": false,
+              "description": "Mount /tmp noexec (needs tmpMB > 0 on container runtimes). Some build tools run binaries from /tmp. {profile: free override} {reload: applied live}",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "sticky": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "description": "Keep this profile's runner state from job to job: root filesystem (installed packages), its Docker images/volumes and work dir (rfc GHA-026). Give the profile its own labels so only the repo/workflow it is meant for lands on it, and maxRunners: 1 (one state). Jobs then share state like volumes.shared: trusted workloads only. Reset: runbox -sticky-reset -profile <p>; also automatic when the runner image changes or a runner hit a timeout or failed to start. {profile: free override} {reload: applied live}",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "timeouts": {
+          "additionalProperties": false,
+          "description": "",
+          "properties": {
+            "admission": {
+              "default": "0s",
+              "description": "A runner waiting longer than this for room (its runner.resources.min) logs a warning and counts in runbox_admission_overdue_total; it keeps waiting (nothing is evicted). 0 = never warn. Was runner.resources.maxWait. {profile: free override} {reload: applied live}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            },
+            "idle": {
+              "default": "30m",
+              "description": "Runners that never get a job are recycled after this long (above minRunners). Was runner.idleTimeout. {profile: may only lower root value} {reload: applied live}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            },
+            "job": {
+              "default": "0s",
+              "description": "A job running longer than this is stopped: its runner is removed (GitHub marks the job failed). 0 = off (GitHub's own job timeout applies). Checked every 30s. {profile: may only lower root value} {reload: applied live}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            },
+            "lifetime": {
+              "default": "6h",
+              "description": "Hard cap on a runner's life from its creation, busy or not. Was runner.maxLifetime. {profile: may only lower root value} {reload: applied live}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            },
+            "start": {
+              "default": "0s",
+              "description": "A runner whose image hasn't started its runner process this long after the runner was created (stuck image pull, registration or its dockerd) is replaced; GitHub then hands a waiting job to the replacement. 0 = off. Checked every 30s. {profile: may only lower root value} {reload: applied live}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            },
+            "stop": {
+              "default": "30s",
+              "description": "How long one removal attempt may take (stop, then kill); a failed attempt is retried and the runner keeps its slot. Sticky runners get at least 10m (their state is saved first). {profile: may only lower root value} {reload: applied live}",
+              "pattern": "^(([0-9]+(\\.[0-9]+)?d)([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))*|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)$",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "runnerGroup": {
+      "default": "default",
+      "description": "Runner group the scale set belongs to (controls which repos may use it). {profile: free override} {reload: restarts this profile's session}",
+      "type": "string"
+    },
+    "token": {
+      "description": "Personal access token alternative to the GitHub App (not recommended). Prefer env RUNBOX_TOKEN over the CLI. {profile: free override} {reload: restarts this profile's session}",
+      "type": "string"
+    },
+    "url": {
+      "description": "GitHub org (or repo/enterprise) URL the scale set is registered at, e.g. https://github.com/bigbadbyte. {profile: free override} {reload: restarts this profile's session}",
+      "examples": [
+        "https://github.com/bigbadbyte"
+      ],
+      "format": "uri",
+      "pattern": "^https?://",
+      "type": "string"
+    },
+    "user": {
+      "description": "After the root setup phase (network, firewall, directories, disk images, slices), run as this user, keeping only the capabilities per-job volumes need (none without them). The user needs Docker access (docker group). \"\" = stay root. {global: root only} {reload: graceful daemon restart}",
+      "type": "string"
+    },
+    "volumes": {
+      "additionalProperties": {
+        "$ref": "#/$defs/extraVolume"
+      },
+      "description": "Named mounts. shared, repo and workflow are predefined, managed volumes; any other name is an extra volume: a host path (hostPath) or a cloned volume (source.clone). Profiles inherit every volume and may override single fields or add volumes. CLI: --volumes.<name>.<field>, env: RUNBOX_VOLUMES_<NAME>_<FIELD>. {profile: free override} {reload: graceful daemon restart}",
+      "properties": {
+        "repo": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/volume"
+            }
+          ],
+          "description": "Managed: <hostPath>/<owner>/<repo>, attached per job when it starts (default /mnt/repo, $RUNNER_REPO_DIR).",
+          "properties": {
+            "mountPath": {
+              "default": "/mnt/repo"
+            }
+          }
+        },
+        "shared": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/volume"
+            }
+          ],
+          "description": "Managed: one directory mounted into every runner of the profile (default /mnt/shared, $RUNNER_SHARED_DIR).",
+          "properties": {
+            "mountPath": {
+              "default": "/mnt/shared"
+            }
+          }
+        },
+        "workflow": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/volume"
+            }
+          ],
+          "description": "Managed: <hostPath>/<owner>/<repo>/<workflow file>, attached per job (default /mnt/workflow, $RUNNER_WORKFLOW_DIR).",
+          "properties": {
+            "mountPath": {
+              "default": "/mnt/workflow"
+            }
+          }
+        }
+      },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+      },
+      "type": "object"
+    }
+  },
+  "title": "runbox configuration",
+  "type": "object"
+}

@@ -1,0 +1,184 @@
+---
+id: GHA-009
+title: Root setup phase then run as a configured user - disk-image caps, auto-detected firewall, resource limits
+state: DONE
+owner: "dit-darius"
+priority: medium
+depends: [GHA-007]
+created: 2026-11-06
+found-in: design discussion after 0.3.x (hard caps, non-root daemon, firewall portability, limits)
+---
+
+# GHA-009 — Root setup, then drop to `user:`
+
+## Context
+
+- The daemon runs as root for its whole life. It needs root only for setup
+  (network/firewall, directories, ownership, disk images) and for one
+  ongoing operation: attaching per-job volumes into running runners
+  (`open_tree`/`move_mount`, needs mount capabilities).
+- Hard disk caps exist only as an optional gateway helper script
+  (`gateway-storage.sh`), not enabled on bbb-invoices.
+- Resource limits exist per runner (`runner.cpus`, `memoryMB`, `pidsLimit`,
+  lifetime) and per profile (same, lower-only; `maxRunners`); missing: disk
+  per runner, disk I/O, total CPU/memory per profile or globally.
+- The firewall (`deploy/setup-network.sh`) works on bbb-invoices but has
+  hardcoded parts: network name/subnet/gateway/bridge via unit env only, a
+  fixed list of blocked ranges with no allow-list, DNS read only from
+  systemd-resolved's file.
+
+## Goal
+
+1. The daemon does privileged setup as root, then runs as a configured
+   unprivileged `user:` keeping only the capabilities it needs.
+2. True hard caps via disk images for the gateway cache, volumes and each
+   runner's own disk.
+3. Firewall works on any Linux Docker host **without network config**:
+   everything detected, with optional overrides.
+4. Resource limits at every level: runner, profile, global.
+
+## Design
+
+### 1. Phases
+
+- **Root phase** (start): create/mount disk images, network + firewall,
+  directories and ownership, cgroup slices.
+- **Drop** to `user:` (root-only config key, default: stay root for
+  back-compat) via setresuid/setresgid after setting
+  `PR_SET_KEEPCAPS`; retain only `CAP_SYS_ADMIN` + what per-job volume
+  attaches need (determined by a spike, see Validation), none if no per-job
+  volumes are configured. Docker socket access via the `docker` group.
+- Gateway keeps its own user (`gha-gateway`); the daemon can start it as a
+  child after the root phase or leave it to `gha-gateway.service`.
+
+### 2. Disk images (true hard caps)
+
+Generic helper used for: `gateway.storage.image`, `volumes.<name>.image`,
+and `runner.diskMB` (each runner's writable layer + its own
+`/var/lib/docker` on an ext4 image of exactly that size, created at runner
+start, removed with the runner; sparse unless `preallocate`). Grow online,
+refuse shrink, `nodev,nosuid` (+ `noexec` per mode), logged decisions.
+
+### 3. Firewall: detected, not configured
+
+Nothing to configure in the normal case. Detected at start (and logged):
+
+| Item | Detection |
+|---|---|
+| network name | `runner.network` (exists today) |
+| subnet + gateway | if the Docker network exists: its IPAM; else pick the first free /24 from 10.213.0.0/16 not used by any route or Docker network |
+| bridge | the network's bridge interface (Docker sets it) |
+| DNS | Docker's embedded resolver forwards to the host's upstreams: read from systemd-resolved if present, else `/etc/resolv.conf` (skipping 127.x stubs), else Docker daemon `dns` setting |
+| blocked ranges | all private/special ranges (RFC1918, CGNAT, link-local, loopback, multicast), **except** what runners need: the detected DNS servers and the gateway port |
+| backend | iptables-nft / legacy detected; IPv6 on the network → refuse (as today) |
+
+The only firewall setting (decided 2026-11-06, operator: "fine for now"):
+
+```yaml
+network:
+  allow: [10.20.0.15:5443, 10.30.0.0/24]   # optional; omit if runners need no internal services
+```
+
+- `network.allow` (root only, list, default empty): destinations inside the
+  blocked ranges that runners may reach. Entry syntax:
+  `<ip|cidr>[:<port>[/tcp|/udp]]`; no port = all ports, no protocol = tcp.
+  Hostnames are not accepted (resolved once at start they would go stale).
+- Validated at config load (parse, no `0.0.0.0/0`, no entry covering the
+  runner subnet itself); each entry becomes one accept rule before the
+  deny rules (forward path), and, when the address is a host IP, on the
+  host path too.
+- Schema, flags/env (`--network.allow`, `GHA_SCALESET_NETWORK_ALLOW`),
+  `-print-config`, `99-advanced.yaml`.
+- No other network keys: subnet, gateway, bridge and DNS are always
+  detected. If detection is ambiguous or fails (e.g. no free /24, no DNS
+  found), the daemon refuses to start with a message naming what it could
+  not detect; overrides get added then, not in advance.
+- The current unit env (`GHA_NET`, `GHA_SUBNET`, `GHA_GW`, `GHA_BRIDGE`,
+  `GHA_MIRROR_PORT`, `GHA_GATEWAY_PORT`) and the gateway port drop-in become
+  unnecessary; the gateway port comes from `gateway.listen`. Existing
+  installs keep working: an existing `gha-ci` network is adopted as is
+  (bbb-invoices: 10.213.0.0/24, `br-gha-ci`).
+
+The rules are generated by the daemon in the root phase (replacing
+`setup-network.sh`, kept only as a legacy fallback), logged as one summary
+line (network, subnet, bridge, DNS, open host ports, allow entries) and
+checked by `-check`.
+
+### 4. Resource limits
+
+| Level | Keys | Mechanism |
+|---|---|---|
+| runner (= job) | existing `cpus`, `memoryMB`, `pidsLimit`; new `diskMB`, `ioReadMBps`, `ioWriteMBps`, `ioWeight` | Docker HostConfig; disk image; cgroup `io.max`/`io.weight` |
+| profile | new `limits.cpus`, `limits.memoryMB` | systemd slice per profile under `gha-runners.slice` (runners started with `--cgroup-parent`) |
+| global | root `limits.cpus`, `limits.memoryMB` (+ existing root `maxRunners`) | `gha-runners.slice` `CPUQuota`/`MemoryMax` |
+
+Profile limits may only lower the root's (existing ceiling rules).
+
+## Acceptance criteria
+
+- [x] Capability spike: exact set for per-job volume attach under Sysbox.
+- [x] `user:` option; daemon drops privileges after setup; tests for the
+      drop (uid/gid, retained caps) and for root-only setup steps.
+- [x] Disk-image helper; gateway cache, volumes, `runner.diskMB` use it.
+- [x] Firewall generated in-process with detection as above; refuses to
+      start with a clear message when detection fails; `-check` verifies.
+- [x] `network.allow` (syntax, validation, forward + host path rules), the
+      only network config key; unit env and port drop-in no longer needed;
+      existing `gha-ci` network adopted unchanged.
+- [x] `setup-network.sh` kept only as legacy fallback.
+- [x] I/O limits per runner; global and per-profile CPU/memory slices.
+- [x] README, examples, schema; VERSION 0.5.0.
+
+## Validation
+
+Spike on bbb-invoices with throwaway runners; detection tested against a
+fake host (routes, Docker networks, resolv files, systemd-resolved present
+or not, no free /24); `network.allow` tested with a throwaway service on a
+private address (reachable when allowed, blocked otherwise); live run with
+`user: gha-scaleset`, per-runner disk images and slice limits under load.
+
+## Completion
+- Commit/PR: see `git log -- rfc/archive/GHA-009-root-setup-then-drop-privileges.md` (gha-scaleset 0.5.0)
+- Date: 2026-11-06
+- Notes:
+  - Capability spike (cmd/volprobe as an unprivileged user under
+    `setpriv`): none → bind fails; `sys_admin` → slot dirs denied;
+    + `dac_override,chown,fowner` → `open /proc/<pid>/ns/user` denied;
+    + `sys_ptrace` → all 10 volume checks pass; dropping `fowner` still
+    passes, dropping `chown` fails. Kept set: **sys_admin, sys_ptrace,
+    dac_override, chown** (none without volumes/disk images).
+  - Drop = re-exec as `user:` with those caps as ambient caps, after
+    reducing the bounding set to them and setting `no_new_privs` (Go can't
+    setuid a running multi-threaded process reliably). Root-only files
+    (config, App key) handed to the child via env, removed on read.
+  - Loop mounts via syscalls (`LOOP_CTL_GET_FREE`, `LOOP_CONFIGURE` with
+    autoclear, `mount(2)`): util-linux `mount -o loop` refuses as non-root
+    even with CAP_SYS_ADMIN (found in the first e2e run).
+  - Firewall: `internal/netfw` (detection + rules, pure; tested against
+    bbb-invoices' facts, generating exactly the rules setup-network.sh
+    installed, verified live with `Check`); applied by swapping a
+    `<chain>-NEW` in so the bridge is never unfiltered.
+  - Runner disk: Sysbox ID-maps a bind mount on `/var/lib/docker`; the
+    inner dockerd runs on it (spike), so the image holds the runner's
+    `/var/lib/docker` and `/home/runner/_work`. The container root fs
+    (overlay upper) stays on the host disk (only what the job writes
+    outside those two paths).
+  - Gateway disk image: the existing `gateway-storage.sh` keeps creating
+    it (the gateway is a separate unit); the daemon-side helper
+    `internal/diskimg` is the same logic in Go, used for runner disks.
+  - Live e2e on bbb-invoices with a scratch daemon/network/chains/user/
+    scale set ([script](../../docs/spikes/gha-009-2026-11/e2e.sh),
+    [results](../../docs/spikes/gha-009-2026-11/e2e-results-bbb-invoices-2026-11-06.txt)):
+    10/10 checks, everything cleaned up, scratch scale set deleted.
+  - 0.5.1 (from the prod switch): the binary must be reachable by `user:`
+    (it was under /home/bbb, 0750) -> checked before the drop with a clear
+    error; prod now runs /usr/local/bin/gha-scaleset. State files written
+    by the earlier root daemon are chowned to `user:`.
+  - Found on the way: concurrent hard-cap race in 0.3.2 (reservation
+    commit and index add under one lock now).
+
+## Reminder
+
+ECR end-to-end check (real repository, `aws ecr get-login-password | docker
+login`, pull through the gateway, second runner refused) — the operator asked
+to be reminded after the next release.

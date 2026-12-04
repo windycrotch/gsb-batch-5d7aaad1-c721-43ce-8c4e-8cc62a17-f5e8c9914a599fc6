@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 05 - Limit which repositories can use the runners.
+#
+# Create the group first: Org Settings > Actions > Runner groups > New group,
+# "Selected repositories" only. Scale set names must be unique per group, so the
+# same name can exist in another group (e.g. one per trust level).
+#
+# Combined with a shared volume, this keeps untrusted repos away from it: only
+# repos in `trusted-ci` can reach these runners.
+url: https://github.com/bigbadbyte
+name: bbb-ci-trusted
+runnerGroup: trusted-ci
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+volumes:
+  shared:
+    hostPath: /srv/runbox/shared-trusted

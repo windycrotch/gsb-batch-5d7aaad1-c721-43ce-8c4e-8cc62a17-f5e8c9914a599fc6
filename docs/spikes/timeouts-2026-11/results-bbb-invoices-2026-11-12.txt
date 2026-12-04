@@ -1,0 +1,16 @@
+CHECK start:replaced ok 2 replacements in 200s; first after 83s (limit 60s, checked every tick)
+CHECK start:metric ok 
+CHECK start:healthy-kept ok 
+READY 20:04:55
+CHECK job:removed ok 137s after job start (limit 120s)
+CHECK job:github-failed info 
+CHECK job:metric ok 
+--- daemon
+21:03:59 level=INFO msg="runner started" name=gha-toprobe-626e6ce3 container=c795e0391f6b runners=1 register=740ms prepare=0s container=2.858s
+21:06:07 level=INFO msg="job started" runner=gha-toprobe-626e6ce3 job=overlong repo=bigbadbyte/lib-devops workflowRef=bigbadbyte/lib-devops/.github/workflows/tools-gha-sc
+21:08:24 level=WARN msg="runner timed out" name=gha-toprobe-626e6ce3 timeout=job
+21:08:27 level=INFO msg="runner removed" name=gha-toprobe-626e6ce3 reason="job timeout"
+21:08:31 level=INFO msg="runner started" name=gha-toprobe-eb45f8e8 container=345ced850db7 runners=1 register=603ms prepare=0s container=3.045s
+DONE
+scale set deleted
+cleanup: containers=0

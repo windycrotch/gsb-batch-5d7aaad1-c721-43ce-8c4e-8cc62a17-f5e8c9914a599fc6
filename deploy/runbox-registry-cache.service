@@ -1,0 +1,68 @@
+[Unit]
+Description=runbox registry cache (caching pull-through for runners, rfc GHA-006)
+Documentation=https://github.com/bigbadbyte/runbox
+# Listens on the runner bridge IP, which the runbox daemon creates at start.
+After=network-online.target docker.service runbox-registry-cache-storage.service
+Wants=network-online.target
+# Disk cap (storage.cap: hard, default): runbox-registry-cache-storage.service
+# mounts the ext4 image at registryCache.dir on the host first.
+Requires=runbox-registry-cache-storage.service
+
+[Service]
+Type=simple
+User=runbox-registry-cache
+Group=runbox-registry-cache
+# The daemon (root today) talks to the control socket; it is created 0660
+# runbox-registry-cache:runbox-registry-cache inside RuntimeDirectory.
+RuntimeDirectory=runbox-registry-cache
+RuntimeDirectoryMode=0750
+# Remembers the listen address announced by the runbox daemon (listen: auto,
+# rfc GHA-020), so a restart binds it without waiting for the daemon.
+StateDirectory=runbox-registry-cache
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/runbox registry-cache -config /etc/runbox/registry-cache.yaml
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+# Hardening. Unlike the daemon, the registry cache needs no Docker socket, no mounts
+# and no privileges: it parses untrusted input from every runner and holds
+# relayed job credentials in memory, so it gets the tightest sandbox.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+UMask=0027
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# Denied calls fail with EPERM instead of killing the process (the Go runtime
+# tries setrlimit(NOFILE) at start and ignores the error).
+SystemCallErrorNumber=EPERM
+# Only the cache (registryCache.dir) is writable. Keep in sync with registryCache.dir.
+# It must exist before start (systemd sets up the sandbox before
+# ExecStartPre); install-registry-cache.sh creates it. "-" = don't fail if missing.
+ReadWritePaths=-/srv/runbox/registry-cache
+MemoryMax=1G
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target

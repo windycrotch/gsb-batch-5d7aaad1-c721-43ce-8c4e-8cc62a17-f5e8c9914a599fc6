@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 17 - The runner image in a private registry (rfc GHA-028).
+#
+# The daemon pulls runner.image itself (preflight, and again whenever the
+# image is missing), on every runtime. With runner.imageAuth it logs in to
+# the image's registry for that pull. The credentials are the daemon's only:
+# they never reach a runner or a job (runners start from the host's copy).
+#
+# GHCR: a token that can read the package (classic PAT with read:packages,
+# or a fine-grained token with package read access), any username.
+#
+# Order when making an existing public image private: deploy a release with
+# GHA-028 (0.19.0+), configure imageAuth, run -check (pulls with it), then make the
+# package private, -check again.
+#
+# The secret, exactly one of:
+#   passwordFile  root:root 0600 file (read by root, handed to user: child)
+#   env           RUNBOX_RUNNER_IMAGEAUTH_PASSWORD
+#                 (aux profiles: RUNBOX_AUX_<P>_RUNNER_IMAGEAUTH_PASSWORD)
+#   password      inline (ends up in config backups; avoid)
+url: https://github.com/bigbadbyte
+name: bbb-ci
+labels: [self-hosted, linux, x64]
+maxRunners: 4
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+
+runner:
+  image: ghcr.io/bigbadbyte/runbox/gha-runner:0.19.0
+  imageAuth:
+    username: bigbadbyte-bot
+    passwordFile: /etc/runbox/ghcr-read.token

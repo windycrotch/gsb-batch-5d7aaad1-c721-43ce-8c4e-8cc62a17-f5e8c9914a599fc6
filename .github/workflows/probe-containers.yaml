@@ -1,0 +1,149 @@
+name: probe — container jobs probe
+
+# What a `container:` job, `services:`, `docker run` and compose see of
+# gha-scaleset's volumes, env and registry cache; also the live check for
+# per-nested-container metrics (rfc GHA-012: the `load-*` jobs run long
+# enough for the daemon's 5 s sampling). Runs only on a SCRATCH
+# scale set (`runs-on: gha-ctr-probe`, created by
+# docs/spikes/container-jobs-2026-11/probe.sh on the server
+# while the test runs), triggered by pushing bench/gha-scaleset-ctr-* branches.
+#
+# Each check prints "PROBE <job>:<check> <ok|FAIL|info> <detail>" and appends
+# the line to /mnt/shared/probe-results (on the host: the scratch shared
+# volume), where the probe script collects it. Jobs never fail on a probe.
+
+on:
+  push:
+    branches: ['bench/gha-scaleset-ctr-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Baseline: the runner container itself ("host" for nested containers).
+  host:
+    runs-on: gha-ctr-probe
+    steps:
+      - name: volumes, env, flags (plain job)
+        run: |
+          p() { echo "PROBE host:$1 $2 ${3:-}" | tee -a /mnt/shared/probe-results; }
+          for v in RUNNER_SHARED_DIR RUNNER_REPO_DIR RUNNER_WORKFLOW_DIR; do p "env:$v" info "${!v:-<unset>}"; done
+          for d in /mnt/shared /mnt/repo /mnt/workflow; do
+            if [ -d "$d" ]; then
+              echo x > "$d/.probe-host" 2>/dev/null && p "write:$d" ok "uid=$(id -u)" || p "write:$d" FAIL "uid=$(id -u)"
+              p "flags:$d" info "$(findmnt -no OPTIONS "$d" | tr ',' '\n' | grep -xE 'ro|rw|noexec|nosuid|nodev' | tr '\n' ',')"
+            else p "mounted:$d" FAIL missing; fi
+          done
+          printf '#!/bin/sh\necho EXEC-OK\n' > /mnt/shared/.probe.sh && chmod +x /mnt/shared/.probe.sh
+          /mnt/shared/.probe.sh >/dev/null 2>&1 && p exec:/mnt/shared info allowed || p exec:/mnt/shared info denied
+          echo "v$GITHUB_RUN_ID" > /mnt/repo/.probe-run
+
+  # A job running inside an image, volumes passed explicitly, plus a service.
+  container-root:
+    needs: host
+    runs-on: gha-ctr-probe
+    container:
+      image: debian:12-slim
+      volumes:
+        - /mnt/shared:/mnt/shared
+        - /mnt/repo:/mnt/repo
+        - /mnt/workflow:/mnt/workflow
+    services:
+      svc:
+        image: alpine:3.20
+        options: --entrypoint sh
+        volumes: [/mnt/workflow:/probe-workflow]
+    steps:
+      - name: container job as root
+        run: |
+          p() { echo "PROBE ctr-root:$1 $2 ${3:-}" | tee -a /mnt/shared/probe-results; }
+          for v in RUNNER_SHARED_DIR RUNNER_REPO_DIR RUNNER_WORKFLOW_DIR GHA_SCALESET_JOB_MOUNTS; do eval "x=\${$v:-<unset>}"; p "env:$v" info "$x"; done
+          p workspace info "$(pwd)"
+          for d in /mnt/shared /mnt/repo /mnt/workflow; do
+            if [ -d "$d" ]; then
+              echo x > "$d/.probe-ctr-root" 2>/dev/null && p "write:$d" ok "uid=$(id -u)" || p "write:$d" FAIL "uid=$(id -u)"
+              p "flags:$d" info "$(awk -v m="$d" '$5==m {print $6}' /proc/self/mountinfo | head -1)"
+            else p "mounted:$d" FAIL missing; fi
+          done
+          [ "$(cat /mnt/repo/.probe-run 2>/dev/null)" = "v$GITHUB_RUN_ID" ] && p repo-same-as-host ok "sees the plain job's file" || p repo-same-as-host FAIL "$(cat /mnt/repo/.probe-run 2>&1)"
+          /mnt/shared/.probe.sh >/dev/null 2>&1 && p exec:/mnt/shared info allowed || p exec:/mnt/shared info denied
+          mount -o remount,rw,exec /mnt/shared 2>/dev/null && p remount:/mnt/shared info "remount allowed" || p remount:/mnt/shared ok "remount refused"
+
+  container-nonroot:
+    needs: host
+    runs-on: gha-ctr-probe
+    container:
+      image: node:22-bookworm-slim
+      options: --user 1000
+      volumes: [/mnt/shared:/mnt/shared, /mnt/repo:/mnt/repo]
+    steps:
+      - name: container job as uid 1000
+        run: |
+          p() { echo "PROBE ctr-uid1000:$1 $2 ${3:-}"; echo "PROBE ctr-uid1000:$1 $2 ${3:-}" >> /mnt/shared/probe-results 2>/dev/null || true; }
+          for d in /mnt/shared /mnt/repo; do
+            echo x > "$d/.probe-1000" 2>/dev/null && p "write:$d" ok "uid=$(id -u)" || p "write:$d" info "denied (uid=$(id -u); dir owner $(stat -c %u:%a $d))"
+            cat "$d/.probe-host" >/dev/null 2>&1 && p "read:$d" ok "" || p "read:$d" info denied
+          done
+
+  container-no-volumes:
+    needs: host
+    runs-on: gha-ctr-probe
+    container: {image: alpine:3.20}
+    steps:
+      - name: container job without volumes listed
+        run: |
+          r=""
+          for d in /mnt/shared /mnt/repo /mnt/workflow; do [ -d "$d" ] && r="$r $d=present" || r="$r $d=absent"; done
+          echo "PROBE ctr-novol:mounts info$r"
+
+  # Nested docker from a plain job, compose, and docker inside a container job.
+  docker-and-cache:
+    needs: host
+    runs-on: gha-ctr-probe
+    steps:
+      - name: docker run -v / compose from the runner
+        run: |
+          p() { echo "PROBE nested:$1 $2 ${3:-}" | tee -a /mnt/shared/probe-results; }
+          echo hi > /mnt/repo/.probe-dockerrun
+          out=$(docker run --rm -v /mnt/repo:/r alpine:3.20 cat /r/.probe-dockerrun 2>&1)
+          [ "$out" = hi ] && p docker-run:volume ok "bind of /mnt/repo works" || p docker-run:volume FAIL "$out"
+          out=$(docker run --rm -v /mnt/shared:/s alpine:3.20 sh -c 'cp /bin/busybox /s/.t 2>/dev/null; /s/.t true && echo exec || echo noexec' 2>&1)
+          p docker-run:exec-on-shared info "$out"
+          mkdir -p /tmp/c && cd /tmp/c
+          printf 'services:\n  a: {image: alpine:3.20, volumes: ["/mnt/repo:/r"], command: ["cat","/r/.probe-dockerrun"]}\n' > compose.yaml
+          n=$(docker compose up --abort-on-container-exit 2>&1 | grep -c 'hi$')
+          [ "$n" -ge 1 ] && p compose:volume ok "" || p compose:volume FAIL "$n"
+          docker compose down -v >/dev/null 2>&1 || true
+          p routing info "$(gha-registries show 2>&1 | tr '\n' ';')"
+
+  container-cache:
+    needs: host
+    runs-on: gha-ctr-probe
+    container:
+      image: docker:27-cli
+      volumes: [/mnt/shared:/mnt/shared]
+    steps:
+      - name: docker CLI inside a container job
+        run: |
+          p() { echo "PROBE ctr-docker:$1 $2 ${3:-}" | tee -a /mnt/shared/probe-results; }
+          docker version --format '{{.Server.Version}}' >/dev/null 2>&1 && p daemon ok "runner's dockerd via the mounted socket" || p daemon FAIL "$(docker version 2>&1 | tail -1)"
+          s=$(date +%s); docker pull -q busybox:1.36 >/dev/null 2>&1 && p pull-public ok "$(( $(date +%s) - s ))s" || p pull-public FAIL ""
+          p docker-config info "$(cat ~/.docker/config.json 2>/dev/null | tr -d '\n ' | head -c 100 || echo none)"
+
+  load-in-container:
+    needs: host
+    runs-on: gha-ctr-probe
+    container: {image: debian:12-slim}
+    services:
+      db: {image: redis:7-alpine}
+    steps:
+      - run: timeout 15 sh -c 'while :; do :; done' || true
+      - run: head -c 200m /dev/zero | tail -c 1 >/dev/null; sleep 8
+
+  load-on-host:
+    needs: host
+    runs-on: gha-ctr-probe
+    steps:
+      - run: timeout 15 sh -c 'while :; do :; done' || true
+      - run: docker run --rm --name probe-step alpine:3.20 sh -c 'timeout 15 sh -c "while :; do :; done"; true'

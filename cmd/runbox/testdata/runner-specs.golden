@@ -1,0 +1,1716 @@
+## 01-minimal.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 02-dedicated-label-only.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 03-warm-pool-big-runners.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 8,
+    "MemoryMB": 24576,
+    "PidsLimit": 65536,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 04-volumes-and-registry-cache.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/default-shared",
+        "Target": "/mnt/shared",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 05-restricted-runner-group.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/default-shared",
+        "Target": "/mnt/shared",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 06-repo-level-pat.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 2,
+    "MemoryMB": 4096,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 08-multi-client.yaml [acme]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 08-multi-client.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/default-shared",
+        "Target": "/mnt/shared",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 08-multi-client.yaml [gloss]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 2,
+    "MemoryMB": 6144,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/gloss-shared",
+        "Target": "/mnt/gloss-shared",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 09-clients-only-root-as-template.yaml [acme]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 8192,
+    "PidsLimit": 16384,
+    "Slice": "runbox-runners-acme.slice",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 09-clients-only-root-as-template.yaml [globex]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 8192,
+    "PidsLimit": 16384,
+    "Slice": "runbox-runners-globex.slice",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 09-clients-only-root-as-template.yaml [initech]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 2,
+    "MemoryMB": 8192,
+    "PidsLimit": 16384,
+    "Slice": "runbox-runners-initech.slice",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 10-extra-volumes.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/default-ca-bundle",
+        "Target": "/etc/ssl/certs/host-ca.crt",
+        "ReadOnly": true,
+        "Env": ""
+      },
+      {
+        "Source": "/stage/default-fixtures",
+        "Target": "/mnt/fixtures",
+        "ReadOnly": true,
+        "Env": ""
+      },
+      {
+        "Source": "/stage/default-host-docker",
+        "Target": "/var/run/host-docker.sock",
+        "ReadOnly": false,
+        "Env": ""
+      },
+      {
+        "Source": "/opt/toolchains",
+        "Target": "/opt/toolchains",
+        "ReadOnly": true,
+        "Env": ""
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 10-extra-volumes.yaml [gloss]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/gloss-fixtures",
+        "Target": "/mnt/fixtures",
+        "ReadOnly": true,
+        "Env": ""
+      },
+      {
+        "Source": "/stage/gloss-toolchains",
+        "Target": "/opt/toolchains",
+        "ReadOnly": true,
+        "Env": ""
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 11-macos.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 6144,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/default-shared",
+        "Target": "/mnt/shared",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      },
+      {
+        "Source": "/Users/ci/gha/toolchains",
+        "Target": "/opt/toolchains",
+        "ReadOnly": true,
+        "Env": ""
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 12-registry-cache.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 13-heavy-and-normal-on-one-host.yaml [everyday]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 8,
+    "MemoryMB": 16384,
+    "PidsLimit": 16384,
+    "Slice": "runbox-runners-everyday.slice",
+    "CPUShares": 2048,
+    "MemoryLowMB": 6144,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 2,
+    "MemoryMB": 6144,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 13-heavy-and-normal-on-one-host.yaml [heavy]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 30,
+    "MemoryMB": 65536,
+    "PidsLimit": 16384,
+    "Slice": "runbox-runners-heavy.slice",
+    "CPUShares": 24576,
+    "MemoryLowMB": 65536,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 24,
+    "MemoryMB": 65536,
+    "DiskMB": 0
+  },
+  "Priority": 10
+}
+
+## 14-dns-forwarder.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 14-dns-forwarder.yaml [legacy]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 15-trusted-nested-runner.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/default-shared",
+        "Target": "/mnt/shared",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 15-trusted-nested-runner.yaml [trusted]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/trusted-shared",
+        "Target": "/mnt/shared",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 16-host-runtime.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 8,
+    "MemoryMB": 16384,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/default-shared",
+        "Target": "/mnt/shared",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 17-private-runner-image.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:0.19.0",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 19-cloned-docker-volume.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:latest",
+    "Network": "runbox",
+    "CPUs": 4,
+    "MemoryMB": 10240,
+    "PidsLimit": 16384,
+    "Slice": "",
+    "CPUShares": 0,
+    "MemoryLowMB": 0,
+    "IODev": "",
+    "IOReadBps": 0,
+    "IOWriteBps": 0,
+    "IOReadIOPS": 0,
+    "IOWriteIOPS": 0,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": null,
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": null,
+    "Sandbox": {
+      "TmpMB": 0,
+      "TmpNoexec": false,
+      "ShmMB": 0,
+      "ReadOnly": null
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 0,
+    "MemoryMB": 0,
+    "DiskMB": 0
+  },
+  "Priority": 0
+}
+
+## 99-advanced.yaml [acme]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:1.0.0",
+    "Network": "runbox",
+    "CPUs": 6,
+    "MemoryMB": 16384,
+    "PidsLimit": 32768,
+    "Slice": "runbox-runners-acme.slice",
+    "CPUShares": 2048,
+    "MemoryLowMB": 8192,
+    "IODev": "8:0",
+    "IOReadBps": 419430400,
+    "IOWriteBps": 209715200,
+    "IOReadIOPS": 5000,
+    "IOWriteIOPS": 2000,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/opt/ci-tools",
+        "Target": "/opt/ci-tools",
+        "ReadOnly": true,
+        "Env": ""
+      },
+      {
+        "Source": "/stage/acme-models",
+        "Target": "/etc/ci/tokenizer.json",
+        "ReadOnly": true,
+        "Env": ""
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": [
+      "auto"
+    ],
+    "Sandbox": {
+      "TmpMB": 4096,
+      "TmpNoexec": false,
+      "ShmMB": 1024,
+      "ReadOnly": [
+        "/etc/ssl/certs"
+      ]
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 2,
+    "MemoryMB": 8192,
+    "DiskMB": 20480
+  },
+  "Priority": 0
+}
+
+## 99-advanced.yaml [default]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:1.0.0",
+    "Network": "runbox",
+    "CPUs": 6,
+    "MemoryMB": 16384,
+    "PidsLimit": 32768,
+    "Slice": "runbox-runners-default.slice",
+    "CPUShares": 2048,
+    "MemoryLowMB": 8192,
+    "IODev": "8:0",
+    "IOReadBps": 419430400,
+    "IOWriteBps": 209715200,
+    "IOReadIOPS": 5000,
+    "IOWriteIOPS": 2000,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/default-shared",
+        "Target": "/var/cache/ci",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      },
+      {
+        "Source": "/opt/ci-tools",
+        "Target": "/opt/ci-tools",
+        "ReadOnly": true,
+        "Env": ""
+      },
+      {
+        "Source": "/stage/default-models",
+        "Target": "/etc/ci/tokenizer.json",
+        "ReadOnly": true,
+        "Env": ""
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": [
+      "auto"
+    ],
+    "Sandbox": {
+      "TmpMB": 4096,
+      "TmpNoexec": false,
+      "ShmMB": 1024,
+      "ReadOnly": [
+        "/etc/ssl/certs"
+      ]
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 2,
+    "MemoryMB": 8192,
+    "DiskMB": 20480
+  },
+  "Priority": 0
+}
+
+## 99-advanced.yaml [gloss]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:1.0.0",
+    "Network": "runbox",
+    "CPUs": 2,
+    "MemoryMB": 8192,
+    "PidsLimit": 8192,
+    "Slice": "runbox-runners-gloss.slice",
+    "CPUShares": 1024,
+    "MemoryLowMB": 4096,
+    "IODev": "8:0",
+    "IOReadBps": 209715200,
+    "IOWriteBps": 104857600,
+    "IOReadIOPS": 2500,
+    "IOWriteIOPS": 1000,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/gloss-shared",
+        "Target": "/mnt/shared",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      },
+      {
+        "Source": "/stage/gloss-ci-tools",
+        "Target": "/opt/ci-tools",
+        "ReadOnly": true,
+        "Env": ""
+      },
+      {
+        "Source": "/srv/runbox/gloss/assets",
+        "Target": "/mnt/assets",
+        "ReadOnly": true,
+        "Env": ""
+      },
+      {
+        "Source": "/stage/gloss-models",
+        "Target": "/etc/ci/tokenizer.json",
+        "ReadOnly": true,
+        "Env": ""
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "http://10.213.0.1:5000",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": [
+      "auto"
+    ],
+    "Sandbox": {
+      "TmpMB": 1024,
+      "TmpNoexec": true,
+      "ShmMB": 256,
+      "ReadOnly": [
+        "/etc/ssl/certs",
+        "/usr/local/share/ca-certificates"
+      ]
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 1,
+    "MemoryMB": 4096,
+    "DiskMB": 10240
+  },
+  "Priority": 5
+}
+
+## 99-advanced.yaml [nested]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:1.0.0",
+    "Network": "runbox",
+    "CPUs": 6,
+    "MemoryMB": 16384,
+    "PidsLimit": 32768,
+    "Slice": "runbox-runners-nested.slice",
+    "CPUShares": 2048,
+    "MemoryLowMB": 8192,
+    "IODev": "8:0",
+    "IOReadBps": 419430400,
+    "IOWriteBps": 209715200,
+    "IOReadIOPS": 5000,
+    "IOWriteIOPS": 2000,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/nested-shared",
+        "Target": "/var/cache/ci",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      },
+      {
+        "Source": "/opt/ci-tools",
+        "Target": "/opt/ci-tools",
+        "ReadOnly": true,
+        "Env": ""
+      },
+      {
+        "Source": "/stage/nested-models",
+        "Target": "/etc/ci/tokenizer.json",
+        "ReadOnly": true,
+        "Env": ""
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": [
+      "auto"
+    ],
+    "Sandbox": {
+      "TmpMB": 4096,
+      "TmpNoexec": false,
+      "ShmMB": 1024,
+      "ReadOnly": [
+        "/etc/ssl/certs"
+      ]
+    },
+    "Sticky": ""
+  },
+  "Need": {
+    "CPUs": 2,
+    "MemoryMB": 8192,
+    "DiskMB": 20480
+  },
+  "Priority": 0
+}
+
+## 99-advanced.yaml [warm]
+{
+  "Template": {
+    "Name": "",
+    "Owner": "",
+    "Profile": "",
+    "ScaleSet": "",
+    "Image": "ghcr.io/bigbadbyte/runbox/gha-runner:1.0.0",
+    "Network": "runbox",
+    "CPUs": 6,
+    "MemoryMB": 16384,
+    "PidsLimit": 32768,
+    "Slice": "runbox-runners-warm.slice",
+    "CPUShares": 2048,
+    "MemoryLowMB": 8192,
+    "IODev": "8:0",
+    "IOReadBps": 419430400,
+    "IOWriteBps": 209715200,
+    "IOReadIOPS": 5000,
+    "IOWriteIOPS": 2000,
+    "IOWeight": 0,
+    "DiskDocker": "",
+    "DiskWork": "",
+    "Mounts": [
+      {
+        "Source": "/stage/warm-shared",
+        "Target": "/var/cache/ci",
+        "ReadOnly": false,
+        "Env": "RUNNER_SHARED_DIR"
+      },
+      {
+        "Source": "/opt/ci-tools",
+        "Target": "/opt/ci-tools",
+        "ReadOnly": true,
+        "Env": ""
+      },
+      {
+        "Source": "/stage/warm-models",
+        "Target": "/etc/ci/tokenizer.json",
+        "ReadOnly": true,
+        "Env": ""
+      }
+    ],
+    "JobSlots": null,
+    "RegistryMirror": "",
+    "RegistryCache": {
+      "URL": "",
+      "Token": "",
+      "Registries": null
+    },
+    "Env": null,
+    "Entrypoint": null,
+    "DNS": [
+      "auto"
+    ],
+    "Sandbox": {
+      "TmpMB": 4096,
+      "TmpNoexec": false,
+      "ShmMB": 1024,
+      "ReadOnly": [
+        "/etc/ssl/certs"
+      ]
+    },
+    "Sticky": "warm/bbb-ci-warm-invoices"
+  },
+  "Need": {
+    "CPUs": 2,
+    "MemoryMB": 8192,
+    "DiskMB": 20480
+  },
+  "Priority": 0
+}
+

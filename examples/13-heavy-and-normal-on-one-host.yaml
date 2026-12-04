@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 13 - Rare heavy jobs and everyday ones on one 32-core server (rfc GHA-011).
+#
+# Instead of dedicating hardware to a 30-CPU pipeline, both run here. Each
+# runner books its min against what the host can give runners
+# (host.capacity - host.reserve = 30 CPUs, 112 GiB below). A runner starts
+# only if its min fits; otherwise the job stays queued at GitHub until room
+# frees up. Nothing running is ever slowed below its min or killed for it.
+#
+#   - everyday jobs (runs-on: [self-hosted, linux, x64]): min 2 CPUs / 6 GiB,
+#     may burst to 8 CPUs when the box is quiet. Up to 6 at a time.
+#   - heavy jobs (runs-on: [self-hosted, heavy]): min 24 CPUs / 64 GiB, may use
+#     all 30. When one waits, new everyday runners only start if they leave it
+#     its room once the ones already running are done, so a stream of small
+#     jobs can't keep it waiting forever (no starvation). priority: 10 puts it
+#     first when both wait.
+#
+# While they overlap, CPU is shared by weight (min.cpus): heavy gets 24 parts,
+# each everyday runner 2. memory.low keeps their mins safe from reclaim.
+# The root has no url: it is only the template both profiles inherit from
+# (as in 09). Both profiles use the same org, each its own scale set.
+maxRunners: 7                   # server-wide: 6 everyday + 1 heavy
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+
+host:
+  capacity: {cpus: 0, memoryMB: 0, diskMB: 0}   # 0 = detected: 32 cores, 128 GiB, free disk
+  reserve:  {cpus: 2, memoryMB: 16384}          # OS and the services that share the box
+
+runner:
+  resources:
+    min: {cpus: 2, memoryMB: 6144}
+    max: {cpus: 30, memoryMB: 65536}   # root max = ceiling for every profile
+  timeouts:
+    admission: 30m                     # waiting longer for room: warning + metric
+
+aux:
+  # the everyday runners live in their own profile so their max can be
+  # smaller than the heavy one's (a profile may only lower the root's max)
+  everyday:
+    url: https://github.com/bigbadbyte
+    name: bbb-ci-everyday
+    labels: [self-hosted, linux, x64]
+    maxRunners: 6
+    runner:
+      resources:
+        min: {cpus: 2, memoryMB: 6144}
+        max: {cpus: 8, memoryMB: 16384}
+        # rfc GHA-041: tell GitHub only what fits now (runners + mins that still
+        # fit, heavy's waiting room excluded). With a second server registering
+        # the same labels, a full one then stops being given everyday jobs and
+        # GitHub hands them to the other. Default max: always maxRunners.
+        advertise: admittable
+  heavy:
+    url: https://github.com/bigbadbyte
+    name: bbb-ci-heavy
+    labels: [self-hosted, heavy]
+    maxRunners: 1
+    runner:
+      priority: 10
+      timeouts: {lifetime: 6h, admission: 2h}
+      resources:
+        min: {cpus: 24, memoryMB: 65536}
+        max: {cpus: 30, memoryMB: 65536}

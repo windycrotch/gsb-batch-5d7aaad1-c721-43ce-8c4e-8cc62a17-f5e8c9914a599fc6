@@ -1,0 +1,31 @@
+# .github/workflows/bbb-ci-smoke.yml  (any bigbadbyte repo; run from the Actions tab)
+name: bbb-ci smoke
+on: workflow_dispatch
+jobs:
+  smoke:
+    runs-on: bbb-ci
+    timeout-minutes: 20
+    steps:
+      - name: identity and limits
+        run: |
+          id; nproc; free -g; df -h / | tail -1
+          echo "uid_map: $(cat /proc/self/uid_map)"
+      - name: private docker (no host socket)
+        run: |
+          docker info --format 'server={{.ServerVersion}} containers={{.Containers}} images={{.Images}}'
+          docker run --rm hello-world | head -3
+          printf 'FROM busybox:1.36\nRUN echo built\n' | docker buildx build -q -t smoke - && echo buildx-ok
+          docker compose version
+      - name: host must be unreachable
+        run: |
+          for t in 10.213.0.1:22 172.17.0.1:3000 172.23.0.2:5432 100.64.0.39:22; do
+            if timeout 3 bash -c "</dev/tcp/${t%:*}/${t#*:}" 2>/dev/null; then echo "FAIL reached $t"; exit 1; else echo "ok blocked $t"; fi
+          done
+      - name: persistent volumes
+        run: |
+          echo "shared=${RUNNER_SHARED_DIR:-<disabled>} repo=${RUNNER_REPO_DIR:-<disabled>} workflow=${RUNNER_WORKFLOW_DIR:-<disabled>}"
+          for d in "${RUNNER_SHARED_DIR:-}" "${RUNNER_REPO_DIR:-}" "${RUNNER_WORKFLOW_DIR:-}"; do
+            [ -n "$d" ] || continue
+            cat "$d/smoke-last-run" 2>/dev/null || echo "(first run in $d)"
+            echo "$GITHUB_REPOSITORY run $GITHUB_RUN_ID at $(date -Is)" > "$d/smoke-last-run"
+          done

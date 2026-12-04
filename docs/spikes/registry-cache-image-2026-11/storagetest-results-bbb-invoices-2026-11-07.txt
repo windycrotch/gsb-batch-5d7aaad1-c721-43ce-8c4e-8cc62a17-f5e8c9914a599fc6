@@ -1,0 +1,26 @@
+== 1: plain dir with 41 files -> image
+level=INFO msg="existing cache moved into the disk image" from=/srv/gha-stortest.pre-image
+level=INFO msg="registry cache storage: disk image created" image=/srv/gha-stortest.img dir=/srv/gha-stortest sizeMB=1024 preallocate=false
+mount: /dev/loop0 ext4 rw,nosuid,nodev,noexec,relatime, size  974M
+RESULT 1a: cache dir is a loop-mounted ext4 image
+RESULT 1b: existing 41 files moved into the image
+RESULT 1c: owned by the cache user
+RESULT 1d: mounted nosuid,nodev,noexec
+RESULT 1e: no leftover of the old dir
+== 2: idempotent
+level=INFO msg="registry cache storage: disk image kept" image=/srv/gha-stortest.img dir=/srv/gha-stortest sizeMB=1024 preallocate=false
+RESULT 2: second run keeps one mount
+== 3: grow to 2GiB
+level=INFO msg="registry cache storage: disk image grown" image=/srv/gha-stortest.img dir=/srv/gha-stortest sizeMB=2048 preallocate=false
+RESULT 3: grown online to 1981 MiB
+== 4: shrink refused
+registry-cache-storage: registry cache image /srv/gha-stortest.img: diskimg /srv/gha-stortest.img: is 2048 MB, configured 1024 MB: shrinking is not supported (remove the image to recreate it)
+RESULT 4: shrink refused
+== 5: writes capped
+wrote 1944862720 of 3145728000 bytes
+RESULT 5: 3000 MiB write stopped inside the 2 GiB image (1854 MiB)
+== 6: registry cache serves from the image
+level=INFO msg="registry cache serving" listen=127.0.0.1:15599 registries=docker.io cached=29 used="109.9 MiB"
+RESULT 6: registry cache started on the image with all 29 cached objects
+DONE
+cleaned: dirs=0 loops=0 user=no

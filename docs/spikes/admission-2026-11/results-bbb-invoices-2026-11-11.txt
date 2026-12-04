@@ -1,0 +1,48 @@
+level=INFO msg="runner slices" root=gha-runners.slice cpus=0 memoryMB=0 memoryLowMB=64301 cpuWeight=800
+level=INFO msg="metrics listening" addr=127.0.0.1:19466 paths="/metrics /healthz /readyz"
+level=INFO msg="admission on" allocatable="cpus=16 memoryMB=64301 diskMB=454649"
+READY 23:30:55
+--- daemon
+00:30:55 level=INFO msg="admission on" allocatable="cpus=16 memoryMB=64301 diskMB=454649"
+00:31:31 level=INFO msg="no room for the runner's min, deferring" profile=adma reason="not enough cpus (need cpus=12 memoryMB=4096 diskMB=0, free cpus=4 memoryMB=60205 diskMB=454649; held by admb=1)" have=0 want=1
+00:31:51 level=INFO msg="job started" profile=admb runner=gha-admprobe-b-7330f0fc job=heavy-b repo=bigbadbyte/lib-devops 
+00:31:51 level=INFO msg="runner prep" profile=admb runner=gha-admprobe-b-7330f0fc job=heavy-b phases="dispatch=0.08s register=0.38s prepare=0.00s container=2.09s boot=0.05s config=0.07s dockerd=5.13s runner_start=0.18s runner_session=4.06s job_fetch=3.43s volu
+00:31:55 level=WARN msg="waiting for room longer than runner.resources.maxWait" profile=adma waiting=25s maxWait=20s need="cpus=12 memoryMB=4096 diskMB=0" free="cpus=4 memoryMB=60205 diskMB=454649"
+00:32:47 level=INFO msg="job completed" profile=admb runner=gha-admprobe-b-7330f0fc job=heavy-b repo=lib-devops result=succeeded
+00:32:47 level=INFO msg="job summary" run=42922152761 event=push repo=bigbadbyte/lib-devops workflow=tools-gha-scaleset-admission.yaml job=heavy-b runner=gha-admprobe-b-7330f0fc job_mode=host cpu_s=138.99 mem_peak=139870208 io_read=708608 io_write=819200 net_r
+00:32:48 level=INFO msg="runner removed" profile=admb name=gha-admprobe-b-7330f0fc reason="job completed"
+00:32:48 level=INFO msg="no room for the runner's min, deferring" profile=admb reason="room is reserved for waiting profile adma/gha-adm-a (need cpus=12 memoryMB=4096 diskMB=0, free cpus=16 memoryMB=64301 diskMB=454649)" have=0 want=1
+00:33:11 level=INFO msg="job started" profile=adma runner=gha-admprobe-a-d10185c2 job=heavy-a repo=bigbadbyte/lib-devops 
+00:33:11 level=INFO msg="runner prep" profile=adma runner=gha-admprobe-a-d10185c2 job=heavy-a phases="dispatch=0.06s admission=84.63s register=0.67s prepare=0.00s container=1.56s boot=0.02s config=0.06s dockerd=4.18s runner_start=0.78s runner_session=4.53s job
+00:33:25 level=INFO msg="no room for the runner's min, deferring" profile=admb reason="not enough cpus (need cpus=12 memoryMB=4096 diskMB=0, free cpus=4 memoryMB=60205 diskMB=454649; held by adma=1)" have=0 want=1
+00:33:25 level=WARN msg="waiting for room longer than runner.resources.maxWait" profile=admb waiting=38s maxWait=20s need="cpus=12 memoryMB=4096 diskMB=0" free="cpus=4 memoryMB=60205 diskMB=454649"
+00:34:44 level=INFO msg="job completed" profile=adma runner=gha-admprobe-a-d10185c2 job=heavy-a repo=lib-devops result=succeeded
+00:34:44 level=INFO msg="job summary" run=42924073932 event=push repo=bigbadbyte/lib-devops workflow=tools-gha-scaleset-admission.yaml job=heavy-a runner=gha-admprobe-a-d10185c2 job_mode=host cpu_s=140.78 mem_peak=134959104 io_read=1032192 io_write=819200 net_
+00:34:45 level=INFO msg="runner removed" profile=adma name=gha-admprobe-a-d10185c2 reason="job completed"
+CHECK admission:serialised ok admb ran first; adma's job started 23428 ms after admb's runner was removed
+CHECK admission:deferral-logged FAIL 
+CHECK runner:starts ok no start errors
+CHECK admission:maxWait FAIL no maxWait warning (maxWait 20s)
+CHECK metrics:deferred ok admission_deferred_total{resource=cpus}=4
+booked while waiting: gha_scaleset_host_allocatable{resource="cpus"} 16 gha_scaleset_host_booked{resource="cpus"} 12 
+CHECK metrics:booked ok allocatable 16, booked 12 while the other waited
+CHECK metrics:wait-histogram ok count=1 sum=84.632896516s
+CHECK metrics:prep-phase ok admission phase recorded
+CHECK admission:released ok booked 0 after both runners are gone
+floors: /sys/fs/cgroup/gha.slice/gha-runners.slice/gha-runners-admb.slice/docker-6dc065d2b018c2bf0d563c975f2419d7c4f4ff69365aa9a01274db69faa9677a.scope cpu.weight=469 memory.low=4294967296 memory.max=8589934592 io.max=8:0 rbps=max wbps=max riops=4000 wiops=1500 
+CHECK floor:cpu.weight ok shares 12288 -> cpu.weight=469 (sysbox 469, runc 742)
+CHECK floor:memory.low ok 4 GiB
+CHECK limit:iops ok riops=4000 wiops=1500
+CHECK slice:runner-in-slice ok 
+slices: root memory.low=67424485376 cpu.weight=800; profile memory.low=max
+CHECK slice:cpu.weight ok 100 x 16/2
+CHECK slice:profile-memory.low ok infinity
+CHECK metrics:runner-in-slice ok job summary recorded for runners in gha-runners*.slice
+DONE
+scale set of adma deleted
+scale set of admb deleted
+cleanup: containers=0
+
+--- re-check of the two log greps with the fixed patterns (msg precedes profile= in the log lines), same daemon log as above:
+CHECK admission:deferral-logged ok reason="not enough cpus (need cpus=12 memoryMB=4096 diskMB=0, free cpus=4 memoryMB=60205 diskMB=454649; held by admb=1)"
+CHECK admission:maxWait ok waiting=25s maxWait=20s

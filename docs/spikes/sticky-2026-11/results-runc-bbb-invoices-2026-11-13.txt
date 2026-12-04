@@ -1,0 +1,47 @@
+level=INFO msg=listening profile=default driver=github scaleSet=gha-st-probe id=84 labels=gha-st-probe max=1
+READY 23:22:48
+--- daemon
+00:22:46 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Tru
+00:23:02 level=INFO msg="runner started" name=gha-stprobe-5694fc8c container=4634e1eab933 runners=1 register=343ms prepare=0s container=1.894s
+00:23:25 level=INFO msg="job started" runner=gha-stprobe-5694fc8c job=first repo=bigbadbyte/lib-devops workflowRef=bigbadbyte/lib-devops/.github/workflows/tools-gha-scaleset-sticky.yaml@refs
+00:23:25 level=INFO msg="job completed" runner=gha-stprobe-5694fc8c job=first repo=lib-devops result=succeeded
+00:23:41 level=INFO msg="runner removed" name=gha-stprobe-5694fc8c reason="job completed"
+00:23:43 level=INFO msg="runner started" name=gha-stprobe-28d99c0f container=08d4d6b32452 runners=1 register=534ms prepare=0s container=710ms
+00:23:57 level=INFO msg="job started" runner=gha-stprobe-28d99c0f job=second repo=bigbadbyte/lib-devops workflowRef=bigbadbyte/lib-devops/.github/workflows/tools-gha-scaleset-sticky.yaml@ref
+00:23:57 level=INFO msg="job completed" runner=gha-stprobe-28d99c0f job=second repo=lib-devops result=succeeded
+00:24:06 level=INFO msg="runner removed" name=gha-stprobe-28d99c0f reason="job completed"
+--- runner logs (errors)
+## 08d4d6b32452.log
+[RUNNER 2026-11-12 23:23:56Z ERR  BrokerServer]    at System.Net.Security.SslStream.EnsureFullTlsFrameAsync[TIOAdapter](CancellationToken cancellationToken, Int32 estimatedSize)
+[RUNNER 2026-11-12 23:23:56Z ERR  BrokerServer]    at System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1.StateMachineBox`1.System.Threading.Tasks.Sources.IValueTaskSource<TResult>.Ge
+[RUNNER 2026-11-12 23:23:56Z ERR  BrokerServer]    at System.Net.Security.SslStream.ReadAsyncInternal[TIOAdapter](Memory`1 buffer, CancellationToken cancellationToken)
+[RUNNER 2026-11-12 23:23:56Z ERR  BrokerServer]    at System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder`1.StateMachineBox`1.System.Threading.Tasks.Sources.IValueTaskSource<TResult>.Ge
+[RUNNER 2026-11-12 23:23:56Z ERR  BrokerServer]    at System.Net.Http.HttpConnection.SendAsync(HttpRequestMessage request, Boolean async, CancellationToken cancellationToken)
+[RUNNER 2026-11-12 23:23:56Z ERR  BrokerServer] #####################################################
+[RUNNER 2026-11-12 23:23:56Z ERR  BrokerServer] System.Net.Sockets.SocketException (125): Operation canceled
+[RUNNER 2026-11-12 23:23:57Z WARN BrokerServer] Back off 14.574 seconds before next retry. 4 attempt left.
+## 4634e1eab933.log
+Error response from daemon: No such container: 4634e1eab933
+--- probes
+PROBE sticky:first:apt ok 
+PROBE sticky:first:clean ok 
+PROBE sticky:first:docker-pull ok 
+PROBE sticky:second:apt-kept ok 
+PROBE sticky:second:docker-image-kept ok 
+PROBE sticky:second:root-file-kept ok 
+PROBE sticky:second:runner-name info gha-stprobe-28d99c0f
+PROBE sticky:second:work-kept ok 
+CHECK jobs:succeeded ok 2
+CHECK first:clean ok 
+CHECK first:apt ok 
+CHECK second:apt-kept ok 
+CHECK second:root-file-kept ok 
+CHECK second:docker-image-kept ok 
+CHECK second:work-kept ok 
+CHECK runners:distinct info 2 distinct runner names (one fresh JIT registration each)
+profile default: sticky state default/gha-st-probe dropped
+CHECK reset:cmd ok 
+CHECK reset:gone ok 
+DONE
+scale set deleted
+cleanup: containers=0 sticky-images=0 sticky-volumes=0 host-/=29

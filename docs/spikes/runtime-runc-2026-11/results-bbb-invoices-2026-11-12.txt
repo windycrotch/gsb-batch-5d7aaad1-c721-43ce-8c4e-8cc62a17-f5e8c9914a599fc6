@@ -1,0 +1,50 @@
+dangling volumes before: 192
+check: level=INFO msg="preflight ok" profile=rc driver=github url=https://github.com/bigbadbyte pool=gha-rt-runc runtime=runc network=gha-ci image=ghcr.io/bigbadbyte/lib-devops/gha-runner:0.15.1
+level=WARN msg="runners of this profile are NOT isolated from the host (root runner.allowedRuntimes acknowledges it): trusted jobs only" profile=rc driver=github runtime=runc confinement=none
+level=INFO msg="preflight ok" profile=sb driver=github url=https://github.com/bigbadbyte pool=gha-rt-sysbox runtime=sysbox-runc network=gha-ci image=ghcr.io/bigbadbyte/lib-devops/gha-runner:0.15.1
+level=WARN msg="runners of this profile are NOT isolated from the host (root runner.allowedRuntimes acknowledges it): trusted jobs only" profile=rc driver=github runtime=runc confinement=none
+level=INFO msg=listening profile=sb driver=github scaleSet=gha-rt-sysbox id=33 labels=gha-rt-sysbox max=1
+level=INFO msg=listening profile=rc driver=github scaleSet=gha-rt-runc id=34 labels=gha-rt-runc max=1
+READY 06:05:42
+--- daemon
+07:05:39 level=WARN msg="runners of this profile are NOT isolated from the host (root runner.allowedRuntimes acknowledges it): trusted jobs only" profile=rc driver=github runtime=runc confinement=none
+07:05:59 level=INFO msg="runner started" profile=rc name=gha-rtprobe-rc-623235bf container=9a3929c535cd runners=1 register=394ms prepare=1ms container=1.521s
+07:06:01 level=INFO msg="runner started" profile=sb name=gha-rtprobe-sb-a9d4c0c0 container=c6e48c0da883 runners=1 register=609ms prepare=0s container=3.097s
+07:06:49 level=INFO msg="job started" profile=rc runner=gha-rtprobe-rc-623235bf job="probe (runc)" repo=bigbadbyte/lib-devops 
+07:06:51 level=INFO msg="job started" profile=sb runner=gha-rtprobe-sb-a9d4c0c0 job="probe (sysbox)" repo=bigbadbyte/lib-devops 
+07:08:05 level=INFO msg="job completed" profile=rc runner=gha-rtprobe-rc-623235bf job="probe (runc)" repo=lib-devops result=succeeded
+07:08:07 level=INFO msg="runner removed" profile=rc name=gha-rtprobe-rc-623235bf reason="job completed"
+07:08:13 level=INFO msg="job completed" profile=sb runner=gha-rtprobe-sb-a9d4c0c0 job="probe (sysbox)" repo=lib-devops result=succeeded
+07:08:20 level=INFO msg="runner removed" profile=sb name=gha-rtprobe-sb-a9d4c0c0 reason="job completed"
+--- probes
+PROBE runc:bwrap:fixture ok 
+PROBE runc:dev:block info 14 block-ish nodes in /dev
+PROBE runc:docker:info ok 29.9.2 overlayfs
+PROBE runc:docker:run ok 
+PROBE runc:id info 1001:1001 sudo
+PROBE runc:kernel info 6.8.0-147-generic
+PROBE runc:sys:write info read-only
+PROBE sysbox:bwrap:fixture FAIL bwrap: Can't mount proc on /newroot/proc: No such file or directory
+PROBE sysbox:dev:block info 0 block-ish nodes in /dev
+PROBE sysbox:docker:info ok 29.9.2 overlayfs
+PROBE sysbox:docker:run ok 
+PROBE sysbox:id info 1001:1001 sudo
+PROBE sysbox:kernel info 6.8.0-147-generic
+PROBE sysbox:sys:write info read-only
+CHECK jobs:succeeded ok 2
+CHECK runc:bwrap ok 
+CHECK runc:nested-docker ok 
+CHECK sysbox:bwrap-still-fails info (expected: Sysbox bug)
+CHECK sysbox:nested-docker ok 
+CHECK log:runc-warn ok 
+CHECK log:sysbox-no-warn ok 
+gha_scaleset_runtime_info{confinement="none",driver="github",profile="rc",runtime="runc",scale_set="gha-rt-runc"} 1
+gha_scaleset_runtime_info{confinement="userns",driver="github",profile="sb",runtime="sysbox-runc",scale_set="gha-rt-sysbox"} 1
+CHECK metrics:runtime_info ok 
+CHECK metrics:runc-runner-series ok 
+CHECK metrics:runc-docker-disk ok 
+CHECK log:no-errors ok 
+DONE
+scale set of sb deleted
+scale set of rc deleted
+cleanup: containers=0 volumes-dangling=192

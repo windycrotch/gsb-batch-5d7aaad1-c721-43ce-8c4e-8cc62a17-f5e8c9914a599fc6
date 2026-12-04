@@ -1,0 +1,38 @@
+registry:2 37.4MB
+
+== 14:12:13 idle 20s after start
+  reg(ghcr) idle     RSS end   21.3 MiB  peak   21.3 MiB  CPU   0.02s over   19.6s (avg   0.1% of one core)  threads 8
+  reghub idle        RSS end   21.7 MiB  peak   21.7 MiB  CPU   0.01s over   19.6s (avg   0.1% of one core)  threads 8
+
+== 14:12:33 cold pull: 3 ghcr images + python:3.12-slim (hub)
+    ok    109s 127.0.0.1:5600/actions/actions-runner:2.338.1
+    ok    65s 127.0.0.1:5600/cloudnative-pg/postgresql:16
+    ok    15s 127.0.0.1:5600/linuxserver/nginx:latest
+    ok    17s 127.0.0.1:5601/library/python:3.12-slim
+  wall 205.8s
+  reg(ghcr) cold     RSS end   30.5 MiB  peak   38.4 MiB  CPU 111.05s over  205.3s (avg  54.1% of one core)  threads 12
+  reghub cold        RSS end   32.4 MiB  peak   32.4 MiB  CPU   5.75s over  205.3s (avg   2.8% of one core)  threads 10
+
+== 14:16:07 warm pull: same images from cache
+    ok    77s 127.0.0.1:5600/actions/actions-runner:2.338.1
+    ok    37s 127.0.0.1:5600/cloudnative-pg/postgresql:16
+    ok    16s 127.0.0.1:5600/linuxserver/nginx:latest
+    ok    10s 127.0.0.1:5601/library/python:3.12-slim
+  wall 139.3s
+  reg(ghcr) warm     RSS end   34.8 MiB  peak   47.8 MiB  CPU   7.12s over  138.8s (avg   5.1% of one core)  threads 12
+  reghub warm        RSS end   40.4 MiB  peak   40.4 MiB  CPU   0.82s over  138.8s (avg   0.6% of one core)  threads 10
+
+== 14:18:35 4 parallel cold pulls (the set that hung through zot)
+    ok    9s 127.0.0.1:5600/containerd/busybox:1.36
+    ok    15s 127.0.0.1:5600/project-zot/zot-minimal-linux-amd64:v2.1.23
+    ok    16s 127.0.0.1:5600/linuxserver/syncthing:latest
+    ok    67s 127.0.0.1:5600/linuxserver/code-server:latest
+  wall 67.3s
+  reg(ghcr) 4x par   RSS end   31.6 MiB  peak   37.7 MiB  CPU  42.99s over   66.3s (avg  64.9% of one core)  threads 12
+
+== 14:19:45 idle 30s after load
+  reg(ghcr) idle     RSS end   31.6 MiB  peak   31.6 MiB  CPU   0.01s over   29.8s (avg   0.0% of one core)  threads 12
+  reghub idle        RSS end   40.4 MiB  peak   40.4 MiB  CPU   0.02s over   29.8s (avg   0.1% of one core)  threads 10
+  storage: ghcr 1.2G, hub 44M
+
+== 14:20:16 DONE

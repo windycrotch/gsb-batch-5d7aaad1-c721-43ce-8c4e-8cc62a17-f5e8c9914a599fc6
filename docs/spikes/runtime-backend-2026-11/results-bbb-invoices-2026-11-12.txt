@@ -1,0 +1,90 @@
+== OLD 0.15.1 check: ok
+== NEW dev check: ok
+CHECK metrics:series-identical ok 101 series shapes
+level=INFO msg=listening profile=default driver=github scaleSet=gha-ctr-probe id=30 labels=gha-ctr-probe max=3
+READY 04:56:47
+--- daemon (jobs, volumes, prep, dns)
+05:56:44 level=INFO msg="firewall set up" summary="network gha-ci (adopted) subnet=10.213.0.0/24 gateway=10.213.0.1 bridge=br-gha-ci dns=192.0.2.10,192.0.2.11 hostPorts=53,53/udp,5500 allow=none
+05:57:54 level=INFO msg="job started" runner=gha-ctrprobe-3a652f7b job=host repo=bigbadbyte/lib-devops 
+05:57:54 level=INFO msg="repo volume attached" runner=gha-ctrprobe-3a652f7b key=bigbadbyte/lib-devops dir=/srv/gha-ctrprobe/repos/bigbadbyte/lib-devops
+05:57:54 level=INFO msg="workflow volume attached" runner=gha-ctrprobe-3a652f7b key=bigbadbyte/lib-devops/tools-gha-scaleset-containers dir=/srv/gha-ctrprobe/workflows/bigbadbyte/lib-devops/tools-gha-
+05:57:55 level=INFO msg="runner prep" runner=gha-ctrprobe-3a652f7b job=host phases="dispatch=0.06s register=0.32s prepare=0.05s container=2.80s boot=0.09s config=0.20s dockerd=4.29s runner_start=0.24s
+05:57:58 level=INFO msg="job completed" runner=gha-ctrprobe-3a652f7b job=host repo=lib-devops result=succeeded
+05:57:59 level=INFO msg="runner removed" name=gha-ctrprobe-3a652f7b reason="job completed"
+05:58:57 level=INFO msg="job started" runner=gha-ctrprobe-6a1d3360 job=container-cache repo=bigbadbyte/lib-devops 
+05:58:57 level=INFO msg="repo volume attached" runner=gha-ctrprobe-6a1d3360 key=bigbadbyte/lib-devops dir=/srv/gha-ctrprobe/repos/bigbadbyte/lib-devops
+05:58:57 level=INFO msg="workflow volume attached" runner=gha-ctrprobe-6a1d3360 key=bigbadbyte/lib-devops/tools-gha-scaleset-containers dir=/srv/gha-ctrprobe/workflows/bigbadbyte/lib-devops/tools-gha-
+05:58:57 level=INFO msg="job started" runner=gha-ctrprobe-61db1273 job=container-no-volumes repo=bigbadbyte/lib-devops 
+05:58:57 level=INFO msg="repo volume attached" runner=gha-ctrprobe-61db1273 key=bigbadbyte/lib-devops dir=/srv/gha-ctrprobe/repos/bigbadbyte/lib-devops
+05:58:57 level=INFO msg="workflow volume attached" runner=gha-ctrprobe-61db1273 key=bigbadbyte/lib-devops/tools-gha-scaleset-containers dir=/srv/gha-ctrprobe/workflows/bigbadbyte/lib-devops/tools-gha-
+05:58:57 level=INFO msg="job started" runner=gha-ctrprobe-67464a1b job=load-in-container repo=bigbadbyte/lib-devops 
+05:58:57 level=INFO msg="repo volume attached" runner=gha-ctrprobe-67464a1b key=bigbadbyte/lib-devops dir=/srv/gha-ctrprobe/repos/bigbadbyte/lib-devops
+05:58:57 level=INFO msg="workflow volume attached" runner=gha-ctrprobe-67464a1b key=bigbadbyte/lib-devops/tools-gha-scaleset-containers dir=/srv/gha-ctrprobe/workflows/bigbadbyte/lib-devops/tools-gha-
+05:58:57 level=INFO msg="runner prep" runner=gha-ctrprobe-6a1d3360 job=container-cache phases="dispatch=0.67s register=0.51s prepare=0.01s container=2.59s boot=0.01s config=0.33s dockerd=2.93s runner_
+05:58:57 level=INFO msg="runner prep" runner=gha-ctrprobe-61db1273 job=container-no-volumes phases="dispatch=3.73s register=0.71s prepare=0.01s container=1.56s boot=0.04s config=0.12s dockerd=2.51s ru
+05:58:57 level=INFO msg="runner prep" runner=gha-ctrprobe-67464a1b job=load-in-container phases="dispatch=6.01s register=0.34s prepare=0.01s container=1.33s boot=0.02s config=0.10s dockerd=2.74s runne
+05:59:11 level=INFO msg="job completed" runner=gha-ctrprobe-61db1273 job=container-no-volumes repo=lib-devops result=succeeded
+05:59:12 level=INFO msg="runner removed" name=gha-ctrprobe-61db1273 reason="job completed"
+05:59:16 level=INFO msg="job completed" runner=gha-ctrprobe-6a1d3360 job=container-cache repo=lib-devops result=succeeded
+05:59:20 level=INFO msg="runner removed" name=gha-ctrprobe-6a1d3360 reason="job completed"
+05:59:22 level=INFO msg="job started" runner=gha-ctrprobe-bdf81cf3 job=docker-and-cache repo=bigbadbyte/lib-devops 
+05:59:22 level=INFO msg="repo volume attached" runner=gha-ctrprobe-bdf81cf3 key=bigbadbyte/lib-devops dir=/srv/gha-ctrprobe/repos/bigbadbyte/lib-devops
+05:59:22 level=INFO msg="workflow volume attached" runner=gha-ctrprobe-bdf81cf3 key=bigbadbyte/lib-devops/tools-gha-scaleset-containers dir=/srv/gha-ctrprobe/workflows/bigbadbyte/lib-devops/tools-gha-
+05:59:23 level=INFO msg="runner prep" runner=gha-ctrprobe-bdf81cf3 job=docker-and-cache phases="dispatch=1.28s register=0.28s prepare=0.01s container=1.04s boot=0.03s config=0.13s dockerd=2.23s runner
+05:59:33 level=INFO msg="job started" runner=gha-ctrprobe-5084eea0 job=load-on-host repo=bigbadbyte/lib-devops 
+05:59:33 level=INFO msg="repo volume attached" runner=gha-ctrprobe-5084eea0 key=bigbadbyte/lib-devops dir=/srv/gha-ctrprobe/repos/bigbadbyte/lib-devops
+05:59:33 level=INFO msg="workflow volume attached" runner=gha-ctrprobe-5084eea0 key=bigbadbyte/lib-devops/tools-gha-scaleset-containers dir=/srv/gha-ctrprobe/workflows/bigbadbyte/lib-devops/tools-gha-
+05:59:33 level=INFO msg="job completed" runner=gha-ctrprobe-bdf81cf3 job=docker-and-cache repo=lib-devops result=succeeded
+05:59:34 level=INFO msg="runner prep" runner=gha-ctrprobe-5084eea0 job=load-on-host phases="dispatch=4.41s register=0.56s prepare=0.00s container=1.23s boot=0.04s config=0.13s dockerd=2.20s runner_sta
+05:59:35 level=INFO msg="runner removed" name=gha-ctrprobe-bdf81cf3 reason="job completed"
+05:59:42 level=INFO msg="job completed" runner=gha-ctrprobe-67464a1b job=load-in-container repo=lib-devops result=succeeded
+05:59:45 level=INFO msg="runner removed" name=gha-ctrprobe-67464a1b reason="job completed"
+05:59:47 level=INFO msg="job started" runner=gha-ctrprobe-22c65b1f job=container-nonroot repo=bigbadbyte/lib-devops 
+05:59:47 level=INFO msg="repo volume attached" runner=gha-ctrprobe-22c65b1f key=bigbadbyte/lib-devops dir=/srv/gha-ctrprobe/repos/bigbadbyte/lib-devops
+05:59:47 level=INFO msg="workflow volume attached" runner=gha-ctrprobe-22c65b1f key=bigbadbyte/lib-devops/tools-gha-scaleset-containers dir=/srv/gha-ctrprobe/workflows/bigbadbyte/lib-devops/tools-gha-
+05:59:48 level=INFO msg="runner prep" runner=gha-ctrprobe-22c65b1f job=container-nonroot phases="dispatch=1.17s register=0.86s prepare=0.00s container=1.19s boot=0.02s config=0.11s dockerd=1.89s runne
+06:00:15 level=INFO msg="job started" runner=gha-ctrprobe-3513217a job=container-root repo=bigbadbyte/lib-devops 
+06:00:15 level=INFO msg="repo volume attached" runner=gha-ctrprobe-3513217a key=bigbadbyte/lib-devops dir=/srv/gha-ctrprobe/repos/bigbadbyte/lib-devops
+06:00:15 level=INFO msg="workflow volume attached" runner=gha-ctrprobe-3513217a key=bigbadbyte/lib-devops/tools-gha-scaleset-containers dir=/srv/gha-ctrprobe/workflows/bigbadbyte/lib-devops/tools-gha-
+06:00:15 level=INFO msg="job completed" runner=gha-ctrprobe-5084eea0 job=load-on-host repo=lib-devops result=succeeded
+06:00:16 level=INFO msg="runner prep" runner=gha-ctrprobe-3513217a job=container-root phases="dispatch=3.28s register=0.40s prepare=0.00s container=1.31s boot=0.02s config=0.12s dockerd=2.04s runner_s
+06:00:19 level=INFO msg="runner removed" name=gha-ctrprobe-5084eea0 reason="job completed"
+06:00:19 level=INFO msg="job completed" runner=gha-ctrprobe-22c65b1f job=container-nonroot repo=lib-devops result=succeeded
+CHECK jobs:succeeded ok 7
+CHECK volumes:repo-attached ok 8
+CHECK volumes:workflow-attached ok 8
+CHECK phases:read ok 8 (FileReader)
+CHECK log:no-errors ok 
+CHECK metrics:runner-series ok (PidSource)
+--- results written by the jobs to the shared volume
+25f1d6b1951a: Download complete
+25f1d6b1951a: Pull complete
+25f1d6b1951a: Pulling fs layer
+3.20: Pulling from library/alpine
+3a030ca3f633: Download complete
+Digest: sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+PROBE ctr-docker:daemon ok runner's dockerd via the mounted socket
+PROBE ctr-docker:docker-config info 
+PROBE ctr-docker:pull-public ok 2s
+PROBE host:env:RUNNER_REPO_DIR info /mnt/repo
+PROBE host:env:RUNNER_SHARED_DIR info /mnt/shared
+PROBE host:env:RUNNER_WORKFLOW_DIR info /mnt/workflow
+PROBE host:exec:/mnt/shared info allowed
+PROBE host:flags:/mnt/repo info rw,rw,nosuid,nodev,
+PROBE host:flags:/mnt/shared info rw,nosuid,nodev,
+PROBE host:flags:/mnt/workflow info rw,rw,nosuid,nodev,
+PROBE host:write:/mnt/repo ok uid=1001
+PROBE host:write:/mnt/shared ok uid=1001
+PROBE host:write:/mnt/workflow ok uid=1001
+PROBE nested:compose:volume ok 
+PROBE nested:docker-run:exec-on-shared info .t: applet not found
+PROBE nested:docker-run:volume FAIL Unable to find image 'alpine:3.20' locally
+PROBE nested:routing info docker.io -> registry cache;ghcr.io -> registry cache;
+Status: Downloaded newer image for alpine:3.20
+d4050d56ebf2: Download complete
+hi
+noexec
+CHECK probe:no-FAIL FAIL 1 FAIL lines
+DONE
+scale set gha-ctr-probe deleted
+cleanup: containers=0 mounts=0

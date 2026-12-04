@@ -1,0 +1,128 @@
+dangling volumes before: 192
+check: level=INFO msg="preflight ok" profile=ho driver=github url=https://github.com/bigbadbyte pool=gha-rt-host runtime=host network=gha-ci image=bbb-gha-runner:g17
+level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.allowedRunt
+level=INFO msg="preflight ok" profile=rc driver=github url=https://github.com/bigbadbyte pool=gha-rt-runc runtime=runc network=gha-ci image=bbb-gha-runner:g17
+level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.allowedRunt
+level=INFO msg="preflight ok" profile=sb driver=github url=https://github.com/bigbadbyte pool=gha-rt-sysbox runtime=sysbox-runc network=gha-ci image=bbb-gha-runner:g17
+level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.allowedRunt
+level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.allowedRunt
+level=INFO msg=listening profile=ho driver=github scaleSet=gha-rt-host id=65 labels=gha-rt-host max=1
+level=INFO msg=listening profile=sb driver=github scaleSet=gha-rt-sysbox id=66 labels=gha-rt-sysbox max=1
+level=INFO msg=listening profile=rc driver=github scaleSet=gha-rt-runc id=67 labels=gha-rt-runc max=1
+READY 10:04:13
+/tmp/g17probe.sh: line 95: 3737528 Killed                  STATE_DIRECTORY=$W/state "$BIN" -config "$W/c.yaml" > "$W/daemon.log" 2>&1
+killed -9 at 10:07:51; host units: 1
+--- daemon
+11:04:08 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.al
+11:04:09 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.al
+11:04:24 level=INFO msg="runner started" profile=rc name=gha-rtprobe-rc-0dbd31a9 container=7a12cca7b4cd runners=1 register=628ms prepare=1ms container=2.584s
+11:04:25 level=INFO msg="runner started" profile=sb name=gha-rtprobe-sb-2f6f89c7 container=23d451249b5f runners=1 register=464ms prepare=1ms container=3.802s
+11:05:14 level=INFO msg="job started" profile=rc runner=gha-rtprobe-rc-0dbd31a9 job="probe (runc)" repo=bigbadbyte/lib-devops 
+11:05:15 level=INFO msg="job started" profile=sb runner=gha-rtprobe-sb-2f6f89c7 job="probe (sysbox)" repo=bigbadbyte/lib-devops 
+11:06:42 level=INFO msg="job completed" profile=rc runner=gha-rtprobe-rc-0dbd31a9 job="probe (runc)" repo=lib-devops result=succeeded
+11:06:46 level=INFO msg="runner removed" profile=rc name=gha-rtprobe-rc-0dbd31a9 reason="job completed"
+11:06:56 level=INFO msg="runner started" profile=ho name=gha-rtprobe-ho-302b61cb container=936b8dfccd0e runners=1 register=357ms prepare=6ms container=3.793s
+11:07:08 level=INFO msg="job completed" profile=sb runner=gha-rtprobe-sb-2f6f89c7 job="probe (sysbox)" repo=lib-devops result=succeeded
+11:07:17 level=INFO msg="runner removed" profile=sb name=gha-rtprobe-sb-2f6f89c7 reason="job completed"
+11:07:46 level=INFO msg="job started" profile=ho runner=gha-rtprobe-ho-302b61cb job="probe (host)" repo=bigbadbyte/lib-devops 
+11:07:52 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.al
+11:07:53 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.al
+11:08:08 level=WARN msg="registry cache check failed; runners will pull directly until it works" err="pull probe docker.io via the registry cache: 0 Head \"http://10.213.0.1:5500/v2/r/probe-2mWYm4sMRG9uBMCNF0wPCVFTdQSF8r
+11:08:10 level=WARN msg="previous session still active, retrying in 30s" profile=rc driver=github err="failed to create message session: failed to do the session request: conflict: request POST https://broker.actions.git
+11:08:11 level=WARN msg="previous session still active, retrying in 30s" profile=sb driver=github err="failed to create message session: failed to do the session request: conflict: request POST https://broker.actions.git
+11:08:11 level=WARN msg="previous session still active, retrying in 30s" profile=ho driver=github err="failed to create message session: failed to do the session request: conflict: request POST https://broker.actions.git
+11:08:41 level=WARN msg="previous session still active, retrying in 30s" profile=rc driver=github err="failed to create message session: failed to do the session request: conflict: request POST https://broker.actions.git
+11:08:41 level=WARN msg="previous session still active, retrying in 30s" profile=ho driver=github err="failed to create message session: failed to do the session request: conflict: request POST https://broker.actions.git
+11:09:11 level=INFO msg="job completed" profile=ho runner=gha-rtprobe-ho-302b61cb job="probe (host)" repo=lib-devops result=succeeded
+11:09:13 level=INFO msg="runner removed" profile=ho name=gha-rtprobe-ho-302b61cb reason="job completed"
+--- probes
+PROBE host:bwrap:fixture ok 
+PROBE host:cgroup:delegated ok 
+PROBE host:cgroup:nested-limit ok 
+PROBE host:dev:block ok none
+PROBE host:dev:mknod-read ok denied
+PROBE host:docker:info ok 29.9.2 overlayfs
+PROBE host:docker:run ok 
+PROBE host:id info 1001:1001 sudo caps=000001ffffbcffff
+PROBE host:kernel info 6.8.0-147-generic
+PROBE host:kmod ok denied
+PROBE host:proc:sysctl ok read-only
+PROBE host:proc:sysrq info write accepted (masked => /dev/null)
+PROBE host:rmrf:nested ok runner intact
+PROBE host:sys:write ok read-only
+PROBE runc:bwrap:fixture ok 
+PROBE runc:cgroup:delegated ok 
+PROBE runc:cgroup:nested-limit ok 
+PROBE runc:dev:block ok none
+PROBE runc:dev:mknod-read ok denied
+PROBE runc:docker:info ok 29.9.2 overlayfs
+PROBE runc:docker:run ok 
+PROBE runc:id info 1001:1001 sudo caps=000001ffffbcffff
+PROBE runc:kernel info 6.8.0-147-generic
+PROBE runc:kmod ok denied
+PROBE runc:proc:sysctl ok read-only
+PROBE runc:proc:sysrq info write accepted (masked => /dev/null)
+PROBE runc:rmrf:nested ok runner intact
+PROBE runc:sys:write ok read-only
+PROBE sysbox:bwrap:fixture FAIL bwrap: Can't mount proc on /newroot/proc: No such file or directory
+PROBE sysbox:cgroup:delegated ok 
+PROBE sysbox:cgroup:nested-limit ok 
+PROBE sysbox:dev:block ok none
+PROBE sysbox:dev:mknod-read ok denied
+PROBE sysbox:docker:info ok 29.9.2 overlayfs
+PROBE sysbox:docker:run ok 
+PROBE sysbox:id info 1001:1001 sudo caps=000001ffffffffff
+PROBE sysbox:kernel info 6.8.0-147-generic
+PROBE sysbox:kmod ok denied
+PROBE sysbox:proc:sysctl FAIL kernel sysctl writable
+PROBE sysbox:proc:sysrq ok denied
+PROBE sysbox:rmrf:nested ok runner intact
+PROBE sysbox:sys:write ok read-only
+CHECK jobs:completed ok 3 (runc/host fail by design: rm -rf / in the runner)
+CHECK runc:bwrap ok 
+CHECK runc:nested-docker ok 
+CHECK sysbox:bwrap-still-fails info (expected: Sysbox bug)
+CHECK sysbox:nested-docker ok 
+CHECK log:runc-warn ok 
+CHECK log:sysbox-no-warn ok 
+gha_scaleset_runtime_info{confinement="container",driver="github",profile="rc",runtime="runc",scale_set="gha-rt-runc"} 1
+gha_scaleset_runtime_info{confinement="sandbox",driver="github",profile="ho",runtime="host",scale_set="gha-rt-host"} 1
+gha_scaleset_runtime_info{confinement="userns",driver="github",profile="sb",runtime="sysbox-runc",scale_set="gha-rt-sysbox"} 1
+CHECK metrics:runtime_info ok 
+CHECK metrics:runc-runner-series ok 
+CHECK metrics:runc-docker-disk ok 
+CHECK runc:dev:block ok 
+CHECK runc:dev:mknod-read ok 
+CHECK runc:proc:sysctl ok 
+CHECK runc:sys:write ok 
+CHECK runc:kmod ok 
+CHECK runc:cgroup:nested-limit ok 
+CHECK runc:rmrf:nested ok 
+CHECK host:bwrap:fixture ok 
+CHECK host:docker:run ok 
+CHECK host:dev:block ok 
+CHECK host:dev:mknod-read ok 
+CHECK host:sys:write ok 
+CHECK host:kmod ok 
+CHECK host:cgroup:nested-limit ok 
+CHECK host:rmrf:nested ok 
+CHECK metrics:host-runner-series ok 
+CHECK rmrf-runner-replaced:ho info not seen
+CHECK rmrf-runner-replaced:rc info not seen
+CHECK host-root-unchanged ok 29 entries
+CHECK host-service:docker ok 
+CHECK host-service:gha-scaleset ok 
+CHECK host-service:gha-dns ok 
+CHECK host-service:gha-registry-cache ok 
+CHECK volume-kept:ho FAIL shared volume lost files
+CHECK volume-kept:rc FAIL shared volume lost files
+CHECK host:lower-intact ok 
+CHECK runc:image-intact ok 
+host units left: 0; runner dirs: 0
+CHECK host:adopted-after-kill9 ok 
+CHECK log:no-errors ok 
+DONE
+scale set of sb deleted
+scale set of rc deleted
+scale set of ho deleted
+cleanup: containers=0 volumes-dangling=192 host-units=0 host-/=29

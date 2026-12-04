@@ -1,0 +1,47 @@
+0.17.1 review fixes, live on bbb-invoices (kernel 6.8.0-147), 2026-11-16.
+Two scratch daemons next to prod, each `user: gha-scaleset` (like prod):
+gha-us-ns (host + runner.sandbox.host.userns) and gha-us-plain (host).
+Script: live-0.17.1.sh; jobs: a bench copy of the userns probe workflow.
+/etc/subuid and /etc/subgid: gha-host-runners:1879048192:4194304 added.
+
+Run 1 (0.17.1-rc1):
+CHECK ns:spec-0600 ok
+CHECK ns:dirs-0711 ok
+CHECK ns:spec-unreadable ok              (sudo -u nobody cat sandbox.json)
+CHECK ns:runners-unlistable ok           (sudo -u nobody ls runners/)
+CHECK ns:netpid-in-runner-dir ok 385300
+CHECK ns:no-netpid-in-upper ok
+CHECK ns:uid_map info 0 1879048192 65536
+CHECK ns:range-claimed ok slot 0
+CHECK ns:upper-owner ok 1879048192
+CHECK plain:spec-0600 ok
+CHECK plain:dirs-0711 ok
+CHECK plain:spec-unreadable ok
+CHECK plain:runners-unlistable ok
+CHECK ns:job-completed ok result=succeeded
+CHECK plain:job-completed ok result=canceled   <- see below
+CHECK ns:no-isolation-warn ok
+CHECK plain:isolation-warn ok
+CHECK ns:range-released ok 0 claims left
+
+The plain runner never reached GitHub: "Socket Error: TryAgain" (empty
+resolv.conf). Reproduced with the 0.17.0 binary (A/B, same script): a
+plain host runner under `user:` copied the holder's resolv.conf from
+Docker's data dir, which the dropped daemon can't read. Pre-existing
+since `user:` + host (GHA-026 phase 2); fixed in b2476c5 (fall back to
+the runner's DNS list).
+
+A/B after the fix (plain host runner, user: daemon):
+0.17.0:      resolv.conf empty, 42 TryAgain, /sys rw
+0.17.1-rc2:  resolv.conf "10.213.0.1 192.0.2.10 192.0.2.11",
+             github.com resolves, 0 TryAgain, /sys ro
+(host-wide /sys/kernel/mm/ksm/run not writable in either: AppArmor/
+ the cgroup device policy; ro /sys is the documented layer and is back)
+
+Run 2 (0.17.1-rc2): every CHECK as in run 1, and
+CHECK ns:job-completed ok result=succeeded
+CHECK plain:job-completed ok result=succeeded
+Runner logs: "Removing env var: 'ACTIONS_RUNNER_INPUT_JITCONFIG'" -- the
+GitHub runner strips the JIT config before any step runs.
+
+Cleanup: scale sets 87/88 deleted, 0 host units, 0 runner dirs, 0 claims.

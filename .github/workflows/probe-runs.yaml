@@ -1,0 +1,34 @@
+name: probe — per-run metrics probe
+
+# Live check for rfc GHA-013 (per-run metrics): two jobs per run, one plain
+# CPU load, one in a nested container. Runs only on a SCRATCH scale set
+# (`runs-on: gha-run-probe`, created by
+# docs/spikes/per-run-metrics-2026-11/probe.sh while the
+# test runs), triggered by pushing bench/gha-scaleset-run-* branches; push two
+# at once for two simultaneous runs of this workflow.
+
+on:
+  push:
+    branches: ['bench/gha-scaleset-run-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    runs-on: gha-run-probe
+    steps:
+      - name: cpu load (2 cores, 20 s) + 64 MiB written
+        run: |
+          echo "run=$GITHUB_RUN_ID event=$GITHUB_EVENT_NAME ref=$GITHUB_REF_NAME"
+          for i in 1 2; do timeout 20 sh -c 'while :; do :; done' & done; wait
+          dd if=/dev/urandom of=/tmp/probe bs=1M count=64 status=none; sync; rm -f /tmp/probe
+
+  nested:
+    runs-on: gha-run-probe
+    steps:
+      - name: load in a nested container (15 s)
+        run: |
+          echo "run=$GITHUB_RUN_ID"
+          docker run --rm alpine:3.20 sh -c 'timeout 15 sh -c "while :; do :; done"; head -c 100000000 /dev/zero | tail -c 1 >/dev/null'

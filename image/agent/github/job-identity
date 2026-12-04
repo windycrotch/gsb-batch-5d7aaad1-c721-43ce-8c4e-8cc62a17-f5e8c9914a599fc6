@@ -1,0 +1,8 @@
+#!/bin/bash
+# Job identity for the runbox job-started hook (rfc GHA-038), actions
+# runner flavour: "<owner>/<repo> <run id>". The runner sets both variables
+# itself; a workflow cannot override them (checked 2026-11-23, run
+# 45139487996: env at workflow/job/step level and GITHUB_ENV all ignored).
+set -euo pipefail
+[[ -n "${GITHUB_REPOSITORY:-}" && -n "${GITHUB_RUN_ID:-}" ]] || exit 1
+printf '%s %s\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"

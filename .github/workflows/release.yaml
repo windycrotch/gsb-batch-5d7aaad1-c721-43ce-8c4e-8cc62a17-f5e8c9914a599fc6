@@ -1,0 +1,247 @@
+name: release
+
+# Versioning (immutable releases, rfc BASE-001):
+#   - The version lives in VERSION (SemVer, checked with scripts/semver.bash).
+#   - A release happens on main when VERSION differs from the latest v* tag
+#     (releases up to 0.23.0 were tagged gha-scaleset-v* in lib-devops).
+#     Code changes without a VERSION bump are built and tested, but not
+#     released (the PR workflow warns about that).
+#   - Versions are immutable: if the git tag, the GHCR image tag or the GitHub
+#     Release of a version already exists, the release fails before publishing
+#     anything, also on manual dispatch. Bump VERSION instead.
+#
+# One version V produces:
+#   - runner image   ghcr.io/<owner>/<repo>/gha-runner:V  (+ :V-<ts>-<sha>, :latest),
+#                    one multi-arch image: linux/amd64 + linux/arm64
+#   - binaries       GitHub Release vV with runbox-V-<os>-<arch>
+#                    for linux/amd64, linux/arm64, darwin/arm64 (one file per
+#                    platform: Go can't produce a single ELF+Mach-O binary), plus
+#                    config schema, deploy tarball, SHA256SUMS. Their default
+#                    runner.image is the image of the same release.
+#   - git tag        vV on the released commit
+
+on:
+  push:
+    branches: [main]
+    # Everything that ends up in a release artifact. Benchmarks, design docs
+    # and tickets don't (README.md does: it ships in the deploy tarball).
+    paths-ignore:
+      - 'docs/**'
+      - 'rfc/**'
+      - '*.md'
+      - '!README.md'   # README ships in the deploy tarball
+  workflow_dispatch:
+
+permissions:
+  contents: write   # tag + GitHub Release
+  packages: write   # ghcr image
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Repository variable RUNS_ON (e.g. a self-hosted pool's label); unset:
+    # GitHub-hosted ubuntu-latest. Only main pushes and manual runs reach here.
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags for the "version changed" check
+
+      - name: version
+        id: v
+        run: |
+          set -euo pipefail
+          VERSION=$(head -n1 VERSION | tr -d '\r\n')
+          scripts/semver.bash --check "$VERSION"
+          OWNER_LC=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          REPO_LC=$(printf '%s' "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')
+          {
+            echo "version=$VERSION"
+            echo "tag=v$VERSION"
+            echo "image=ghcr.io/$OWNER_LC/$REPO_LC/gha-runner"
+            echo "build_tag=$VERSION-$(TZ=UTC date +%Y%m%d-%H%M%S)-$(git rev-parse --short HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: version changed?
+        id: changed
+        env:
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          LAST=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n1 | sed 's/^v//')
+          echo "last released: ${LAST:-<none>}, VERSION: $V"
+          if [ "$LAST" = "$V" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "VERSION unchanged since v$LAST: tested only, not released."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: ./.github/actions/go-env
+        with:
+          go-mod: go.mod
+          cache-dependency-path: go.sum
+
+      - name: vet, size caps, race tests + coverage floor
+        run: make ci
+
+      - name: schema up to date
+        run: make schema && git diff --exit-code -- config.schema.json
+
+      - uses: docker/login-action@v3
+        if: steps.changed.outputs.release == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Immutable versions (rfc BASE-001): refuse BEFORE publishing anything.
+      - name: refuse to republish an existing version
+        if: steps.changed.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+          IMG: ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail=0
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::git tag $TAG already exists"; fail=1
+          fi
+          if docker manifest inspect "$IMG" >/dev/null 2>&1; then
+            echo "::error::image $IMG is already published"; fail=1
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG")
+          if [ "$code" = 200 ]; then
+            echo "::error::GitHub Release $TAG already exists"; fail=1
+          fi
+          if [ "$fail" = 1 ]; then
+            echo "::error::version ${{ steps.v.outputs.version }} is already (partly) released; bump VERSION"
+            exit 1
+          fi
+
+      # --- runner image ---------------------------------------------------------
+      - uses: docker/setup-qemu-action@v3
+        if: steps.changed.outputs.release == 'true'
+        with:
+          platforms: arm64
+
+      # Base images through the host's registry cache when the runner has one
+      # (runbox-registries writes buildkitd.toml; rfc GHA-006, GHA-036).
+      - id: bk
+        if: steps.changed.outputs.release == 'true'
+        run: |
+          f=/etc/gha-scaleset/buildkitd.toml
+          if [ -r "$f" ]; then echo "config=$f" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.changed.outputs.release == 'true'
+        with:
+          buildkitd-config: ${{ steps.bk.outputs.config }}
+
+      - name: build + push runner image
+        id: img
+        if: steps.changed.outputs.release == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./image/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # Layer cache in GHCR (rfc GHA-036): unchanged layers (base images,
+          # the apt layer that takes ~6 min under arm64 emulation) are reused.
+          cache-from: type=registry,ref=${{ steps.v.outputs.image }}:buildcache
+          cache-to: type=registry,ref=${{ steps.v.outputs.image }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
+          build-args: |
+            GHA_RUNNER_VERSION=${{ steps.v.outputs.version }}
+            GHA_RUNNER_REVISION=${{ github.sha }}
+          tags: |
+            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
+            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.build_tag }}
+            ${{ steps.v.outputs.image }}:latest
+          labels: |
+            org.opencontainers.image.title=gha-runner
+            org.opencontainers.image.description=Ephemeral GitHub Actions runner with its own dockerd, for runbox + Sysbox
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+
+      # --- binary ---------------------------------------------------------------
+      - name: build binaries (default runner.image pinned to this release)
+        if: steps.changed.outputs.release == 'true'
+        run: |
+          make binaries IMAGE='${{ steps.v.outputs.image }}' IMAGE_TAG='${{ steps.v.outputs.version }}'
+          D=.dist; V='${{ steps.v.outputs.version }}'
+          "./bin/runbox-$V-linux-$(dpkg --print-architecture)" -version
+          mkdir -p "$D"
+          cp bin/runbox-"$V"-* "$D/"
+          cp config.schema.json "$D/runbox-$V-config.schema.json"
+          tar -czf "$D/runbox-$V-deploy.tar.gz" deploy examples config.schema.json README.md LICENSE NOTICE
+          (cd "$D" && sha256sum runbox-* > SHA256SUMS && cat SHA256SUMS)
+
+      - name: tag + GitHub release
+        if: steps.changed.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+          V: ${{ steps.v.outputs.version }}
+          IMAGE: ${{ steps.v.outputs.image }}
+          DIGEST: ${{ steps.img.outputs.digest }}
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "runbox v$V"
+          git push origin "$TAG"
+          cat > .dist/notes.md <<EOF
+          runbox $V
+
+          Runner image: \`$IMAGE:$V\` (\`$DIGEST\`), the binary's default \`runner.image\`.
+
+          Binaries: \`runbox-$V-linux-amd64\`, \`runbox-$V-linux-arm64\`, \`runbox-$V-darwin-arm64\`
+          (macOS: no per-job volumes and no noexec volume modes; see README "Platforms").
+          Runner image: multi-arch (linux/amd64, linux/arm64).
+
+          Install (Linux):
+          \`\`\`
+          arch=\$(dpkg --print-architecture)   # amd64 | arm64
+          curl -fsSLo /usr/local/bin/runbox https://github.com/${{ github.repository }}/releases/download/$TAG/runbox-$V-linux-\$arch
+          chmod 0755 /usr/local/bin/runbox
+          docker pull $IMAGE:$V
+          \`\`\`
+          Config schema: runbox-$V-config.schema.json. Examples and deploy files: runbox-$V-deploy.tar.gz.
+          EOF
+          # GitHub REST API: create release, then upload assets (runner has no gh CLI).
+          api=https://api.github.com/repos/${{ github.repository }}
+          body=$(jq -n --arg t "$TAG" --arg n "runbox v$V" --rawfile b .dist/notes.md \
+                   '{tag_name:$t, name:$n, body:$b, draft:false, prerelease:false}')
+          rel=$(curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                  "$api/releases" -d "$body")
+          upload=$(jq -r '.upload_url' <<<"$rel" | sed 's/{.*}//')
+          for f in .dist/runbox-* .dist/SHA256SUMS; do
+            curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" "$upload?name=$(basename "$f")" >/dev/null
+            echo "uploaded $(basename "$f")"
+          done
+
+      - name: summary
+        run: |
+          {
+            if [ "${{ steps.changed.outputs.release }}" = true ]; then
+              echo "### runbox ${{ steps.v.outputs.version }} released"
+              echo
+              echo "| | |"
+              echo "|---|---|"
+              echo "| Release | \`${{ steps.v.outputs.tag }}\` |"
+              echo "| Binaries | linux/amd64, linux/arm64, darwin/arm64 |"
+              echo "| Runner image | \`${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}\` |"
+              echo "| Digest | \`${{ steps.img.outputs.digest }}\` |"
+            else
+              echo "### runbox: tested, not released (VERSION ${{ steps.v.outputs.version }} already tagged)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

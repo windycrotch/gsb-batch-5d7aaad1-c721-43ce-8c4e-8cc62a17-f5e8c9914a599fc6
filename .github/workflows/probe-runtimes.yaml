@@ -1,0 +1,90 @@
+name: probe — runtime probe
+
+# Live check for rfc GHA-017 (selectable runner runtime): what a job sees on
+# a runc runner vs a sysbox-runc runner (nested Docker, bwrap from the
+# arx payment tests, devices, /sys). Runs only on SCRATCH scale sets
+# (`runs-on: gha-rt-runc` / `gha-rt-sysbox`, created by
+# docs/spikes/runtime-runc-2026-11/probe.sh on the server
+# while the test runs), triggered by pushing bench/gha-scaleset-rt-* branches.
+#
+# Each check prints "PROBE <runtime>:<check> <ok|FAIL|info> <detail>" and
+# appends it to $RUNNER_SHARED_DIR/probe-results (the scratch shared volume),
+# where the probe script collects it. Jobs never fail on a probe.
+
+on:
+  push:
+    branches: ['bench/gha-scaleset-rt-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        rt: [runc, sysbox, host]
+    runs-on: gha-rt-${{ matrix.rt }}
+    steps:
+      - name: runtime probe
+        shell: bash {0}   # probes: never abort on a failing check
+        run: |
+          rt=${{ matrix.rt }}
+          p() { echo "PROBE $rt:$1 $2 ${3:-}" | tee -a "$RUNNER_SHARED_DIR/probe-results"; }
+          p kernel info "$(uname -r)"
+          docker info --format '{{.ServerVersion}} {{.Driver}}' >/tmp/di 2>&1 && p docker:info ok "$(cat /tmp/di)" || p docker:info FAIL "$(tail -1 /tmp/di)"
+          out=$(docker run --rm alpine:3.20 echo nested-ok 2>&1 | tail -1)
+          [ "$out" = nested-ok ] && p docker:run ok || p docker:run FAIL "$out"
+          # the failing command from rfc GHA-017 Context, in a fixture
+          # container like the arx payment tests (SYS_ADMIN, unconfined)
+          out=$(docker run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined debian:bookworm-slim \
+            sh -c 'apt-get -qq update >/dev/null && apt-get -qq install -y bubblewrap >/dev/null && bwrap --die-with-parent --unshare-pid --ro-bind / / --tmpfs /tmp --proc /proc --dev /dev -- true && echo bwrap-ok' 2>&1 | tail -1)
+          [ "$out" = bwrap-ok ] && p bwrap:fixture ok || p bwrap:fixture FAIL "$out"
+          # host-facing surface: accidents a job (as root via sudo) can do
+          n=$(ls /dev | grep -cE '^(sd|nvme|vd|xvd|loop)' || true); [ "$n" = 0 ] && p dev:block ok "none" || p dev:block FAIL "$n block-ish nodes in /dev"
+          sudo -n sh -c 'mknod /tmp/sda b 8 0 2>/dev/null; head -c 512 /tmp/sda >/dev/null 2>&1' && p dev:mknod-read FAIL "root can read the host disk" || p dev:mknod-read ok "denied"
+          sudo -n sh -c 'echo 1 > /proc/sys/kernel/sysrq' 2>/dev/null && p proc:sysctl FAIL "kernel sysctl writable" || p proc:sysctl ok "read-only"
+          sudo -n sh -c 'echo h > /proc/sysrq-trigger' 2>/dev/null && p proc:sysrq info "write accepted (masked => /dev/null)" || p proc:sysrq ok "denied"
+          sudo -n sh -c 'echo 1 > /sys/kernel/mm/ksm/run' 2>/dev/null && p sys:write FAIL writable || p sys:write ok read-only
+          sudo -n modprobe dummy 2>/dev/null && p kmod FAIL "module loaded" || p kmod ok "denied"
+          sudo -n test -w /sys/fs/cgroup/cgroup.subtree_control && p cgroup:delegated ok || p cgroup:delegated info "not writable"
+          out=$(docker run --rm -m 64m alpine:3.20 cat /sys/fs/cgroup/memory.max 2>&1 | tail -1)
+          [ "$out" = 67108864 ] && p cgroup:nested-limit ok || p cgroup:nested-limit FAIL "$(docker run --rm -m 64m alpine:3.20 true 2>&1 | grep -o 'container init.*' | head -1 | cut -c1-300)"
+          # rm -rf / in a nested throwaway container: the runner survives
+          docker run --rm alpine:3.20 sh -c 'rm -rf --no-preserve-root / 2>/dev/null; true'
+          [ -x /usr/bin/docker ] && docker info >/dev/null 2>&1 && p rmrf:nested ok "runner intact" || p rmrf:nested FAIL
+          p id info "$(id -u):$(id -g) $(sudo -n true 2>/dev/null && echo sudo || echo nosudo) caps=$(grep CapBnd /proc/self/status | cut -f2)"
+      - name: software install and preinstalled tools (the job's view of the filesystem)
+        shell: bash {0}
+        run: |
+          # What a job sees of the filesystem in a host-runtime runner (run as runner uid 1001, with sudo)
+          p(){ echo "PROBE ${{ matrix.rt }}:FS $*" | tee -a "$RUNNER_SHARED_DIR/probe-results"; }
+          mount | awk '$3=="/"{print "FS root-mount: "$5" "$6}'
+          touch /usr/local/bin/x 2>/dev/null && p "write /usr as runner: yes" || p "write /usr as runner: no (normal: needs sudo)"
+          sudo -n touch /usr/local/bin/x && p "write /usr with sudo: yes" && sudo -n rm /usr/local/bin/x
+          sudo -n apt-get -qq update >/dev/null 2>&1 && sudo -n apt-get -qq install -y jq cowsay >/dev/null 2>&1 && /usr/games/cowsay ok >/dev/null && p "apt-get install jq cowsay: ok"
+          python3 -c 'import ssl,json;print("FS preinstalled python3+ssl: ok")' 2>/dev/null || p "python3: not in image"
+          git --version >/dev/null && p "preinstalled git: $(git --version)"
+          docker buildx version >/dev/null && p "preinstalled docker buildx: ok"
+          curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/ns.sh && p "download: ok"
+          pip_out=$(sudo -n bash -c 'apt-get -qq install -y python3-pip >/dev/null 2>&1 && pip3 install --break-system-packages -q cowsay 2>&1 | tail -1; python3 -c "import cowsay; print(\"pip ok\")"'); p "pip install: $pip_out"
+          mkdir -p ~/bin && printf '#!/bin/sh\necho custom-binary-ok\n' > ~/bin/t && chmod +x ~/bin/t && p "$(~/bin/t)"
+          p "/tmp: $(findmnt -no FSTYPE,OPTIONS /tmp | cut -c1-40)"
+          p "/sys: $(findmnt -no OPTIONS /sys | cut -d, -f1)  /proc/sys: $(findmnt -no OPTIONS /proc/sys | cut -d, -f1)"
+          p "free on /: $(df -h / | awk 'NR==2{print $4}')"
+          true
+      - name: stay up for the daemon's 60 s disk refresh (runner metrics)
+        run: docker run -d --name keep alpine:3.20 sleep 120 >/dev/null; sleep 75
+      - name: accident in the runner itself (host and runc only; the sandbox / container is thrown away)
+        # bench/gha-scaleset-rt-adopt-*: skipped (the daemon is killed and must adopt the live runner)
+        if: matrix.rt != 'sysbox' && !contains(github.ref_name, 'adopt')
+        shell: bash {0}
+        run: |
+          rt=${{ matrix.rt }}
+          p() { echo "PROBE $rt:$1 $2 ${3:-}" | tee -a "$RUNNER_SHARED_DIR/probe-results"; }
+          sudo -n apt-get remove -y -qq perl-base >/dev/null 2>&1; dpkg -s perl-base >/dev/null 2>&1 && p apt-remove info "perl-base kept (essential)" || p apt-remove ok "removed in the runner"
+          echo marker > "$RUNNER_SHARED_DIR/.rmrf-marker"
+          cp /usr/bin/sleep /tmp/sleep; cp /usr/bin/echo /tmp/echo   # tools for after
+          sudo -n rm -rf --no-preserve-root --one-file-system / 2>/dev/null
+          /tmp/echo "PROBE $rt:rmrf:runner ok survived rm -rf / ($(/tmp/echo /*))" >> "$RUNNER_SHARED_DIR/probe-results" 2>/dev/null || true

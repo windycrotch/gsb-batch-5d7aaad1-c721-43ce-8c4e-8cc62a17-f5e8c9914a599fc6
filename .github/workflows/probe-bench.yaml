@@ -1,0 +1,58 @@
+name: probe — startup benchmark
+
+# Measures how long a job waits for a gha-scaleset runner and where the time
+# goes. Triggered by pushes to bench/gha-scaleset-startup-* branches (or manually), so
+# it never runs on main. The daemon exports the same phases as
+# gha_scaleset_runner_prep_phase_seconds; each job here prints the runner's
+# own view (/run/gha-phases) next to GitHub's timestamps.
+#
+# Two jobs: `single` (one job, the colleague's case) and `burst` (8 at once:
+# with maxRunners 4 the first 4 start right away, the rest wait for a slot,
+# which is queueing, not overhead). runs-on: bbb-ci, so the old nt-broker
+# runner (which also answers `self-hosted`) never takes one.
+
+on:
+  push:
+    branches: ['bench/gha-scaleset-startup-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Baseline: the same job on a GitHub-hosted runner (GitHub's own startup).
+  hosted:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "github-hosted step-1 at $(date +%s.%N)"; docker info --format '{{.ServerVersion}}'
+
+  single:
+    runs-on: bbb-ci
+    steps: &steps
+      - name: prep phases (runner's own clock)
+        run: |
+          echo "runner: $RUNNER_NAME  job ${{ github.job }}  run ${{ github.run_id }}"
+          echo "step-1 started at $(date +%s.%N)"
+          cat /run/gha-phases 2>/dev/null || echo "(image without phase marks)"
+          awk 'NR==1{t0=$2} {printf "  %-14s +%.2fs\n", $1, $2-t0}' /run/gha-phases 2>/dev/null || true
+      - name: environment sanity (what jobs see first)
+        run: |
+          s=$(date +%s.%N); docker info --format '{{.ServerVersion}} {{.Driver}}' ; echo "docker info: $(echo "$(date +%s.%N) - $s" | bc)s"
+          s=$(date +%s.%N); docker pull -q busybox:1.36 >/dev/null; echo "docker pull busybox (via registry cache): $(echo "$(date +%s.%N) - $s" | bc)s"
+          s=$(date +%s.%N); docker run --rm busybox:1.36 true; echo "docker run: $(echo "$(date +%s.%N) - $s" | bc)s"
+          gha-registries show || true
+      - name: blocked addresses fail fast (no 2-minute hangs)
+        run: |
+          for t in 10.213.0.1:5000 172.17.0.1:5000 192.168.1.1:80; do
+            s=$(date +%s.%N); curl -s -m 30 -o /dev/null "http://$t/" || true
+            echo "$t refused after $(echo "$(date +%s.%N) - $s" | bc)s"
+          done
+
+  burst:
+    needs: single
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: bbb-ci
+    steps: *steps

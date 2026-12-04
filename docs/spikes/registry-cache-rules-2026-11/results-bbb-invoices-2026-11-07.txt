@@ -1,0 +1,26 @@
+pulled alpine:3.20 in 5.057s
+pulled busybox:1.36 in 5.211s
+pulled hello-world:latest in 4.855s
+pulled debian:12-slim in 6.989s
+stats: {"blobHits":0,"blobMisses":16,"bytesFromCache":0,"bytesUpstream":36534964,"evicted":0,"evictedBytes":0,"limitBytes":2147483648,"manifestHits":3,"manifestMisses":13,"notStored":8,"objects":21,"pinnedBytes":3721009,"refused":0,"reservedBytes":0,"ruleBytes:0:^docker\\.io/library/busybox$":2219758,"ruleBytes:exclude:^docker\\.io/library/alpine$":3721009,"runners":1,"staleServed":0,"unknownRunner":0,"upstreamGET":29,"upstreamHEAD":16,"usedBytes":36556088}
+objects on disk: 21
+  alpine objects: 8
+  busybox objects: 7
+  hello-world objects: 0
+  debian objects: 6
+RESULT 1: cache: false image stored nothing
+RESULT 2: busybox cached (before its TTL)
+waiting 35s for busybox's 20s TTL + a 10s sweep
+after TTL: busybox=0 alpine=8 debian=6 objects=14 (was 21)
+level=INFO msg="cache sweep" trigger=interval reason=ttl images=1 removed=7 freed="2.1 MiB" used="32.7 MiB" limit="2.0 GiB"
+RESULT 3: busybox (rule maxAge 20s) deleted from disk, manifest + layers
+RESULT 4: alpine (exclude) and debian (default 720h / pin) kept
+== size pressure: limit 1MiB, soft cap, everything but pins must go
+limit now 1 MiB
+after full sweep: alpine=8 debian=6 whoami=0 (was 10) objects=14
+level=INFO msg="cache sweep" trigger=start reason="above high water (90%), lru" images=1 removed=10 freed="4.9 MiB" used="32.7 MiB" limit="1.0 MiB"
+RESULT 5: above the limit, the unpinned image was evicted whole; pinned ones (exclude + pin rule) stayed
+level=INFO msg="registry cache rules" rules=3 pinned="32.7 MiB" byRule="map[2:^docker\\.io/library/debian$:29.2 MiB default:4.9 MiB exclude:^docker\\.io/library/alpine$:3.5 MiB]"
+DONE
+cleanup: dir=0 rule=0 user=no
+probes: 0

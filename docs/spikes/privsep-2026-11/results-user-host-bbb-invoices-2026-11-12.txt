@@ -1,0 +1,176 @@
+dangling volumes before: 192
+check: level=WARN msg="deprecated config" note="/tmp/gha-rtprobe/c.yaml: runner.idleTimeout is deprecated, use runner.timeouts.idle (accepted until 0.18.0)"
+level=INFO msg="preflight ok" profile=ho driver=github url=https://github.com/bigbadbyte pool=gha-rt-host runtime=host network=gha-ci image=ghcr.io/bigbadbyte/lib-devops/gha-runner:0.16.0
+level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.allowedRunt
+level=INFO msg="preflight ok" profile=rc driver=github url=https://github.com/bigbadbyte pool=gha-rt-runc runtime=runc network=gha-ci image=ghcr.io/bigbadbyte/lib-devops/gha-runner:0.16.0
+level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.allowedRunt
+level=INFO msg="preflight ok" profile=sb driver=github url=https://github.com/bigbadbyte pool=gha-rt-sysbox runtime=sysbox-runc network=gha-ci image=ghcr.io/bigbadbyte/lib-devops/gha-runner:0.16.0
+level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.allowedRunt
+level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.allowedRunt
+level=INFO msg=listening profile=sb driver=github scaleSet=gha-rt-sysbox id=75 labels=gha-rt-sysbox max=1
+level=INFO msg=listening profile=rc driver=github scaleSet=gha-rt-runc id=76 labels=gha-rt-runc max=1
+level=INFO msg=listening profile=ho driver=github scaleSet=gha-rt-host id=77 labels=gha-rt-host max=1
+READY 21:45:11
+/tmp/g26rt.sh: line 100: 1938949 Killed                  STATE_DIRECTORY=$W/state "$BIN" -config "$W/c.yaml" > "$W/daemon.log" 2>&1
+killed -9 at 21:46:07; host units: 1
+--- daemon
+22:45:06 level=WARN msg="deprecated config" note="/tmp/gha-rtprobe/c.yaml: runner.idleTimeout is deprecated, use runner.timeouts.idle (accepted until 0.18.0)"
+22:45:07 level=WARN msg="deprecated config" note="/tmp/gha-rtprobe/c.yaml: runner.idleTimeout is deprecated, use runner.timeouts.idle (accepted until 0.18.0)"
+22:45:07 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.al
+22:45:08 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.al
+22:45:12 level=INFO msg="runner started" profile=ho name=gha-rtprobe-ho-d5c7cf1c container=5316815f8b3a runners=1 register=465ms prepare=1ms container=910ms
+22:45:20 level=INFO msg="runner started" profile=rc name=gha-rtprobe-rc-b263d884 container=ea45ff3d51fa runners=1 register=501ms prepare=2ms container=670ms
+22:46:03 level=INFO msg="job started" profile=ho runner=gha-rtprobe-ho-d5c7cf1c job="probe (host)" repo=bigbadbyte/lib-devops 
+22:46:07 level=WARN msg="deprecated config" note="/tmp/gha-rtprobe/c.yaml: runner.idleTimeout is deprecated, use runner.timeouts.idle (accepted until 0.18.0)"
+22:46:07 level=WARN msg="deprecated config" note="/tmp/gha-rtprobe/c.yaml: runner.idleTimeout is deprecated, use runner.timeouts.idle (accepted until 0.18.0)"
+22:46:08 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.al
+22:46:09 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Trusted jobs only (root runner.al
+22:46:24 level=WARN msg="registry cache check failed; runners will pull directly until it works" err="pull probe docker.io via the registry cache: 0 Head \"http://10.213.0.1:5500/v2/r/probe-XhU8Jji61ZXAGRqpTzFvUX5gBpk2Wt
+22:46:26 level=WARN msg="previous session still active, retrying in 30s" profile=rc driver=github err="failed to create message session: failed to do the session request: conflict: request POST https://broker.actions.git
+22:46:26 level=WARN msg="previous session still active, retrying in 30s" profile=sb driver=github err="failed to create message session: failed to do the session request: conflict: request POST https://broker.actions.git
+22:46:26 level=WARN msg="previous session still active, retrying in 30s" profile=ho driver=github err="failed to create message session: failed to do the session request: conflict: request POST https://broker.actions.git
+22:46:56 level=WARN msg="previous session still active, retrying in 30s" profile=ho driver=github err="failed to create message session: failed to do the session request: conflict: request POST https://broker.actions.git
+22:46:56 level=INFO msg="job started" profile=rc runner=gha-rtprobe-rc-b263d884 job="probe (runc)" repo=bigbadbyte/lib-devops 
+22:48:16 level=INFO msg="runner removed" profile=rc name=gha-rtprobe-rc-b263d884 reason="container exited"
+22:48:26 level=INFO msg="runner started" profile=sb name=gha-rtprobe-sb-3e48cce2 container=3f2a4cdf91f0 runners=1 register=505ms prepare=1ms container=1.453s
+22:48:36 level=INFO msg="job started" profile=sb runner=gha-rtprobe-sb-3e48cce2 job="probe (sysbox)" repo=bigbadbyte/lib-devops 
+22:50:51 level=INFO msg="job completed" profile=sb runner=gha-rtprobe-sb-3e48cce2 job="probe (sysbox)" repo=lib-devops result=succeeded
+22:50:54 level=INFO msg="runner removed" profile=sb name=gha-rtprobe-sb-3e48cce2 reason="job completed"
+22:50:55 level=INFO msg="runner started" profile=rc name=gha-rtprobe-rc-eed037c3 container=6c50447ff0df runners=1 register=540ms prepare=1ms container=617ms
+22:52:07 level=INFO msg="runner removed" profile=ho name=gha-rtprobe-ho-d5c7cf1c reason="container exited"
+22:52:26 level=INFO msg="runner started" profile=ho name=gha-rtprobe-ho-60e903d8 container=0f06227453a0 runners=1 register=521ms prepare=1ms container=1.127s
+22:57:20 level=INFO msg="job completed" profile=ho runner=gha-rtprobe-ho-d5c7cf1c job="probe (host)" repo=lib-devops result=failed
+22:57:29 level=INFO msg="job completed" profile=rc runner=gha-rtprobe-rc-b263d884 job="probe (runc)" repo=lib-devops result=failed
+--- probes
+PROBE host:FS /sys: ro  /proc/sys: ro
+PROBE host:FS /tmp: tmpfs  rw,nosuid,nodev,relatime,inode64
+PROBE host:FS apt-get install jq cowsay: ok
+PROBE host:FS custom-binary-ok
+PROBE host:FS download: ok
+PROBE host:FS free on /: 436G
+PROBE host:FS pip install: WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv
+PROBE host:FS preinstalled docker buildx: ok
+PROBE host:FS preinstalled git: git version 2.55.0
+PROBE host:FS write /usr as runner: no (normal: needs sudo)
+PROBE host:FS write /usr with sudo: yes
+PROBE host:apt-remove info perl-base kept (essential)
+PROBE host:bwrap:fixture ok 
+PROBE host:cgroup:delegated ok 
+PROBE host:cgroup:nested-limit ok 
+PROBE host:dev:block ok none
+PROBE host:dev:mknod-read ok denied
+PROBE host:docker:info ok 29.9.2 overlayfs
+PROBE host:docker:run ok 
+PROBE host:id info 1001:1001 sudo caps=000001ffffbcffff
+PROBE host:kernel info 6.8.0-147-generic
+PROBE host:kmod ok denied
+PROBE host:proc:sysctl ok read-only
+PROBE host:proc:sysrq info write accepted (masked => /dev/null)
+PROBE host:rmrf:nested ok runner intact
+PROBE host:sys:write ok read-only
+PROBE runc:FS /sys: ro  /proc/sys: ro
+PROBE runc:FS /tmp: 
+PROBE runc:FS apt-get install jq cowsay: ok
+PROBE runc:FS custom-binary-ok
+PROBE runc:FS download: ok
+PROBE runc:FS free on /: 436G
+PROBE runc:FS pip install: WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv
+PROBE runc:FS preinstalled docker buildx: ok
+PROBE runc:FS preinstalled git: git version 2.55.0
+PROBE runc:FS write /usr as runner: no (normal: needs sudo)
+PROBE runc:FS write /usr with sudo: yes
+PROBE runc:apt-remove info perl-base kept (essential)
+PROBE runc:bwrap:fixture ok 
+PROBE runc:cgroup:delegated ok 
+PROBE runc:cgroup:nested-limit ok 
+PROBE runc:dev:block ok none
+PROBE runc:dev:mknod-read ok denied
+PROBE runc:docker:info ok 29.9.2 overlayfs
+PROBE runc:docker:run ok 
+PROBE runc:id info 1001:1001 sudo caps=000001ffffbcffff
+PROBE runc:kernel info 6.8.0-147-generic
+PROBE runc:kmod ok denied
+PROBE runc:proc:sysctl ok read-only
+PROBE runc:proc:sysrq info write accepted (masked => /dev/null)
+PROBE runc:rmrf:nested ok runner intact
+PROBE runc:sys:write ok read-only
+PROBE sysbox:FS /sys: rw  /proc/sys: rw
+PROBE sysbox:FS /tmp: 
+PROBE sysbox:FS apt-get install jq cowsay: ok
+PROBE sysbox:FS custom-binary-ok
+PROBE sysbox:FS download: ok
+PROBE sysbox:FS free on /: 436G
+PROBE sysbox:FS pip install: WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv
+PROBE sysbox:FS preinstalled docker buildx: ok
+PROBE sysbox:FS preinstalled git: git version 2.55.0
+PROBE sysbox:FS write /usr as runner: no (normal: needs sudo)
+PROBE sysbox:FS write /usr with sudo: yes
+PROBE sysbox:bwrap:fixture FAIL bwrap: Can't mount proc on /newroot/proc: No such file or directory
+PROBE sysbox:cgroup:delegated ok 
+PROBE sysbox:cgroup:nested-limit ok 
+PROBE sysbox:dev:block ok none
+PROBE sysbox:dev:mknod-read ok denied
+PROBE sysbox:docker:info ok 29.9.2 overlayfs
+PROBE sysbox:docker:run ok 
+PROBE sysbox:id info 1001:1001 sudo caps=000001ffffffffff
+PROBE sysbox:kernel info 6.8.0-147-generic
+PROBE sysbox:kmod ok denied
+PROBE sysbox:proc:sysctl FAIL kernel sysctl writable
+PROBE sysbox:proc:sysrq ok denied
+PROBE sysbox:rmrf:nested ok runner intact
+PROBE sysbox:sys:write ok read-only
+pip ok
+CHECK jobs:completed ok 3 (runc/host fail by design: rm -rf / in the runner)
+CHECK runc:bwrap ok 
+CHECK runc:nested-docker ok 
+CHECK sysbox:bwrap-still-fails info (expected: Sysbox bug)
+CHECK sysbox:nested-docker ok 
+CHECK log:runc-warn ok 
+CHECK log:sysbox-no-warn ok 
+gha_scaleset_runtime_info{confinement="container",driver="github",profile="rc",runtime="runc",scale_set="gha-rt-runc"} 1
+gha_scaleset_runtime_info{confinement="sandbox",driver="github",profile="ho",runtime="host",scale_set="gha-rt-host"} 1
+gha_scaleset_runtime_info{confinement="userns",driver="github",profile="sb",runtime="sysbox-runc",scale_set="gha-rt-sysbox"} 1
+CHECK metrics:runtime_info ok 
+CHECK metrics:runc-runner-series ok 
+CHECK metrics:runc-docker-disk ok 
+CHECK runc:dev:block ok 
+CHECK runc:dev:mknod-read ok 
+CHECK runc:proc:sysctl ok 
+CHECK runc:sys:write ok 
+CHECK runc:kmod ok 
+CHECK runc:cgroup:nested-limit ok 
+CHECK runc:rmrf:nested ok 
+CHECK host:bwrap:fixture ok 
+CHECK host:docker:run ok 
+CHECK host:dev:block ok 
+CHECK host:dev:mknod-read ok 
+CHECK host:sys:write ok 
+CHECK host:kmod ok 
+CHECK host:cgroup:nested-limit ok 
+CHECK host:rmrf:nested ok 
+CHECK metrics:host-runner-series ok 
+CHECK rmrf-runner-replaced:ho info not seen
+CHECK rmrf-runner-replaced:rc info not seen
+CHECK host-root-unchanged ok 29 entries
+CHECK host-service:docker ok 
+CHECK host-service:gha-scaleset ok 
+CHECK host-service:gha-dns ok 
+CHECK host-service:gha-registry-cache ok 
+CHECK volume-kept:ho ok 
+CHECK volume-kept:rc ok 
+CHECK host:lower-intact ok 
+CHECK runc:image-intact ok 
+host units left: 1; runner dirs: 1
+CHECK host:adopted-after-kill9 ok 
+CHECK privsep:helper-on ok 
+CHECK privsep:daemon-user ok pid 1944196 uid 994 caps 0000000000280003 nnp 1
+privsep: sockets held by the daemon: 12
+new socket file: /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/2938/fs/run/docker/extensions/callback.sock
+new socket file: /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/2938/fs/run/docker/metrics.sock
+new socket file: /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/2938/fs/run/docker/containerd/containerd-debug.sock
+CHECK log:no-errors ok 
+DONE
+scale set of sb deleted
+scale set of rc deleted
+scale set of ho deleted
+cleanup: containers=0 volumes-dangling=192 host-units=0 host-/=29

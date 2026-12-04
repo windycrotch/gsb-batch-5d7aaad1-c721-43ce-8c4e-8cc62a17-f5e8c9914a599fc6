@@ -1,0 +1,8 @@
+# Image build context is the repository root (the Dockerfile builds
+# docker-credential-gha from cmd/). Keep it small and deterministic.
+*
+!go.mod
+!go.sum
+!cmd/docker-credential-gha/
+!image/
+cmd/docker-credential-gha/*_test.go

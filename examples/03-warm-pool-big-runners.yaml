@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 03 - Heavy builds: fewer, bigger runners and one kept warm.
+#
+# minRunners: 1 keeps one idle runner booted (its private dockerd takes ~40-50 s
+# to start), so the first job of a burst starts immediately. Target count is
+# min(maxRunners, minRunners + assigned jobs).
+# A dedicated label lets heavy jobs opt in: runs-on: [self-hosted, linux, x64, large]
+url: https://github.com/bigbadbyte
+name: bbb-ci-large
+labels: [self-hosted, linux, x64, large]
+minRunners: 1
+maxRunners: 2
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+runner:
+  timeouts:
+    lifetime: 3h        # long builds, but kill anything stuck past 3 h
+    idle: 15m
+  resources:
+    max:
+      cpus: 8
+      memoryMB: 24576
+      pids: 65536

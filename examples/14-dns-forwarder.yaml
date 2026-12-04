@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 14 - Runner DNS forwarder (rfc GHA-018).
+#
+# On by default since 0.14.0: runners (and every container their jobs start:
+# container:, services:, docker run, builds, compose) resolve through a small
+# caching resolver on the runner bridge (runbox dns, unit runbox-dns)
+# instead of straight through Docker to the host's upstream servers. It
+# caches, merges identical lookups, retries across upstreams and never hands
+# out half an answer: a lost IPv4 (A) answer can no longer turn into an
+# IPv6-only answer and "connect: network is unreachable" on the IPv4-only
+# runner network.
+#
+#   sudo ./deploy/install-dns.sh /etc/runbox/config.yaml
+#   sudo systemctl enable --now runbox-dns && sudo systemctl restart runbox
+#
+# A job can still use any other resolver on purpose (its own resolv.conf,
+# docker run --dns, compose dns:): nothing intercepts port 53.
+url: https://github.com/bigbadbyte
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+
+dns:                                  # the forwarder itself: host-wide (root only)
+  enabled: true
+  listen: auto                        # the runner network's gateway IP:53, detected by the daemon (default)
+  upstreams: [host, 9.9.9.9]          # what the host uses, then Quad9 as a second opinion
+  timeout: 1s                         # per attempt; 3 attempts rotate across the servers
+  cache:
+    serveStale: 1h                    # upstreams down: answer from entries expired < 1h ago
+
+runner:
+  dns:                                # per runner config
+    aaaa: onlyIfNoA                   # IPv6 only for names without IPv4 (default)
+
+aux:
+  legacy:
+    url: https://github.com/legacy-org
+    name: legacy-ci
+    runner:
+      dns:
+        use: host                     # this client keeps Docker's own DNS (as before 0.14)

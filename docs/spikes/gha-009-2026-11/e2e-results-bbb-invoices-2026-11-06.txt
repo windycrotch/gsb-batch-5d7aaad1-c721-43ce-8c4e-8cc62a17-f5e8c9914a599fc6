@@ -1,0 +1,49 @@
+--- 20:14:53 setup
+--- 20:14:53 check before setup (network missing -> expected failure)
+time=2026-11-06T20:14:53.935+01:00 level=ERROR msg=setup err="network gha-e2e does not exist (it is created on the first real start)"
+--- 20:14:53 start scratch daemon
+level=INFO msg="firewall set up" summary="network gha-e2e (created) subnet=10.213.1.0/24 gateway=10.213.1.1 bridge=br-gha-e2e dns=192.0.2.10,192.0.2.11 hostPorts=none allow=192.168.77.10:8080"
+level=INFO msg="runner slices" root=gha-runners.slice cpus=1.5 memoryMB=1536
+level=INFO msg="dropping privileges" user=gha-e2e caps=chown,dac_override,sys_ptrace,sys_admin
+level=INFO msg="running unprivileged" uid=994 gid=985 caps=chown,dac_override,sys_ptrace,sys_admin bounding=chown,dac_override,sys_ptrace,sys_admin
+level=INFO msg="runner started" profile=default driver=github component=scaler name=gha-e2e-be77ca25 container=b3287a859aef runners=1
+RESULT 1: runner started by the dropped daemon
+RESULT 2: daemon child runs as gha-e2e, CapEff=0000000000280003 CapBnd=0000000000280003 NoNewPrivs=1
+    eff: 0x0000000000280003=cap_chown,cap_dac_override,cap_sys_ptrace,cap_sys_admin
+RESULT 2b: bounding set == kept caps, no_new_privs set
+runner cgroup: /gha.slice/gha-runners.slice/gha-runners-default.slice/docker-b3287a859aef7333d257f909c06eee085c4344cd3578931fe29e55fc10f97e3c.scope/init.scope
+RESULT 3: runner in profile slice
+slice cpu.max: 150000 100000 memory.max: 1610612736
+runner io.max: 8:0 rbps=max wbps=20971520 riops=max wiops=max
+RESULT 4: io write limit 20 MB/s set
+runner mounts:
+/var/lib/gha-scaleset/disks/gha-e2e-be77ca25/docker -> /var/lib/docker
+/var/lib/gha-scaleset/disks/gha-e2e-be77ca25/work -> /home/runner/_work
+
+957+0 records out
+1003511808 bytes (1.0 GB, 957 MiB) copied, 49.5255 s, 20.3 MB/s
+/dev/loop0           974   958         0 100% /home/runner/_work
+RESULT 5: runner disk capped at diskMB (1003511808 of 1572864000 bytes written)
+RESULT 6: private address (172.17.0.2) blocked from runner
+RESULT 7: internet + DNS reachable from runner
+RESULT 8: network.allow entry installed before drops
+--- 20:16:09 -check with daemon running (as root)
+level=INFO msg="firewall ok" summary="network gha-e2e (adopted) subnet=10.213.1.0/24 gateway=10.213.1.1 bridge=br-gha-e2e dns=192.0.2.10,192.0.2.11 hostPorts=none allow=192.168.77.10:8080"
+level=INFO msg="preflight ok" profile=default driver=github url=https://github.com/bigbadbyte pool=gha-e2e-009 runtime=sysbox-runc network=gha-e2e image=bbb-gha-runner:0.3.0
+--- 20:16:10 stop daemon: idle runner + its disk image removed
+after stop: runner containers=1 (young idle runner kept, expected 1) disk images=1 (expected 1)
+--- 20:16:14 restart scratch daemon: adopts the runner, then remove it with -kill-busy-on-exit
+level=INFO msg="adopting running leftover runner" profile=default driver=github component=scaler name=gha-e2e-be77ca25
+level=INFO msg="runner removed" profile=default driver=github component=scaler name=gha-e2e-be77ca25 reason=shutdown
+RESULT 9: runner removed with its disk image (no leftover files/mounts)
+daemon log tail:
+level=INFO msg=listening profile=default driver=github scaleSet=gha-e2e-009 id=6 labels=self-hosted,Linux,X64,gha-e2e-009 max=1
+level=INFO msg="runner started" profile=default driver=github component=scaler name=gha-e2e-be77ca25 container=b3287a859aef runners=1
+level=INFO msg="Handling initial session statistics" profile=default driver=github component=listener totalAssignedJobs=0
+level=INFO msg="Getting next message" profile=default driver=github component=listener lastMessageID=0
+level=INFO msg="Getting next message" profile=default driver=github component=listener lastMessageID=0
+level=INFO msg="leaving young runner running across restart (job may be in flight)" profile=default driver=github component=scaler name=gha-e2e-be77ca25
+DONE
+--- 20:16:31 cleanup
+left: containers=0 chains=0 net=0 user=no slices=0
+EXIT=0

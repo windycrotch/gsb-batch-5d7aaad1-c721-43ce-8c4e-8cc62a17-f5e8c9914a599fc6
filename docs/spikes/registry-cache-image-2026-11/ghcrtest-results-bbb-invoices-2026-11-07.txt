@@ -1,0 +1,18 @@
+--- 06:53:12 target ghcr.io/bigbadbyte/invoices-parsing-new/grafana/grafana:21667643306 (repo=bigbadbyte/invoices-parsing-new/grafana/grafana tag=21667643306)
+runner A: Login Succeeded
+  A: Digest: sha256:50f4270a7c2614f27c762acb16e80676c8d46feeec0fce4177ae24c2a8c9f9a7
+  A: Status: Downloaded newer image for ghcr.io/bigbadbyte/invoices-parsing-new/grafana/grafana:21667643306
+  A: ghcr.io/bigbadbyte/invoices-parsing-new/grafana/grafana:21667643306
+RESULT 1: runner A (docker login, relayed) resolves the private artifact through the cache
+runner B: Login Succeeded
+  B: Digest: sha256:50f4270a7c2614f27c762acb16e80676c8d46feeec0fce4177ae24c2a8c9f9a7
+  B: Status: Downloaded newer image for ghcr.io/bigbadbyte/invoices-parsing-new/grafana/grafana:21667643306
+  B: ghcr.io/bigbadbyte/invoices-parsing-new/grafana/grafana:21667643306
+  B counters: upstream bytes 47950 -> 47950, manifest hits 2 -> 4, blob hits 0 -> 2
+RESULT 2: runner B served from cache (upstream bytes unchanged, blob hits 0 -> 2)
+  C: Error response from daemon: failed to resolve reference "ghcr.io/bigbadbyte/invoices-parsing-new/grafana/grafana:21667643306": pull access denied, repository does not exist or may require authorization: authorization failed: no basic auth credentials
+RESULT 3: runner C without credentials refused although the chart is cached (denied)
+routing in runner A: ghcr.io -> gateway;
+stats: upstream 47950 -> 47950, fromCache=47950, refused=2, objects=32
+DONE
+cleanup: containers=0

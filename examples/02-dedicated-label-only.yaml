@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 02 - Opt-in only: jobs must ask for this scale set explicitly.
+#
+# labels: [] announces just the name, so only `runs-on: bbb-ci-isolated` lands
+# here. Use this while migrating repo by repo, or to keep it separate from other
+# self-hosted runners that also answer `self-hosted`.
+url: https://github.com/bigbadbyte
+name: bbb-ci-isolated
+labels: []
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem

@@ -1,0 +1,20 @@
+[Unit]
+Description=runbox registry cache storage (ext4 disk image of exactly storage.limit, loop-mounted with direct I/O at registryCache.dir)
+Documentation=https://github.com/bigbadbyte/runbox
+# A separate, unsandboxed oneshot so the mount happens in the HOST mount
+# namespace. (ExecStartPre=+ of the sandboxed cache unit runs inside that
+# unit's private namespace: the mount would be invisible to the host and lost
+# on restart.)
+Before=runbox-registry-cache.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/runbox registry-cache-storage -owner runbox-registry-cache -config /etc/runbox/registry-cache.yaml
+# The image stays mounted while the cache is down, but is unmounted when
+# this unit is stopped explicitly (e.g. before deleting/recreating the image).
+ExecStop=-/bin/umount /srv/runbox/registry-cache
+
+[Install]
+WantedBy=multi-user.target

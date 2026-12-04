@@ -1,0 +1,194 @@
+POST /containers/create?name=gha-acme-9f8e7d6c
+{
+  "Hostname": "gha-acme-9f8e7d6c",
+  "Domainname": "",
+  "User": "",
+  "AttachStdin": false,
+  "AttachStdout": false,
+  "AttachStderr": false,
+  "Tty": false,
+  "OpenStdin": false,
+  "StdinOnce": false,
+  "Env": [
+    "A=1",
+    "ACTIONS_RUNNER_INPUT_JITCONFIG=jit",
+    "B=2",
+    "DOCKERD_REGISTRY_MIRROR=http://10.213.0.1:5000",
+    "RUNBOX_REGISTRY_CACHE_URL=http://10.213.0.1:5500",
+    "RUNBOX_REGISTRY_CACHE_TOKEN=tok",
+    "RUNBOX_REGISTRY_CACHE_REGISTRIES=docker.io,ghcr.io",
+    "GHA_REGISTRY_CACHE_URL=http://10.213.0.1:5500",
+    "GHA_REGISTRY_CACHE_TOKEN=tok",
+    "GHA_REGISTRY_CACHE_REGISTRIES=docker.io,ghcr.io",
+    "GHA_GATEWAY_URL=http://10.213.0.1:5500",
+    "GHA_GATEWAY_TOKEN=tok",
+    "GHA_GATEWAY_REGISTRIES=docker.io,ghcr.io",
+    "RUNNER_SHARED_DIR=/mnt/shared",
+    "RUNNER_REPO_DIR=/mnt/repo",
+    "RUNNER_WORKFLOW_DIR=/mnt/workflow",
+    "RUNBOX_JOB_MOUNTS=/mnt/repo:/mnt/workflow",
+    "GHA_SCALESET_JOB_MOUNTS=/mnt/repo:/mnt/workflow",
+    "RUNBOX_DNS=10.213.0.1",
+    "GHA_RUNNER_DNS=10.213.0.1"
+  ],
+  "Cmd": null,
+  "Image": "img:1",
+  "Volumes": null,
+  "WorkingDir": "",
+  "Entrypoint": null,
+  "OnBuild": null,
+  "Labels": {
+    "io.bbb.gha-scaleset.managed": "true",
+    "io.bbb.gha-scaleset.owner": "acme/acme-ci",
+    "io.bbb.gha-scaleset.profile": "acme",
+    "io.bbb.gha-scaleset.registry-cache-token": "tok",
+    "io.bbb.gha-scaleset.runner": "gha-acme-9f8e7d6c",
+    "io.bbb.gha-scaleset.runtime": "sysbox-runc",
+    "io.bbb.gha-scaleset.scaleset": "acme-ci",
+    "io.github.bigbadbyte.runbox.managed": "true",
+    "io.github.bigbadbyte.runbox.owner": "acme/acme-ci",
+    "io.github.bigbadbyte.runbox.profile": "acme",
+    "io.github.bigbadbyte.runbox.registry-cache-token": "tok",
+    "io.github.bigbadbyte.runbox.runner": "gha-acme-9f8e7d6c",
+    "io.github.bigbadbyte.runbox.runtime": "sysbox-runc",
+    "io.github.bigbadbyte.runbox.scaleset": "acme-ci"
+  },
+  "HostConfig": {
+    "Binds": null,
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {
+        "max-file": "2",
+        "max-size": "20m"
+      }
+    },
+    "NetworkMode": "gha-ci",
+    "PortBindings": null,
+    "RestartPolicy": {
+      "Name": "no",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [
+      0,
+      0
+    ],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "",
+    "Dns": [
+      "10.213.0.1"
+    ],
+    "DnsOptions": null,
+    "DnsSearch": null,
+    "ExtraHosts": null,
+    "GroupAdd": null,
+    "IpcMode": "",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 0,
+    "Runtime": "sysbox-runc",
+    "Isolation": "",
+    "CpuShares": 12288,
+    "Memory": 10737418240,
+    "NanoCpus": 4000000000,
+    "CgroupParent": "gha-runners-acme.slice",
+    "BlkioWeight": 1000,
+    "BlkioWeightDevice": null,
+    "BlkioDeviceReadBps": [
+      {
+        "Path": "/dev/block/8:0",
+        "Rate": 419430400
+      }
+    ],
+    "BlkioDeviceWriteBps": [
+      {
+        "Path": "/dev/block/8:0",
+        "Rate": 209715200
+      }
+    ],
+    "BlkioDeviceReadIOps": [
+      {
+        "Path": "/dev/block/8:0",
+        "Rate": 5000
+      }
+    ],
+    "BlkioDeviceWriteIOps": [
+      {
+        "Path": "/dev/block/8:0",
+        "Rate": 2000
+      }
+    ],
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": null,
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 4294967296,
+    "MemorySwap": 10737418240,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": 16384,
+    "Ulimits": null,
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "/var/lib/gha-scaleset/disks/x/docker",
+        "Target": "/var/lib/docker"
+      },
+      {
+        "Type": "bind",
+        "Source": "/var/lib/gha-scaleset/disks/x/work",
+        "Target": "/home/runner/_work"
+      },
+      {
+        "Type": "bind",
+        "Source": "/run/gha-scaleset/stage/acme-shared",
+        "Target": "/mnt/shared"
+      },
+      {
+        "Type": "bind",
+        "Source": "/srv/tools",
+        "Target": "/opt/tools",
+        "ReadOnly": true
+      },
+      {
+        "Type": "bind",
+        "Source": "/srv/repos/.slots/gha-acme-9f8e7d6c",
+        "Target": "/mnt/repo",
+        "BindOptions": {
+          "Propagation": "rslave"
+        }
+      },
+      {
+        "Type": "bind",
+        "Source": "/srv/wf/.slots/gha-acme-9f8e7d6c",
+        "Target": "/mnt/workflow",
+        "BindOptions": {
+          "Propagation": "rslave"
+        }
+      }
+    ],
+    "MaskedPaths": null,
+    "ReadonlyPaths": null
+  }
+}

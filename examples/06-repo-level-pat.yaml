@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 06 - Single repository, personal access token instead of a GitHub App.
+#
+# Useful for a quick trial in a personal repo. A fine-grained PAT needs
+# "Administration: Read and write" on that repo (org-level: an org admin's PAT
+# with "Self-hosted runners: Read and write"). Prefer the App for anything shared.
+#
+# Keep the token out of the file and out of argv; pass it via the environment:
+#   RUNBOX_TOKEN=github_pat_... runbox -config 06-repo-level-pat.yaml
+url: https://github.com/bigbadbyte/lib-devops
+name: lib-devops-ci
+labels: [self-hosted]
+maxRunners: 2
+runner:
+  resources:
+    max:
+      cpus: 2
+      memoryMB: 4096

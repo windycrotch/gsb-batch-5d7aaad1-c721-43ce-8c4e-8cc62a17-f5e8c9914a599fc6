@@ -1,0 +1,54 @@
+level=INFO msg="per-run metrics enabled" ttl=4m0s maxRuns=100 state=/tmp/gha-runprobe/state/per-run-metrics.json
+READY 19:05:44
+--- daemon
+20:05:43 level=INFO msg="per-run metrics enabled" ttl=4m0s maxRuns=100 state=/tmp/gha-runprobe/state/per-run-metrics.json
+20:16:43 level=INFO msg="job started" runner=gha-runprobe-50e320df job=load repo=bigbadbyte/lib-devops 
+20:16:43 level=INFO msg="job started" runner=gha-runprobe-279550f3 job=nested repo=bigbadbyte/lib-devops 
+20:16:43 level=INFO msg="job started" runner=gha-runprobe-b2989053 job=nested repo=bigbadbyte/lib-devops 
+20:16:43 level=INFO msg="job started" runner=gha-runprobe-b232d0d6 job=load repo=bigbadbyte/lib-devops 
+20:16:43 level=INFO msg="job completed" runner=gha-runprobe-50e320df job=load repo=lib-devops result=succeeded
+20:16:43 level=INFO msg="job summary" run=42883524764 event=push repo=bigbadbyte/lib-devops workflow=tools-gha-scaleset-runs.yaml job=load runner=gha-runprobe-50e320df job_mode=host cpu_s=61.06 mem_peak=206323712 io_read=548864 io_write=68173824 net_rx=309440 
+20:16:45 level=INFO msg="runner removed" name=gha-runprobe-50e320df reason="job completed"
+20:16:51 level=INFO msg="job completed" runner=gha-runprobe-b232d0d6 job=load repo=lib-devops result=succeeded
+20:16:51 level=INFO msg="job summary" run=42883525188 event=push repo=bigbadbyte/lib-devops workflow=tools-gha-scaleset-runs.yaml job=load runner=gha-runprobe-b232d0d6 job_mode=host cpu_s=57.69 mem_peak=201482240 io_read=28672 io_write=68169728 net_rx=303340 n
+20:16:53 level=INFO msg="runner removed" name=gha-runprobe-b232d0d6 reason="job completed"
+20:16:53 level=INFO msg="job completed" runner=gha-runprobe-279550f3 job=nested repo=lib-devops result=succeeded
+20:16:53 level=INFO msg="job summary" run=42883524764 event=push repo=bigbadbyte/lib-devops workflow=tools-gha-scaleset-runs.yaml job=nested runner=gha-runprobe-279550f3 job_mode=host cpu_s=44.97 mem_peak=206839808 io_read=319488 io_write=14991360 net_rx=42235
+20:16:55 level=INFO msg="runner removed" name=gha-runprobe-279550f3 reason="job completed"
+20:16:55 level=INFO msg="job completed" runner=gha-runprobe-b2989053 job=nested repo=lib-devops result=succeeded
+20:16:55 level=INFO msg="job summary" run=42883525188 event=push repo=bigbadbyte/lib-devops workflow=tools-gha-scaleset-runs.yaml job=nested runner=gha-runprobe-b2989053 job_mode=host cpu_s=39.94 mem_peak=202485760 io_read=380928 io_write=15060992 net_rx=41202
+20:16:57 level=INFO msg="runner removed" name=gha-runprobe-b2989053 reason="job completed"
+CHECK runs:distinct ok 42883524764 42883525188
+CHECK log:job-summary ok 4 lines
+CHECK runLabels:42883524764 ok event="push" job="nested" job_id="5b895e1f 
+CHECK runLabels:42883525188 ok event="push" job="load" job="nested" job_id="c117fd33 job_id="c1404c6e 
+CHECK text:no-exemplars ok 
+CHECK text:classic-le ok le="16"
+CHECK openmetrics:exemplars ok 29 buckets, e.g. # {workflow_run_id="42883525188",runner="gha-runprobe-b232d0d6",event="push"} 57.686296999999996
+CHECK perRun:42883524764 ok 16 _count series, cpu: job="load" } 61.063259 job="nested" } 44.967895 
+CHECK perRun:42883525188 ok 16 _count series, cpu: job="load" } 57.686296999999996 job="nested" } 39.941379999999995 
+CHECK perRun:sums-to-job ok count job_*=4 run_job_*=4
+series: text total 948, run_job_* 390, bytes text 191496 om 196537
+CHECK prom:native:42883524764 ok histogram_count=2 (2 jobs)
+CHECK prom:classic:42883524764 ok _count=2
+CHECK prom:native:42883525188 ok histogram_count=2 (2 jobs)
+CHECK prom:classic:42883525188 ok _count=2
+CHECK prom:exemplars ok 4 ['42883524764', '42883525188']
+CHECK prom:classic-quantile ok p90 cpu=59.2 s
+CHECK prom:le-values info ['1.0', '4.0', '16.0', '64.0']
+CHECK prom:native-quantile ok p90 cpu=61.819925051190125 s (native)
+CHECK vm:classic:42883524764 ok _count=2
+CHECK vm:classic:42883525188 ok _count=2
+CHECK vm:classic-quantile ok p90 cpu=59.2 s
+CHECK vm:le-values info ['1', '4', '16', '64']
+CHECK vm:scrape ok [('up', '')]
+CHECK vector:per-run-histogram ok 39 events, kinds=['aggregated_histogram'], runs=['42883524764', '42883525188']
+CHECK vector:histograms-parsed ok 11886 events, stray _bucket names: 0
+2026-11-10T19:05:42.653052Z  WARN source{component_kind="source" component_id=gha component_type=prometheus_scrape}:http: vector::internal_events::http_client: HTTP error. error=error trying to connect: tcp connect error: Connection refused (os error 111) error_type="request_failed" stage="processing"
+2026-11-10T19:05:42.653210Z ERROR source{component_kind="source" component_id=gha component_type=prometheus_scrape}: vector::internal_events::http_client_source: HTTP request processing error. url=http://172.21.0.1:19465/metrics error=CallRequest { source: hyper::Error(Connect, Custom { kind: Other, error: ConnectError("tcp connect error", Os { code: 111, kind: ConnectionRefused, message: "Connection refused" }) }) } error_type="request_failed" stage="receiving"
+CHECK perRun:restart ok 390 series after restart (7323 B state)
+CHECK perRun:ttl ok run_job_* gone after ttl, daemon still exporting (build_info=1)
+state file entries after ttl: 0
+DONE
+scale set gha-run-probe deleted
+cleanup: containers=0

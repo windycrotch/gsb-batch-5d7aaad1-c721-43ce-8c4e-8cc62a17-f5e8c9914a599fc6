@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 10 - Extra volumes: mount arbitrary host paths into runners.
+#
+# Any volume name other than shared/repo/workflow is an extra volume: the host
+# path (directory, file, socket, device) is bind-mounted as-is when the runner
+# starts. Same fields as the predefined volumes:
+#   hostPath   host path ("" disables)
+#   mountPath  where it appears in the runner (required)
+#   mode       r/w/x or one octal digit; default rx for extra volumes.
+#              no w -> read-only, no x -> noexec. Kernel-enforced: root in the
+#              job cannot remount it writable or executable.
+#   unsafe     must be true for paths that break isolation: docker/containerd
+#              sockets, /, /proc, /sys, /dev, /etc, /root, /home, /var/lib/docker...
+#
+# Extra volumes are NOT managed: no per-repo split, no ownership changes. Files
+# show up with their host uid/gid (Sysbox ID-maps them), so make them readable
+# by uid 1001 (the runner user) or world-readable.
+url: https://github.com/bigbadbyte
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+
+volumes:
+  # Pre-installed toolchains, read + execute (the default mode).
+  toolchains:
+    hostPath: /opt/toolchains
+    mountPath: /opt/toolchains
+
+  # Static data, read-only and not executable.
+  fixtures:
+    hostPath: /srv/ci-fixtures
+    mountPath: /mnt/fixtures
+    mode: r
+
+  # A single file.
+  ca-bundle:
+    hostPath: /etc/ssl/certs/ca-certificates.crt
+    mountPath: /etc/ssl/certs/host-ca.crt
+    mode: r
+    unsafe: true          # under /etc: needs the explicit acknowledgement
+
+  # The HOST Docker daemon. Jobs can then start privileged containers on the host,
+  # mount / and read every secret: equivalent to root on the server, and it
+  # bypasses Sysbox entirely. Only for repos you would give root on this machine.
+  # Usage in a job:  docker -H unix:///var/run/host-docker.sock ps
+  # (the runner's own dockerd stays at /var/run/docker.sock).
+  host-docker:
+    hostPath: /var/run/docker.sock
+    mountPath: /var/run/host-docker.sock
+    mode: rw              # connecting to a socket needs write
+    unsafe: true
+
+aux:
+  # A client that must not get any of that: disable the inherited extra volumes.
+  gloss:
+    url: https://github.com/gloss-studio
+    name: gloss-ci
+    app: {installationID: 501}
+    volumes:
+      host-docker: {hostPath: ""}
+      ca-bundle: {hostPath: ""}
+      toolchains: {mode: r}        # may read the toolchains, not run them

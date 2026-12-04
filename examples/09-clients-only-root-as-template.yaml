@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 09 - Shared runner host for clients only: the root is just a template.
+#
+# The root has no url, so it registers nothing ("default" profile inactive). It
+# only sets the server-wide limits and shared defaults every client inherits.
+# Run a single client:          runbox -config this.yaml -profile acme
+# Inspect what each one gets:   runbox -config this.yaml -print-config
+maxRunners: 8                  # server cap across all clients
+minRunners: 0
+labels: [self-hosted, linux, x64]
+app:                           # one App (ours), installed in each client org
+  clientID: Iv23liEXAMPLEclient1
+  privateKeyFile: /etc/runbox/app.pem
+runner:
+  timeouts: {lifetime: 2h}
+  resources:
+    max:
+      cpus: 4                      # ceiling for every client
+      memoryMB: 8192
+      diskMB: 30720                # each runner's own disk capped at 30 GiB (ceiling)
+limits:                        # all clients' runners together (runbox-runners.slice)
+  cpus: 12
+  memoryMB: 32768
+user: runbox                   # run unprivileged after setup
+logFormat: json
+
+aux:
+  acme:
+    url: https://github.com/acme-corp
+    name: acme-ci
+    app: {installationID: 777}
+  globex:
+    url: https://github.com/globex
+    name: globex-ci
+    maxRunners: 2              # small client: at most 2 of the 8 slots
+    limits: {cpus: 4, memoryMB: 8192}   # and at most 4 CPUs / 8 GiB of the 12 / 32
+    app: {installationID: 778}
+  initech:
+    # Single repository instead of an org.
+    url: https://github.com/initech/tps-reports
+    name: tps-ci
+    minRunners: 1              # their builds are latency sensitive
+    app: {installationID: 779}
+    runner:
+      timeouts: {lifetime: 30m}
+      resources:
+        max:
+          cpus: 2

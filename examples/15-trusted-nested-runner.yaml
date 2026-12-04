@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 15 - Sysbox runners for everything, plus a trusted scale set for jobs that
+#      need nested namespaces (bubblewrap), on one host (rfc GHA-017).
+#
+# Sysbox can't run `bwrap ... --proc /proc` (a Sysbox bug: procfs mount after
+# pivot_root into a fresh tmpfs; nestybox/sysbox#1058). Tests that sandbox their services with
+# bubblewrap fail there. Instead of weakening every runner, one extra profile
+# runs those jobs under runc:
+#
+#   - everyday jobs (runs-on: [self-hosted, linux, x64]): sysbox-runc as before
+#   - trusted jobs (runs-on: [self-hosted, trusted-nested]): runc. Protected
+#     from accidents (no host block devices, read-only /sys and kernel
+#     sysctls, no module loading, rm -rf / only hits the runner) but NOT from
+#     a job that deliberately escapes: only for repositories you trust.
+#
+# The root lists runc in runner.allowedRuntimes: that is the acknowledgement.
+# Without it, aux.trusted.runner.runtime: runc is a config error. runc has no
+# per-job volumes (no user namespace to map them into), so the profile turns
+# them off. For runtime: host instead of runc (a process tree on the host
+# with a copy-on-write root), the daemon must stay root: no `user:` line.
+url: https://github.com/bigbadbyte
+name: bbb-ci
+labels: [self-hosted, linux, x64]
+maxRunners: 5                   # server-wide: 4 everyday + 1 trusted
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+
+runner:
+  runtime: sysbox-runc                   # default for every profile
+  allowedRuntimes: [sysbox-runc, runc]   # root only: who may weaken isolation
+  resources:
+    max: {cpus: 4, memoryMB: 10240}
+
+volumes:
+  shared: {hostPath: /srv/runbox/shared}
+  repo: {hostPath: /srv/runbox/repos}
+
+aux:
+  trusted:
+    url: https://github.com/bigbadbyte
+    name: bbb-ci-trusted
+    labels: [self-hosted, trusted-nested]   # only jobs asking for it land here
+    maxRunners: 1
+    runner:
+      runtime: runc
+    volumes:
+      shared: {hostPath: /srv/runbox/shared-trusted}   # don't share caches with untrusted runners
+      repo: {hostPath: ""}                          # runc: no per-job volumes

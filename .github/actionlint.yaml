@@ -1,0 +1,14 @@
+# Self-hosted runner labels used by the workflows: the main pool (repository
+# variable RUNS_ON) and the throwaway scale sets of the probe-*.yaml workflows
+# (created by the docs/spikes/*/probe.sh scripts for one live check each).
+self-hosted-runner:
+  labels:
+    - bbb-ci
+    - gha-adm-a
+    - gha-adm-b
+    - gha-ctr-probe
+    - gha-run-probe
+    - gha-st-probe
+    - gha-to-probe
+    - gha-login-probe
+    - gha-rt-*

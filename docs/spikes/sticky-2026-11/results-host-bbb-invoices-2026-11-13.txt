@@ -1,0 +1,40 @@
+level=INFO msg=listening profile=default driver=github scaleSet=gha-st-probe id=83 labels=gha-st-probe max=1
+READY 23:19:49
+--- daemon
+00:19:47 level=WARN msg="runners of this profile are NOT isolated from the host like sysbox-runc runners: protected from accidents, but a job can deliberately escape (no user namespace). Tru
+00:19:57 level=INFO msg="runner started" name=gha-stprobe-e0f5dc45 container=e6f50741fa6d runners=1 register=672ms prepare=0s container=588ms
+00:20:21 level=INFO msg="job started" runner=gha-stprobe-e0f5dc45 job=first repo=bigbadbyte/lib-devops workflowRef=bigbadbyte/lib-devops/.github/workflows/tools-gha-scaleset-sticky.yaml@refs
+00:20:21 level=INFO msg="job completed" runner=gha-stprobe-e0f5dc45 job=first repo=lib-devops result=succeeded
+00:20:22 level=INFO msg="runner removed" name=gha-stprobe-e0f5dc45 reason="job completed"
+00:20:23 level=INFO msg="runner started" name=gha-stprobe-080a8a6c container=6abdcd0f07da runners=1 register=489ms prepare=0s container=961ms
+00:20:37 level=INFO msg="job started" runner=gha-stprobe-080a8a6c job=second repo=bigbadbyte/lib-devops workflowRef=bigbadbyte/lib-devops/.github/workflows/tools-gha-scaleset-sticky.yaml@ref
+00:20:37 level=INFO msg="job completed" runner=gha-stprobe-080a8a6c job=second repo=lib-devops result=succeeded
+00:20:37 level=INFO msg="runner removed" name=gha-stprobe-080a8a6c reason="job completed"
+--- runner logs (errors)
+## 6abdcd0f07da.log
+Error response from daemon: configured logging driver does not support reading
+## e6f50741fa6d.log
+Error response from daemon: can not get logs from container which is dead or marked for removal
+--- probes
+PROBE sticky:first:apt ok 
+PROBE sticky:first:clean ok 
+PROBE sticky:first:docker-pull ok 
+PROBE sticky:second:apt-kept ok 
+PROBE sticky:second:docker-image-kept ok 
+PROBE sticky:second:root-file-kept ok 
+PROBE sticky:second:runner-name info gha-stprobe-080a8a6c
+PROBE sticky:second:work-kept ok 
+CHECK jobs:succeeded ok 2
+CHECK first:clean ok 
+CHECK first:apt ok 
+CHECK second:apt-kept ok 
+CHECK second:root-file-kept ok 
+CHECK second:docker-image-kept ok 
+CHECK second:work-kept ok 
+CHECK runners:distinct info 2 distinct runner names (one fresh JIT registration each)
+profile default: sticky state default/gha-st-probe dropped
+CHECK reset:cmd ok 
+CHECK reset:gone ok 
+DONE
+scale set deleted
+cleanup: containers=0 sticky-images=0 sticky-volumes=0 host-/=29

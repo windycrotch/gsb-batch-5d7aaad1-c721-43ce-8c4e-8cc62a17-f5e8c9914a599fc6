@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 08 - One server, several clients (GitHub orgs), each with its own GitHub App.
+#
+# The root is our own org ("default" profile). Each aux.<name> is another client:
+# its own scale set + listener, inheriting everything from the root except what
+# it overrides. Root values act as server-wide limits:
+#   - maxRunners: 6 here is the server cap. bbb + gloss + acme together never run
+#     more than 6 runners; each client's own maxRunners may only be LOWER.
+#   - minRunners: the floor; clients may raise it, and all clients' minRunners
+#     together must fit in the root maxRunners (here 0 + 1 + 0 <= 6).
+#   - runner.resources.max.*/runner.timeouts.*: ceilings.
+#   - runner.runtime, runner.network, logLevel, logFormat: root only.
+# See `runbox -h` for the full list.
+#
+# Each client's GitHub App is installed in THEIR org. A client may also use our
+# App if they install it (same clientID + key, different installationID).
+url: https://github.com/bigbadbyte
+maxRunners: 6
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+volumes:
+  shared:
+    hostPath: /srv/runbox/bbb/shared
+  repo:
+    # Inherited by every client. Safe to share across clients: each job only
+    # ever gets <hostPath>/<its owner>/<its repo>.
+    hostPath: /srv/runbox/repos
+  workflow:
+    # Same: <hostPath>/<owner>/<repo>/<workflow>, never shared across repos.
+    hostPath: /srv/runbox/workflows
+
+aux:
+  gloss:
+    url: https://github.com/gloss-studio
+    name: gloss-ci
+    maxRunners: 3          # at most 3 of the 6 server slots
+    minRunners: 1          # always one warm runner for them
+    app:                   # their own App: all three keys
+      clientID: Iv23liGLOSSxxxxxxxxx
+      installationID: 501
+      privateKeyFile: /etc/runbox/gloss.pem
+    runner:
+      resources:
+        max:
+          cpus: 2              # smaller runners than ours (ceiling: root 4)
+          memoryMB: 6144
+    volumes:
+      # A shared volume never spans different GitHub owners (the daemon refuses
+      # to start otherwise). Give each client its own directory, or "" to disable.
+      shared:
+        hostPath: /srv/runbox/gloss/shared
+        mountPath: /mnt/gloss-shared   # their workflows expect this path
+
+  acme:
+    # Uses OUR App, installed in their org: only the installation differs.
+    url: https://github.com/acme-corp
+    name: acme-ci
+    maxRunners: 2
+    labels: [self-hosted, acme]   # their workflows use runs-on: [self-hosted, acme]
+    app:
+      installationID: 777
+    volumes:
+      shared:
+        hostPath: ""              # no shared volume for this client
+      repo:
+        hostPath: /srv/runbox/acme-repos   # their per-repo data on its own disk

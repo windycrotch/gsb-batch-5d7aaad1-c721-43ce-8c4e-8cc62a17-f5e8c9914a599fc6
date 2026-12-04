@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=../config.schema.json
+#
+# 04 - Persistent volumes + registry cache.
+#
+# Two kinds of persistent host directories, both optional:
+#
+#   volumes.shared  one directory, mounted read-write into EVERY runner of this
+#                   profile at /mnt/shared ($RUNNER_SHARED_DIR in jobs). Shared by
+#                   concurrent jobs of all repositories. Good for caches that are
+#                   safe to share (tool downloads, pip/npm/go caches keyed by hash).
+#
+#   volumes.repo    a base directory; a job of owner/repo gets ONLY
+#                   <hostPath>/<owner>/<repo>, mounted at /mnt/repo
+#                   ($RUNNER_REPO_DIR). Other repositories' data is never visible.
+#                   It is attached when the job starts, before its first step.
+#                   Concurrent jobs of the same repo share it.
+#
+#   volumes.workflow  a base directory; every job of every run of a workflow gets
+#                   <hostPath>/<owner>/<repo>/<workflow file name> at /mnt/workflow
+#                   ($RUNNER_WORKFLOW_DIR), e.g. .../lib-devops/ci for ci.yml.
+#                   Keyed by the job's own repository, so a reusable workflow
+#                   called from several repos gets one directory per caller.
+#                   Separates concerns between workflows of one repo (no
+#                   collisions between e.g. ci and release caches); it is not a
+#                   security boundary (anyone who can edit one workflow can edit
+#                   all of the repo's workflows).
+#
+# Both persist across jobs and are the only state that crosses job boundaries.
+# A job can poison what later jobs of the same scope read; only enable shared
+# if every repo that can reach this scale set is trusted (see README "Volumes").
+#
+# Host setup (owned by the runner uid 1001):
+#   install -d -m 0750 -o 1001 -g 1001 /srv/runbox/shared /srv/runbox/repos /srv/runbox/workflows
+#
+# Registry cache: pulls from these registries (public and private images) are
+# cached on the host and shared by all runners; access is still decided by the
+# registry for each runner. Full explanation: 12-registry-cache.yaml.
+# (The older Docker Hub-only runner.registryMirror + deploy/registry-mirror is
+# legacy; the firewall opens its port when it points at the bridge IP.)
+url: https://github.com/bigbadbyte
+app:
+  clientID: Iv23liEXAMPLEclient1
+  installationID: 12345678
+  privateKeyFile: /etc/runbox/app.pem
+volumes:
+  shared:
+    hostPath: /srv/runbox/shared     # mountPath defaults to /mnt/shared
+  repo:
+    hostPath: /srv/runbox/repos      # mountPath defaults to /mnt/repo
+  workflow:
+    hostPath: /srv/runbox/workflows  # mountPath defaults to /mnt/workflow
+runner:
+  registries: [docker.io, ghcr.io]
+registryCache:
+  enabled: true
+  storage:
+    limit: 30GiB                  # ext4 image of exactly 30 GiB (cap: hard default)
+  eviction:
+    maxAge: 14d                   # unused images are deleted after 14 days
+  # Per-image TTLs, pins, outage behaviour: see 12-registry-cache.yaml.

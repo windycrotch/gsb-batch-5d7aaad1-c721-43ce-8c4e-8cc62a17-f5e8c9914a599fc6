@@ -1,0 +1,114 @@
+rfc GHA-029 live checks, bbb-invoices, 2026-11-17. Binary from the GHA-029
+working tree (0.19.0-dev2), scratch scale sets, user: gha-scaleset (like
+prod), next to the prod daemon (unaffected, active throughout).
+
+probe.sh: in-process reload of a running daemon (two sysbox profiles
+gha-cr-a, gha-cr-b; config file edited, systemctl-style SIGHUP to the root
+parent, which owns the source and signals the child):
+
+CHECK 1:live-minRunners ok warm runner started        (minRunners 0 -> 1, live)
+CHECK 1:no-restart ok same parent/child pids
+CHECK 1:diff-logged ok                                (config reloaded ... diff)
+CHECK 2:profile-removed ok                            (aux b deleted from the file)
+CHECK 2:no-restart ok
+CHECK 2:a-untouched ok                                (a's runner kept)
+CHECK 3:invalid-not-applied ok                        (minRunners 5 > maxRunners 2)
+CHECK 3:still-running ok
+CHECK 4:restart-exit-75 ok                            (logFormat: restart class)
+CHECK 4:restart-logged ok
+CHECK 4:runner-survives ok adopted by the next start
+cleanup: scale sets deleted, containers=0
+
+First run found a bug: removing aux b produced a graceful restart (step 2
+FAIL), because b's restart-class keys (limits, volumes, ...) disappeared
+from the diff. Fixed: keys of a profile added or removed as a whole are
+topology (the supervisor starts/stops it), not a restart
+(restartOnly; TestRestartKeysIgnoreAddedRemovedProfiles). Second run above.
+
+git-bootstrap.sh: config.src git over HTTPS against github.com (public
+repository actions/checkout@v4.2.2, .github/dependabot.yml; no private
+config repository yet):
+
+CHECK 1:fetched-mirrored ok 539 bytes, 0600
+CHECK 1:src-sidecar ok version: "11bd71901bbe5b1630ceea73d27597364c9af683"
+CHECK 1:logged ok
+CHECK 1:content-matches-github ok                     (byte-identical to raw.githubusercontent.com)
+CHECK 2:origins-refused ok                            (url outside config.src.origins: nothing fetched)
+CHECK 3:fallback ok                                   (unreachable ref + existing -config: WARN, continues)
+CHECK 4:no-copy-refused ok                            (unreachable, no copy: clear error)
+
+Not covered live: a private repository (HTTPS token / SSH deploy key),
+pending owner credentials; SSH and auth errors are covered by the CFG-001
+integration tests against real git upload-pack.
+
+private-git.sh (owner: no private repository/credentials available, so a
+scratch PRIVATE git server: Gitea 1.24 in docker on bbb-invoices, private
+repository, read-only token (scope read:repository), read-only deploy key):
+
+CHECK setup:gitea ok private repo, token (read:repository), read-only deploy key
+CHECK setup:private ok anonymous HTTP 401
+CHECK A1:http-token ok fetched + resolved                 (token from env GHA_SCALESET_CONFIG_SRC_SECRET)
+CHECK A2:http-anonymous-refused ok authentication failed (HTTP 401)
+CHECK A3:http-wrong-token ok refused, token not echoed
+CHECK A4:ssh-deploy-key ok                                (secretFile + knownHosts)
+CHECK A5:ssh-wrong-key ok                                 (authentication failed)
+CHECK A6:ssh-host-key-mismatch ok
+CHECK A7:scp-form info                                    (git@host:path implies port 22; Gitea listens on 2299)
+CHECK B1:bootstrap-from-private-repo ok version=7055bca57e72   (no config file on disk before start)
+CHECK B2:mirror-0600 ok
+CHECK B3:child-never-sees-secret ok                       (/proc/<child>/environ: no token)
+CHECK B4:secret-not-on-disk ok                            (state dir incl. the child's document copy)
+CHECK B5:push-applied-live ok warm runner after the push  (git push minRunners 0 -> 1; config.interval 10s)
+CHECK B6:no-restart ok
+CHECK B7:mirror-updated ok
+config reloaded ... classes=live diff="global.minRunners: 0 -> 1; profiles.default.minRunners: 0 -> 1"
+cleanup: scale set deleted, containers=0, gitea=0
+
+First private run: the probe scanned only ed25519 host keys (Gitea's
+built-in SSH server has RSA), so A4/A5 saw "host not in knownHosts" (the
+correct refusal); the probe now scans every type. Found by B3 design
+review before the run: the source secret was still in the environment
+the child inherits; the parent now unsets it before starting the child
+(scrubSourceSecret, test). The child's document copy moved into the
+daemon's state dir (two daemons on a host don't share it).
+
+Review after "is it all done and working?" (owner question, 2026-11-17)
+found three gaps the unit tests (fake runtime) couldn't see; fixed, then
+probe.sh extended and re-run live (0.19.0-dev5):
+
+- runner.image was "live" but runner starts never pull: a reloaded image
+  would only fail at the next runner start. Now pulled + contract-checked
+  on reload before the scaler gets it; a failing image keeps the previous
+  runner settings (TestSupervisorPreflightsNewImage; live 4).
+- per-profile keys reaching the root phase (a registry mirror port = a
+  firewall rule, the first host-runtime profile = the privilege helper,
+  volumes = capabilities) were not restarted: the restart decision now
+  also compares what the root phase was built from (rootShape;
+  TestRootShapeCatchesDerivedChanges; live 5).
+- runner.registries was "live" but the cache client is fixed in the
+  scaler: now class profile.
+- a removed profile only stopped; its scale set stayed in GitHub. Now
+  deleted once its runners are gone (TestSupervisorDeletesRemovedScaleSet;
+  live: "removed profile's scale set deleted", daemon alive).
+- found while re-running live: every reload restarted the daemon, because
+  "listen: auto" resolved at start compared unequal to the reloaded
+  "auto". Reloaded configs are resolved with the running gateway
+  (TestReloadKeepsResolvedListen).
+
+CHECK 1:live-minRunners ok warm runner started
+CHECK 1:no-restart ok same parent/child pids
+CHECK 1:diff-logged ok
+CHECK 2:profile-removed ok
+CHECK 2:no-restart ok
+CHECK 2:a-untouched ok
+CHECK 3:invalid-not-applied ok
+CHECK 3:still-running ok
+CHECK 4:bad-image-refused ok                  (gha-runner:0.0.0-does-not-exist)
+CHECK 4:bad-image-no-restart ok
+CHECK 4:new-image-pulled ok ghcr.io/bigbadbyte/lib-devops/gha-runner:0.18.4
+CHECK 4:new-runner-new-image ok
+CHECK 4:image-no-restart ok
+CHECK 5:mirror-port-restart ok                (root:hostPorts -> exit 75)
+CHECK 6:restart-exit-75 ok
+CHECK 6:runner-survives ok adopted by the next start
+cleanup: scale sets deleted, containers=0
