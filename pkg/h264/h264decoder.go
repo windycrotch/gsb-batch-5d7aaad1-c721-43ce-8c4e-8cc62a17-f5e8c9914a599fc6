@@ -1,3 +1,5 @@
+//go:build cgo && !h264_noffmpeg
+
 package h264
 
 // From: https://github.com/aler9/gortsplib/blob/0e8c93c5c2eaf7d58648998c29e221882ea5207a/examples/client-read-h264/h264decoder.go

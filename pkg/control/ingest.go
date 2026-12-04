@@ -20,7 +20,9 @@ func (s *Stream) Ingest(ctx context.Context) error {
 		return err
 	}
 
+	s.mu.Lock()
 	s.videoWriter = &noopFileWriter{}
+	s.mu.Unlock()
 
 	go s.startVideoIngestor()
 
@@ -28,7 +30,7 @@ func (s *Stream) Ingest(ctx context.Context) error {
 		cancelRead := make(chan struct{}, 1)
 		go func() {
 			<-done
-			s.videoWriter.Done()
+			s.writer().Done()
 			s.log.Debug("exiting on track")
 		LOOP:
 			for {
@@ -46,13 +48,15 @@ func (s *Stream) Ingest(ctx context.Context) error {
 
 		if trackCodec := codec.MimeType; trackCodec == webrtc.MimeTypeH264 {
 			if s.saveVideo {
-				filename := fmt.Sprintf("stream.%d.%s", s.StreamID, "out.h264")
+				filename := fmt.Sprintf("stream.%d.%s", s.id(), "out.h264")
 				videoFileWriter := NewVideoWriter(
 					s.log.WithField("file-writer", webrtc.MimeTypeH264),
 					webrtc.MimeTypeH264,
 					filename,
 				)
+				s.mu.Lock()
 				s.videoWriter = videoFileWriter
+				s.mu.Unlock()
 
 				go videoFileWriter.Run()
 			}
@@ -145,7 +149,7 @@ func (s *Stream) startVideoIngestor() {
 		default:
 		}
 
-		s.videoWriter.SendRTP(p)
+		s.writer().SendRTP(p)
 	}
 	s.log.Debug("closed ingestor listener")
 

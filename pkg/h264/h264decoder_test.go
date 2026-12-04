@@ -1,3 +1,5 @@
+//go:build cgo && !h264_noffmpeg
+
 package h264
 
 import (

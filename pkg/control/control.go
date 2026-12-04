@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/jpeg"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Glimesh/waveguide/config"
@@ -21,6 +22,8 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+const defaultHeartbeatInterval = 15 * time.Second
+
 type Pipe struct {
 	Input        string
 	Output       string
@@ -28,11 +31,22 @@ type Pipe struct {
 }
 
 type Control struct {
-	ctx                context.Context
-	service            service.Service
-	orchestrator       orchestrator.Orchestrator
-	streams            map[types.ChannelID]*Stream
-	metadataCollectors map[types.ChannelID]chan bool
+	ctx          context.Context
+	service      service.Service
+	orchestrator orchestrator.Orchestrator
+
+	// streamsMu guards the stream registry. Per-stream lifecycle fields are
+	// guarded by Stream.mu.
+	streamsMu sync.RWMutex
+	streams   map[types.ChannelID]*Stream
+
+	// heartbeatInterval overrides defaultHeartbeatInterval when non-zero.
+	// Tests use it to exercise heartbeat shutdown without waiting 15 seconds.
+	heartbeatInterval time.Duration
+
+	// ingestFunc overrides Stream.Ingest when non-nil. Tests use it to keep
+	// streams up without dialing a real media endpoint.
+	ingestFunc func(ctx context.Context, stream *Stream) error
 
 	log     logrus.FieldLogger
 	httpMux *http.ServeMux
@@ -73,9 +87,8 @@ func New(
 		service:      svc,
 		orchestrator: or,
 
-		streams:            make(map[types.ChannelID]*Stream),
-		metadataCollectors: make(map[types.ChannelID]chan bool),
-		httpMux:            http.NewServeMux(),
+		streams: make(map[types.ChannelID]*Stream),
+		httpMux: http.NewServeMux(),
 		log: logger.WithFields(logrus.Fields{
 			"control": "waveguide",
 		}),
@@ -100,10 +113,28 @@ func (ctrl *Control) ContextErr() error {
 	return ctrl.Context().Err()
 }
 
+// Shutdown stops every stream still registered locally. Streams whose stop
+// already completed were removed from local state and are not notified again.
+// A remote teardown failure leaves the stream registered so the failure is
+// visible in the logs; the process is exiting regardless.
 func (ctrl *Control) Shutdown() {
-	for c := range ctrl.streams {
-		ctrl.StopStream(c)
+	for _, channelID := range ctrl.channelIDs() {
+		if err := ctrl.StopStream(channelID); err != nil {
+			ctrl.log.WithField("channel_id", channelID).Error(err)
+		}
 	}
+}
+
+func (ctrl *Control) channelIDs() []types.ChannelID {
+	ctrl.streamsMu.RLock()
+	defer ctrl.streamsMu.RUnlock()
+
+	ids := make([]types.ChannelID, 0, len(ctrl.streams))
+	for id := range ctrl.streams {
+		ids = append(ids, id)
+	}
+
+	return ids
 }
 
 func (ctrl *Control) GetTracks(channelID types.ChannelID) ([]StreamTrack, error) {
@@ -112,7 +143,7 @@ func (ctrl *Control) GetTracks(channelID types.ChannelID) ([]StreamTrack, error)
 		return nil, err
 	}
 
-	return stream.tracks, nil
+	return stream.Tracks(), nil
 }
 
 func (ctrl *Control) GetHmacKey(channelID types.ChannelID) (string, error) {
@@ -141,69 +172,238 @@ func (ctrl *Control) StartStream(channelID types.ChannelID) (*Stream, error) {
 
 	stream, err := ctrl.newStream(channelID, cancel)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 
 	ctrl.log.Infof("Starting stream for %s", channelID)
 
-	streamID, err := ctrl.service.StartStream(channelID)
+	err = ctrl.startStream(ctx, stream)
+	// Release any stop request that arrived while the stream was starting.
+	stream.finishStart()
 	if err != nil {
-		ctrl.removeStream(channelID)
-		return nil, err
-	}
-	stream.StreamID = streamID
-
-	err = ctrl.orchestrator.StartStream(stream.ChannelID, stream.StreamID)
-	if err != nil {
-		ctrl.StopStream(channelID)
 		return nil, err
 	}
 
-	go ctrl.setupHeartbeat(channelID)
-
-	go func() {
-		if err := stream.Ingest(ctx); err != nil { //nolint not shadowed
-			stream.log.Error(err)
-			ctrl.StopStream(channelID)
-		}
-	}()
-
-	return stream, err
+	return stream, nil
 }
 
-func (ctrl *Control) StopStream(channelID types.ChannelID) error {
-	// StopStream is called
-	ctrl.log.Debug("Stop Stream")
-	stream, err := ctrl.getStream(channelID)
+// startStream brings a registered stream up on the service and orchestrator.
+// On failure it tears down whatever was already started and removes the local
+// registration, so a failed start never leaves a half-registered stream behind.
+//
+// Concurrent stop requests wait for startFinished (closed by StartStream), so
+// they never interleave with this goroutine. That means the stream is still
+// running here when the orchestrator accepts the start.
+func (ctrl *Control) startStream(ctx context.Context, stream *Stream) error {
+	streamID, err := ctrl.service.StartStream(stream.ChannelID)
 	if err != nil {
-		if errors.Is(err, errStreamRemoved) {
-			return nil
-		}
+		ctrl.abortStart(stream, false)
 		return err
 	}
 
-	if !stream.Stopped() {
-		stream.Stop()
-	}
-	ctrl.metadataCollectors[channelID] <- true
-	ctrl.log.Debug("sent metadata collector signal")
+	stream.mu.Lock()
+	stream.StreamID = streamID
+	stream.mu.Unlock()
 
-	// Make sure we send stop commands to everyone, and don't return until they've all been sent
-	serviceErr := ctrl.service.EndStream(stream.StreamID)
-	orchestratorErr := ctrl.orchestrator.StopStream(stream.ChannelID, stream.StreamID)
-	controlErr := ctrl.removeStream(channelID)
+	if err := ctrl.orchestrator.StartStream(stream.ChannelID, streamID); err != nil {
+		ctrl.log.Error(err)
+		// The orchestrator rejected the start, so it has nothing to stop. Only
+		// the service-side stream needs ending.
+		ctrl.abortStart(stream, true)
+		return err
+	}
 
-	if serviceErr != nil {
-		stream.log.Error(serviceErr)
-		return serviceErr
+	stream.mu.Lock()
+	stream.orchestratorStarted = true
+	stream.mu.Unlock()
+
+	stream.startHeartbeat(func() {
+		ctrl.setupHeartbeat(stream)
+	})
+
+	go func() {
+		if err := ctrl.ingest(ctx, stream); err != nil { //nolint not shadowed
+			stream.log.Error(err)
+			ctrl.StopStream(stream.ChannelID)
+		}
+	}()
+
+	return nil
+}
+
+func (ctrl *Control) ingest(ctx context.Context, stream *Stream) error {
+	if ctrl.ingestFunc != nil {
+		return ctrl.ingestFunc(ctx, stream)
 	}
-	if orchestratorErr != nil {
-		stream.log.Error(orchestratorErr)
-		return orchestratorErr
+
+	return stream.Ingest(ctx)
+}
+
+// abortStart undoes a stream whose start failed before it became fully
+// running. endService indicates the service-side stream was created and must
+// be ended; the orchestrator is never notified here because this path is only
+// reached when the orchestrator rejected the start.
+func (ctrl *Control) abortStart(stream *Stream, endService bool) {
+	stream.mu.Lock()
+	streamID := stream.StreamID
+	alreadyEnded := stream.serviceEnded
+	stream.state = streamStateStopped
+	stream.mu.Unlock()
+
+	stream.signalHeartbeatStop()
+
+	if stream.cancelFunc != nil {
+		stream.cancelFunc()
 	}
-	if controlErr != nil {
-		stream.log.Error(controlErr)
-		return controlErr
+
+	if endService && streamID != 0 && !alreadyEnded {
+		if err := ctrl.service.EndStream(streamID); err != nil {
+			stream.log.Error(err)
+		}
+		stream.mu.Lock()
+		stream.serviceEnded = true
+		stream.mu.Unlock()
+	}
+
+	ctrl.removeStream(stream.ChannelID)
+}
+
+// StopStream tears down a channel exactly once. Concurrent or repeated calls
+// either return immediately (the stream is already stopped) or wait for the
+// in-flight attempt and share its outcome, so the service end and orchestrator
+// stop notifications are never duplicated for one running stream.
+//
+// A stop that arrives while the stream is still starting waits for startup to
+// finish. If remote teardown fails, the stream remains registered locally so a
+// later call can retry; steps that already succeeded are not repeated.
+func (ctrl *Control) StopStream(channelID types.ChannelID) error {
+	ctrl.log.WithField("channel_id", channelID).Debug("Stop Stream")
+
+	for {
+		stream, err := ctrl.getStream(channelID)
+		if err != nil {
+			if errors.Is(err, errStreamRemoved) {
+				// Nothing left to stop. This is the successful outcome of a
+				// duplicate/concurrent stop, not an error.
+				return nil
+			}
+			return err
+		}
+
+		stream.mu.Lock()
+
+		if !stream.startFinished {
+			// Startup is in flight; wait for it so the stream cannot be
+			// removed locally while it is still being started remotely.
+			startDone := stream.startDone
+			stream.mu.Unlock()
+			<-startDone
+			continue
+		}
+
+		switch stream.state {
+		case streamStateStopped:
+			stream.mu.Unlock()
+			return nil
+		case streamStateStopping:
+			attempt := stream.attempt
+			stream.mu.Unlock()
+			if attempt != nil {
+				<-attempt.done
+				return attempt.err
+			}
+			// A stopping state without an attempt should not happen; loop so
+			// the next observation picks up the settled state.
+			continue
+		}
+
+		attempt := &stopAttempt{done: make(chan struct{})}
+		stream.attempt = attempt
+		stream.state = streamStateStopping
+		stream.mu.Unlock()
+
+		stopErr := ctrl.doStop(stream)
+
+		stream.mu.Lock()
+		stream.attempt = nil
+		if stopErr != nil {
+			// Keep the stream registered (and in-play) so it can be retried.
+			stream.state = streamStateRunning
+			attempt.err = stopErr
+			close(attempt.done)
+			stream.mu.Unlock()
+
+			stream.log.Error(stopErr)
+			return stopErr
+		}
+
+		// Local state is removed only after every remote teardown step has
+		// succeeded, so the orchestrator never sees "locally gone, still live".
+		// The registry entry is deleted before waiting callers are released, so
+		// they cannot observe a half-removed stream.
+		stream.state = streamStateStopped
+		ctrl.streamsMu.Lock()
+		delete(ctrl.streams, channelID)
+		ctrl.streamsMu.Unlock()
+		attempt.err = nil
+		close(attempt.done)
+		stream.mu.Unlock()
+
+		stream.log.Debug("stream stopped and removed from local state")
+
+		return nil
+	}
+}
+
+// doStop performs the remote teardown of a stream that has been marked stopping.
+// Each step is recorded on the stream when it succeeds so a retry after a
+// partial failure does not repeat notifications that already went out.
+func (ctrl *Control) doStop(stream *Stream) error {
+	// The heartbeat must be told to stop and must have exited before local
+	// state can be removed. Waiting for its exit guarantees it will never send
+	// metadata or an orchestrator heartbeat for a stream that no longer exists.
+	stream.signalHeartbeatStop()
+
+	if stream.cancelFunc != nil {
+		stream.cancelFunc()
+	}
+	stream.log.Debug("canceled stream ctx")
+
+	stream.mu.Lock()
+	serviceEnded := stream.serviceEnded
+	orchestratorStarted := stream.orchestratorStarted
+	orchestratorStopped := stream.orchestratorStopped
+	streamID := stream.StreamID
+	stream.mu.Unlock()
+
+	var serviceErr, orchestratorErr error
+
+	if !serviceEnded && streamID != 0 {
+		serviceErr = ctrl.service.EndStream(streamID)
+		if serviceErr == nil {
+			stream.mu.Lock()
+			stream.serviceEnded = true
+			stream.mu.Unlock()
+		}
+	}
+
+	if orchestratorStarted && !orchestratorStopped {
+		orchestratorErr = ctrl.orchestrator.StopStream(stream.ChannelID, streamID)
+		if orchestratorErr == nil {
+			stream.mu.Lock()
+			stream.orchestratorStopped = true
+			stream.mu.Unlock()
+		}
+	}
+
+	switch {
+	case serviceErr != nil && orchestratorErr != nil:
+		return fmt.Errorf("service: %v; orchestrator: %w", serviceErr, orchestratorErr)
+	case serviceErr != nil:
+		return fmt.Errorf("service: %w", serviceErr)
+	case orchestratorErr != nil:
+		return fmt.Errorf("orchestrator: %w", orchestratorErr)
 	}
 
 	return nil
@@ -215,35 +415,55 @@ var (
 	ErrHeartbeatOrchestratorHeartbeat = errors.New("error sending orchestrator heartbeat")
 )
 
-func (ctrl *Control) setupHeartbeat(channelID types.ChannelID) {
-	ticker := time.NewTicker(15 * time.Second)
-	tickFailed := 0
-
-	stream, err := ctrl.getStream(channelID)
-	if err != nil {
-		return
+func (ctrl *Control) heartbeatPeriod() time.Duration {
+	if ctrl.heartbeatInterval > 0 {
+		return ctrl.heartbeatInterval
 	}
+	return defaultHeartbeatInterval
+}
+
+func (ctrl *Control) setupHeartbeat(stream *Stream) {
+	ticker := time.NewTicker(ctrl.heartbeatPeriod())
+	defer ticker.Stop()
+	// Always release anyone waiting on heartbeat exit, even on early return.
+	defer stream.finishHeartbeat()
+
+	tickFailed := 0
 
 	for {
 		select {
+		case <-stream.heartbeatStop:
+			stream.log.Debug("heartbeat received stop signal")
+			return
 		case <-ticker.C:
+			// Never touch a stream that is stopping or already gone.
+			if stream.heartbeatShouldExit() {
+				return
+			}
+
 			stream.log.Infof("Collecting metadata tickFailed=%d", tickFailed)
 			var err error
 			hasErrors := false
 
-			err = ctrl.sendThumbnail(channelID)
+			err = ctrl.sendThumbnail(stream)
 			if err != nil {
 				stream.log.Error(errors.Wrap(err, ErrHeartbeatThumbnail.Error()))
 				hasErrors = true
 			}
 
-			err = ctrl.sendMetadata(channelID)
+			err = ctrl.sendMetadata(stream)
 			if err != nil {
 				stream.log.Error(errors.Wrap(err, ErrHeartbeatSendMetadata.Error()))
 				hasErrors = true
 			}
 
-			err = ctrl.orchestrator.Heartbeat(channelID)
+			// Check again before the orchestrator call so a stop that started
+			// mid-tick is respected.
+			if stream.heartbeatShouldExit() {
+				return
+			}
+
+			err = ctrl.orchestrator.Heartbeat(stream.ChannelID)
 			if err != nil {
 				stream.log.Error(errors.Wrap(err, ErrHeartbeatOrchestratorHeartbeat.Error()))
 				hasErrors = true
@@ -258,50 +478,27 @@ func (ctrl *Control) setupHeartbeat(channelID types.ChannelID) {
 			// Look for 3 consecutive failures
 			if tickFailed >= 5 {
 				stream.log.Warn("Stopping stream due to excessive heartbeat errors")
-				stream.Stop()
-				ticker.Stop()
+				// Stop from a separate goroutine: this goroutine must be able to
+				// return so the stop flow waiting on its exit can proceed.
+				go ctrl.StopStream(stream.ChannelID)
 				return
 			}
-
-		case <-ctrl.metadataCollectors[channelID]:
-			ticker.Stop()
-			return
 		}
 	}
 }
 
-func (ctrl *Control) sendMetadata(channelID types.ChannelID) error {
-	stream, err := ctrl.getStream(channelID)
-	if err != nil {
-		return err
-	}
-
+func (ctrl *Control) sendMetadata(stream *Stream) error {
+	stream.mu.Lock()
 	stream.lastTime = time.Now().Unix()
+	stream.mu.Unlock()
 
-	return ctrl.service.UpdateStreamMetadata(stream.StreamID, types.StreamMetadata{
-		AudioCodec:        stream.audioCodec,
-		IngestServer:      ctrl.Hostname,
-		IngestViewers:     0,
-		LostPackets:       0, // Don't exist
-		NackPackets:       0, // Don't exist
-		RecvPackets:       stream.totalAudioPackets + stream.totalVideoPackets,
-		SourceBitrate:     0, // Likely just need to calculate the bytes between two 5s snapshots?
-		SourcePing:        0, // Not accessible unless we ping them manually
-		StreamTimeSeconds: int(stream.lastTime - stream.startTime),
-		VendorName:        stream.clientVendorName,
-		VendorVersion:     stream.clientVendorVersion,
-		VideoCodec:        stream.videoCodec,
-		VideoHeight:       stream.videoHeight,
-		VideoWidth:        stream.videoWidth,
-	})
+	metadata := stream.metadataSnapshot()
+	metadata.IngestServer = ctrl.Hostname
+
+	return ctrl.service.UpdateStreamMetadata(stream.id(), metadata)
 }
 
-func (ctrl *Control) sendThumbnail(channelID types.ChannelID) (err error) {
-	stream, err := ctrl.getStream(channelID)
-	if err != nil {
-		return err
-	}
-
+func (ctrl *Control) sendThumbnail(stream *Stream) (err error) {
 	// signal the stream thumnailer to get me some thumbnails
 	select {
 	case stream.requestThumbnail <- struct{}{}:
@@ -331,7 +528,7 @@ func (ctrl *Control) sendThumbnail(channelID types.ChannelID) (err error) {
 		return err
 	}
 	if img == nil {
-		ctrl.log.WithField("channel_id", channelID).Debug("img is nil")
+		ctrl.log.WithField("channel_id", stream.ChannelID).Debug("img is nil")
 		return nil
 	}
 
@@ -343,16 +540,18 @@ func (ctrl *Control) sendThumbnail(channelID types.ChannelID) (err error) {
 		return err
 	}
 
-	err = ctrl.service.SendJpegPreviewImage(stream.StreamID, buff.Bytes())
+	err = ctrl.service.SendJpegPreviewImage(stream.id(), buff.Bytes())
 	if err != nil {
 		return err
 	}
 
-	ctrl.log.WithField("channel_id", channelID).Debug("Got screenshot!")
+	ctrl.log.WithField("channel_id", stream.ChannelID).Debug("Got screenshot!")
 
 	// Also update our metadata
+	stream.mu.Lock()
 	stream.videoWidth = img.Bounds().Dx()
 	stream.videoHeight = img.Bounds().Dy()
+	stream.mu.Unlock()
 
 	return nil
 }
@@ -368,10 +567,13 @@ func (ctrl *Control) newStream(channelID types.ChannelID, cancelFunc context.Can
 		cancelFunc:        cancelFunc,
 		kf:                keyframer.New(),
 		rtpIngest:         make(chan *rtp.Packet),
-		stopHeartbeat:     make(chan struct{}, 1),
 		stopThumbnailer:   make(chan struct{}, 1),
 		thumbnailReceiver: make(chan *rtp.Packet, 50),
 		requestThumbnail:  make(chan struct{}, 1),
+
+		heartbeatStop: make(chan struct{}),
+		heartbeatDone: make(chan struct{}),
+		startDone:     make(chan struct{}),
 
 		lastThumbnail: make(chan []byte, 1),
 
@@ -385,31 +587,33 @@ func (ctrl *Control) newStream(channelID types.ChannelID, cancelFunc context.Can
 		stream.videoWriterChan = make(chan *rtp.Packet, 100) // not sure what the buffer size here should be
 	}
 
+	ctrl.streamsMu.Lock()
+	defer ctrl.streamsMu.Unlock()
+
 	if _, exists := ctrl.streams[channelID]; exists {
-		return stream, errors.New("stream already exists in stream manager state")
+		return nil, errors.New("stream already exists in stream manager state")
 	}
 	ctrl.streams[channelID] = stream
-	ctrl.metadataCollectors[channelID] = make(chan bool, 1)
 
 	return stream, nil
 }
 
-func (ctrl *Control) removeStream(id types.ChannelID) error {
-	if _, exists := ctrl.streams[id]; !exists {
-		return errors.New("RemoveStream stream does not exist in state")
-	}
+func (ctrl *Control) removeStream(id types.ChannelID) {
+	ctrl.streamsMu.Lock()
+	defer ctrl.streamsMu.Unlock()
 
 	delete(ctrl.streams, id)
-	delete(ctrl.metadataCollectors, id)
-
-	return nil
 }
 
 var errStreamRemoved = errors.New("stream does not exist in state")
 
 func (ctrl *Control) getStream(id types.ChannelID) (*Stream, error) {
-	if _, exists := ctrl.streams[id]; !exists {
+	ctrl.streamsMu.RLock()
+	defer ctrl.streamsMu.RUnlock()
+
+	stream, exists := ctrl.streams[id]
+	if !exists {
 		return nil, errStreamRemoved
 	}
-	return ctrl.streams[id], nil
+	return stream, nil
 }
