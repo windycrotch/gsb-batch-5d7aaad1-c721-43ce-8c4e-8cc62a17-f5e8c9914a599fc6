@@ -56,6 +56,18 @@ type Component struct {
 	metrics           Metrics
 	streamRouter      StreamRouter
 
+	// ingestWG tracks Ingest calls that have entered the handler. Stop
+	// waits for it before closing the Redis client, so an in-flight write
+	// is never cut off mid-command: a request that already reached Redis
+	// is allowed to finish (and its atomic dedup marker to commit), and a
+	// request whose write fails returns an explicit error instead of being
+	// abandoned when the client is closed. GracefulStop drains RPCs served
+	// by c.grpcServer; the WaitGroup additionally covers Ingest calls
+	// dispatched on any other gRPC server that registered this component
+	// (for example the bufconn server used in tests) and is the authoritative
+	// drain boundary for the Redis client lifecycle.
+	ingestWG sync.WaitGroup
+
 	memCheckMu   sync.Mutex
 	memUsedBytes int64
 	memMaxBytes  int64
@@ -122,15 +134,32 @@ func (c *Component) Start(_ context.Context) error {
 	return c.grpcServer.Serve(c.grpcListener)
 }
 
-// Stop stops the component
+// Stop stops the component. It first gracefully stops the gRPC server
+// (which stops accepting new RPCs and waits for the RPCs it serves), then
+// waits for every Ingest handler currently in flight to finish — including
+// calls dispatched through another gRPC server that registered this
+// component — and only then closes the Redis client. This ordering guarantees
+// that a request which got a success response has its Stream message
+// committed, and that a request whose Redis write is still outstanding is
+// allowed to reach a definitive success or failure before the client is
+// torn down.
 func (c *Component) Stop() error {
 	c.logger.Info("stopping component", "name", c.Name())
-	c.grpcServer.GracefulStop()
+	if c.grpcServer != nil {
+		c.grpcServer.GracefulStop()
+	}
+	c.ingestWG.Wait()
 	return c.redisStreamClient.Close()
 }
 
 // Ingest handles the ingest request
 func (c *Component) Ingest(ctx context.Context, in *diodepb.IngestRequest) (*diodepb.IngestResponse, error) {
+	// Register the in-flight call before any early return so Stop drains
+	// it. The WaitGroup is released when the handler returns, after the
+	// idempotent Redis write has reached a definitive outcome.
+	c.ingestWG.Add(1)
+	defer c.ingestWG.Done()
+
 	// Create attributes for metrics
 	attrs := []attribute.KeyValue{
 		attribute.String(telemetry.AttributeSDKName, in.SdkName),
@@ -180,8 +209,15 @@ func (c *Component) Ingest(ctx context.Context, in *diodepb.IngestRequest) (*dio
 		}
 	}
 
+	// Build the Stream fields in a fixed order. The field names and value
+	// encodings are unchanged from the previous XAdd payload, so the
+	// reconciler's Brotli/raw detection and timestamp parsing keep working.
+	ingestionTS := time.Now().UnixNano()
+	fields := []streamField{
+		{key: "ingestion_ts", value: ingestionTS},
+	}
 	msg := map[string]any{
-		"ingestion_ts": time.Now().UnixNano(),
+		"ingestion_ts": ingestionTS,
 	}
 
 	if c.config.CompressStreamMessages {
@@ -191,9 +227,14 @@ func (c *Component) Ingest(ctx context.Context, in *diodepb.IngestRequest) (*dio
 			c.logger.Error("failed to compress request", "error", cErr)
 			return nil, status.Error(codes.Internal, "")
 		}
+		fields = append(fields,
+			streamField{key: "request", value: compressed},
+			streamField{key: "encoding", value: "br"},
+		)
 		msg["request"] = compressed
 		msg["encoding"] = "br"
 	} else {
+		fields = append(fields, streamField{key: "request", value: encodedRequest})
 		msg["request"] = encodedRequest
 	}
 
@@ -209,10 +250,11 @@ func (c *Component) Ingest(ctx context.Context, in *diodepb.IngestRequest) (*dio
 	}
 	ctx = telemetry.ContextWithMetricAttributes(ctx, attrs...)
 
-	err = c.redisStreamClient.XAdd(ctx, &redis.XAddArgs{
-		Stream: streamID,
-		Values: msg,
-	}).Err()
+	// Atomically deduplicate by request Id and append to the Stream. The
+	// script either (a) finds the dedup marker of a previously committed
+	// request and writes nothing, or (b) XADDs the message and commits the
+	// marker with its TTL in the same Redis execution.
+	duplicate, err := c.appendIngestIdempotent(ctx, streamID, in.GetId(), fields)
 	if err != nil {
 		c.metrics.RecordIngestRequest(ctx, false)
 		// Defense in depth: if a burst crossed the threshold between
@@ -220,14 +262,25 @@ func (c *Component) Ingest(ctx context.Context, in *diodepb.IngestRequest) (*dio
 		// itself may reject with OOM (only when configured with
 		// maxmemory + maxmemory-policy noeviction). Surface that as
 		// ResourceExhausted so SDK callers see a consistent backoff
-		// signal rather than Internal.
+		// signal rather than Internal. The script aborts before setting
+		// the dedup marker on XADD failure, so the Id stays available for
+		// the SDK's retry.
 		if isRedisOOMErr(err) {
 			c.metrics.RecordRedisRejection(ctx, "redis_oom")
-			c.logger.Warn("rejecting ingest: redis returned OOM on XAdd", "error", err, "streamID", streamID)
+			c.logger.Warn("rejecting ingest: redis returned OOM on idempotent append", "error", err, "streamID", streamID, "request_id", in.GetId())
 			return nil, status.Error(codes.ResourceExhausted, "redis at maxmemory; retry with backoff")
 		}
-		c.logger.Error("failed to add element to the stream", "error", err, "streamID", streamID, "value", msg)
+		c.logger.Error("failed to add element to the stream", "error", err, "streamID", streamID, "request_id", in.GetId(), "value", msg)
 		return nil, status.Error(codes.Internal, "")
+	}
+
+	if duplicate {
+		// A resend of an already-committed request: replay the same
+		// success response shape and do not touch the Stream. The Errors
+		// slice is derived deterministically from the request payload, so
+		// a replayed (identical) request yields the same warnings.
+		c.logger.Info("suppressing duplicate ingest request",
+			"request_id", in.GetId(), "streamID", streamID)
 	}
 
 	entityCount := int64(len(in.GetEntities()))

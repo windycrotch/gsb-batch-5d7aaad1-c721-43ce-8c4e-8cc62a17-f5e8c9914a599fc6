@@ -233,6 +233,8 @@ diodeIngester:
     redisMemoryCheckInterval: 500ms
     # -- per-call timeout for the Redis INFO memory poll (Go duration)
     redisMemoryCheckTimeout: 250ms
+    # -- time-to-live of the per-request idempotency record keyed by IngestRequest.Id; repeated Ids within this window are deduplicated (Go duration)
+    ingestIdempotencyTTL: 24h
     # -- telemetry metrics exporter
     telemetryMetricsExporter: prometheus
     # -- telemetry traces exporter

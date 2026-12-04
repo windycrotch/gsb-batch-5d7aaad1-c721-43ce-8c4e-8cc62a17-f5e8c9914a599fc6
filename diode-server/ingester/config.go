@@ -46,6 +46,16 @@ type Config struct {
 	// default. Values <= 0 fall back to the default.
 	RedisMemoryCheckTimeout time.Duration `envconfig:"REDIS_MEMORY_CHECK_TIMEOUT" default:"250ms"`
 
+	// IdempotencyTTL is the lifetime of the per-request deduplication record
+	// keyed by IngestRequest.Id. After a successful write, a repeated
+	// request with the same Id within this window returns the same success
+	// response without appending another Stream message. Once the record
+	// expires, the same Id is treated as a new request and written again.
+	// The dedup record is committed atomically with the Stream XADD, so a
+	// failed XAdd never occupies the Id. Values <= 0 fall back to
+	// DefaultIdempotencyTTL.
+	IdempotencyTTL time.Duration `envconfig:"INGEST_IDEMPOTENCY_TTL" default:"24h"`
+
 	RedisTLS  tls.Config       `envconfig:"REDIS_TLS"`
 	Telemetry telemetry.Config `envconfig:"TELEMETRY"`
 }
