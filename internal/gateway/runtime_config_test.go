@@ -1,8 +1,11 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -69,7 +73,9 @@ func TestRuntimeConfigAPIIsAuthenticatedValidatedAndPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows has no POSIX mode bits: Chmod only toggles the read-only
+	// attribute and Stat always reports 0666, so enforce 0600 on Unix only.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("runtime config mode=%o, want 600", info.Mode().Perm())
 	}
 	if _, err := os.Stat(gateway.cfg.RuntimeConfigPath + ".backup"); err != nil {
@@ -555,4 +561,359 @@ func TestRuntimeConfigHotReloadConcurrentAccess(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func readRuntimeTestFile(t *testing.T, path string) runtimeSettings {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var settings runtimeSettings
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	return settings
+}
+
+func TestRuntimeConfigRejectedSaveLeavesAllStateUntouched(t *testing.T) {
+	base := testConfig()
+	base.MaxConcurrent = 256
+	base.MaxConcurrentPerIP = 64
+	base.RuntimeConfigPath = filepath.Join(t.TempDir(), "runtime-config.json")
+	manager := newRuntimeConfigManager(base)
+
+	good := validRuntimeSettings()
+	good.MaxConcurrentRequests = 120
+	good.MaxConcurrentPerIP = 30
+	if _, err := manager.Save(good); err != nil {
+		t.Fatal(err)
+	}
+	goodOnDisk := readRuntimeTestFile(t, base.RuntimeConfigPath)
+	backupBefore := readRuntimeTestFile(t, base.RuntimeConfigPath+".backup")
+
+	invalid := good
+	invalid.MaxConcurrentPerIP = invalid.MaxConcurrentRequests + 1
+	if _, err := manager.Save(invalid); err == nil {
+		t.Fatal("invalid save was accepted")
+	} else {
+		var validationErr *runtimeValidationError
+		if !errors.As(err, &validationErr) {
+			t.Fatalf("expected runtimeValidationError, got %T: %v", err, err)
+		}
+	}
+
+	// Memory view unchanged.
+	if manager.current != goodOnDisk {
+		t.Fatalf("memory view changed after rejected save: %+v", manager.current)
+	}
+	// Main and backup files unchanged on disk.
+	if got := readRuntimeTestFile(t, base.RuntimeConfigPath); got != goodOnDisk {
+		t.Fatalf("main file changed after rejected save: %+v", got)
+	}
+	if got := readRuntimeTestFile(t, base.RuntimeConfigPath+".backup"); got != backupBefore {
+		t.Fatalf("backup file changed after rejected save: %+v", got)
+	}
+
+	// A subsequent valid save still succeeds and all three views agree.
+	next := good
+	next.MaxConcurrentRequests = 240
+	next.MaxConcurrentPerIP = 60
+	if _, err := manager.Save(next); err != nil {
+		t.Fatalf("valid save after rejected save failed: %v", err)
+	}
+	_, canonical, err := applyRuntimeSettings(Config{}, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manager.current != canonical {
+		t.Fatalf("memory view = %+v, want %+v", manager.current, canonical)
+	}
+	if got := readRuntimeTestFile(t, base.RuntimeConfigPath); got != canonical {
+		t.Fatalf("main file = %+v, want %+v", got, canonical)
+	}
+	if got := readRuntimeTestFile(t, base.RuntimeConfigPath+".backup"); got != goodOnDisk {
+		t.Fatalf("backup must hold the previous effective config, got %+v want %+v", got, goodOnDisk)
+	}
+}
+
+func TestRuntimeConfigConcurrentSavesSerializeAndStayConsistent(t *testing.T) {
+	base := testConfig()
+	base.MaxConcurrent = 256
+	base.MaxConcurrentPerIP = 64
+	base.RuntimeConfigPath = filepath.Join(t.TempDir(), "runtime-config.json")
+	manager := newRuntimeConfigManager(base)
+
+	const workers = 8
+	const iterations = 25
+	var mu sync.Mutex
+	applied := make([]runtimeSettings, 0, workers*iterations)
+	manager.onApply = func(Config) {
+		mu.Lock()
+		applied = append(applied, manager.current)
+		mu.Unlock()
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			<-start
+			for iteration := 0; iteration < iterations; iteration++ {
+				settings := validRuntimeSettings()
+				settings.MaxConcurrentRequests = 100 + worker*iterations + iteration
+				settings.MaxConcurrentPerIP = 1 + (worker+iteration)%50
+				settings.DialTimeoutSeconds = int64(5 + (iteration % 20))
+				if _, err := manager.Save(settings); err != nil {
+					t.Errorf("concurrent save failed: %v", err)
+					return
+				}
+			}
+		}(worker)
+	}
+	close(start)
+	wg.Wait()
+
+	if len(applied) != workers*iterations {
+		t.Fatalf("applied %d configs, want %d", len(applied), workers*iterations)
+	}
+
+	// The final memory view, main file, and backup must be mutually consistent.
+	finalView := manager.current
+	mainFile := readRuntimeTestFile(t, base.RuntimeConfigPath)
+	if mainFile != finalView {
+		t.Fatalf("main file %+v does not match memory view %+v", mainFile, finalView)
+	}
+	backupNow := readRuntimeTestFile(t, base.RuntimeConfigPath+".backup")
+	if len(applied) >= 2 && backupNow != applied[len(applied)-2] {
+		t.Fatalf("backup does not hold the previous effective config: %+v", backupNow)
+	}
+	if mainFile != applied[len(applied)-1] {
+		t.Fatalf("final main file does not match last applied config")
+	}
+
+	// Reloading from disk must reproduce exactly the effective memory view.
+	reloaded := loadRuntimeConfigWithFallback(base)
+	if reloadedView := runtimeSettingsFromConfig(reloaded); reloadedView != finalView {
+		t.Fatalf("reloaded view %+v does not match memory view %+v", reloadedView, finalView)
+	}
+}
+
+func captureRuntimeLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buffer bytes.Buffer
+	previous := log.Writer()
+	previousFlags := log.Flags()
+	log.SetOutput(&buffer)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(previous)
+		log.SetFlags(previousFlags)
+	})
+	return &buffer
+}
+
+func TestRuntimeConfigFallbackLogsAndBaseline(t *testing.T) {
+	t.Run("rolls back to backup when primary is corrupt", func(t *testing.T) {
+		logs := captureRuntimeLogs(t)
+		base := testConfig()
+		base.MaxConcurrent = 256
+		base.MaxConcurrentPerIP = 64
+		base.RuntimeConfigPath = filepath.Join(t.TempDir(), "runtime-config.json")
+		manager := newRuntimeConfigManager(base)
+		// Two saves: the backup must retain the first (previous known-good)
+		// configuration once the second main file becomes corrupt.
+		previous := validRuntimeSettings()
+		previous.MaxConcurrentRequests = 333
+		previous.MaxConcurrentPerIP = 44
+		if _, err := manager.Save(previous); err != nil {
+			t.Fatal(err)
+		}
+		latest := previous
+		latest.MaxConcurrentRequests = 500
+		latest.MaxConcurrentPerIP = 50
+		if _, err := manager.Save(latest); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(base.RuntimeConfigPath, []byte("{not valid json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded := loadRuntimeConfigWithFallback(base)
+		if loaded.MaxConcurrent != 333 || loaded.MaxConcurrentPerIP != 44 {
+			t.Fatalf("fallback concurrency=%d/%d, want 333/44", loaded.MaxConcurrent, loaded.MaxConcurrentPerIP)
+		}
+		view := runtimeSettingsFromConfig(loaded)
+		if onDisk := readRuntimeTestFile(t, base.RuntimeConfigPath+".backup"); onDisk != view {
+			t.Fatalf("exposed config does not match backup file: %+v vs %+v", view, onDisk)
+		}
+		if !strings.Contains(logs.String(), "rolled back to backup") {
+			t.Fatalf("rollback not logged:\n%s", logs.String())
+		}
+	})
+
+	t.Run("keeps baseline when both files are unusable", func(t *testing.T) {
+		logs := captureRuntimeLogs(t)
+		base := testConfig()
+		base.MaxConcurrent = 177
+		base.MaxConcurrentPerIP = 22
+		base.RuntimeConfigPath = filepath.Join(t.TempDir(), "runtime-config.json")
+		if err := os.WriteFile(base.RuntimeConfigPath, []byte("{broken"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(base.RuntimeConfigPath+".backup", []byte("also broken"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded := loadRuntimeConfigWithFallback(base)
+		if loaded.MaxConcurrent != 177 || loaded.MaxConcurrentPerIP != 22 {
+			t.Fatalf("baseline concurrency=%d/%d, want 177/22", loaded.MaxConcurrent, loaded.MaxConcurrentPerIP)
+		}
+		if !strings.Contains(logs.String(), "using startup baseline") {
+			t.Fatalf("baseline fallback not logged:\n%s", logs.String())
+		}
+	})
+}
+
+func TestRuntimeConfigInflightRequestKeepsAdmittedSnapshot(t *testing.T) {
+	holdStarted := make(chan struct{})
+	holdRelease := make(chan struct{})
+	var closeOnce sync.Once
+	release := func() { closeOnce.Do(func() { close(holdRelease) }) }
+	defer release()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/hold":
+			close(holdStarted)
+			select {
+			case <-holdRelease:
+				_, _ = w.Write([]byte("held"))
+			case <-r.Context().Done():
+			}
+		default:
+			_, _ = w.Write([]byte("ok"))
+		}
+	}))
+	defer upstream.Close()
+
+	gateway := newAdminTestGateway(t)
+	gateway.cfg.AllowPrivateTargets = true
+	gateway.resolver.allowPrivate = true
+	cookie := loginAdmin(t, gateway)
+
+	settings := validRuntimeSettings()
+	settings.DefaultUpstream = upstream.URL
+	settings.AllowUnsigned = true
+	settings.PassClientIP = false
+	settings.DisableCache = false
+	settings.MaxConcurrentRequests = 8
+	settings.MaxConcurrentPerIP = 4
+	settings.ResponseHeaderTimeoutSeconds = 30
+	put := func(s runtimeSettings) {
+		t.Helper()
+		res := adminRequest(t, gateway, http.MethodPut, "/_admin/api/runtime-config", s, cookie, true)
+		if res.Code != http.StatusOK {
+			t.Fatalf("PUT runtime-config status=%d body=%s", res.Code, res.Body.String())
+		}
+	}
+	put(settings)
+
+	// Admit a request under the old config and keep it in flight.
+	holdDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "https://proxy.test/hold", nil)
+		req.RemoteAddr = "198.51.100.40:1111"
+		gateway.ServeHTTP(rec, req)
+		holdDone <- rec
+	}()
+	<-holdStarted
+
+	// Hot reload to a much tighter configuration.
+	settings.MaxConcurrentRequests = 1
+	settings.MaxConcurrentPerIP = 1
+	settings.AllowUnsigned = false
+	settings.PassClientIP = true
+	settings.DisableCache = true
+	put(settings)
+
+	// New requests are judged under the new config: 429 from the new limit.
+	limited := httptest.NewRecorder()
+	reqLimited := httptest.NewRequest(http.MethodGet, "https://proxy.test/ok", nil)
+	reqLimited.RemoteAddr = "198.51.100.41:2222"
+	gateway.ServeHTTP(limited, reqLimited)
+	if limited.Code != http.StatusTooManyRequests {
+		t.Fatalf("new request under tightened limit status=%d, want 429", limited.Code)
+	}
+
+	// The in-flight request completes normally under its admitted snapshot:
+	// no interruption, no mid-flight rewrite of its behavior.
+	release()
+	if rec := <-holdDone; rec.Code != http.StatusOK || rec.Body.String() != "held" {
+		t.Fatalf("in-flight request disrupted: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRuntimeConfigSaveLeavesNoStagedTempFiles(t *testing.T) {
+	base := testConfig()
+	base.MaxConcurrent = 256
+	base.MaxConcurrentPerIP = 64
+	base.RuntimeConfigPath = filepath.Join(t.TempDir(), "runtime-config.json")
+	manager := newRuntimeConfigManager(base)
+
+	good := validRuntimeSettings()
+	if _, err := manager.Save(good); err != nil {
+		t.Fatal(err)
+	}
+	invalid := good
+	invalid.MaxConcurrentPerIP = invalid.MaxConcurrentRequests + 1
+	if _, err := manager.Save(invalid); err == nil {
+		t.Fatal("invalid save was accepted")
+	}
+	if _, err := manager.Save(good); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := os.ReadDir(filepath.Dir(base.RuntimeConfigPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".runtime-config-") {
+			t.Fatalf("staged temporary file left behind: %s", entry.Name())
+		}
+	}
+}
+
+func TestRuntimeConfigInvalidSaveReturns400AndKeepsEffectiveView(t *testing.T) {
+	gateway := newAdminTestGateway(t)
+	cookie := loginAdmin(t, gateway)
+
+	good := validRuntimeSettings()
+	saved := adminRequest(t, gateway, http.MethodPut, "/_admin/api/runtime-config", good, cookie, true)
+	if saved.Code != http.StatusOK {
+		t.Fatalf("initial save status=%d body=%s", saved.Code, saved.Body.String())
+	}
+
+	invalid := good
+	invalid.ResponseHeaderTimeoutSeconds = 0
+	rejected := adminRequest(t, gateway, http.MethodPut, "/_admin/api/runtime-config", invalid, cookie, true)
+	if rejected.Code != http.StatusBadRequest {
+		t.Fatalf("invalid save status=%d, want 400; body=%s", rejected.Code, rejected.Body.String())
+	}
+
+	view := adminRequest(t, gateway, http.MethodGet, "/_admin/api/runtime-config", nil, cookie, false)
+	if view.Code != http.StatusOK {
+		t.Fatalf("view status=%d", view.Code)
+	}
+	var current runtimeSettingsView
+	if err := json.Unmarshal(view.Body.Bytes(), &current); err != nil {
+		t.Fatal(err)
+	}
+	if current.ResponseHeaderTimeoutSeconds != good.ResponseHeaderTimeoutSeconds {
+		t.Fatalf("effective timeout=%d, want unchanged %d", current.ResponseHeaderTimeoutSeconds, good.ResponseHeaderTimeoutSeconds)
+	}
 }

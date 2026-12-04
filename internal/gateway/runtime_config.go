@@ -18,6 +18,15 @@ import (
 
 const maxRuntimeConfigBytes = 64 << 10
 
+// runtimeValidationError marks settings that failed validation. The HTTP layer
+// maps it to 400 while every other persistence failure stays a 500.
+type runtimeValidationError struct {
+	err error
+}
+
+func (e *runtimeValidationError) Error() string { return e.err.Error() }
+func (e *runtimeValidationError) Unwrap() error { return e.err }
+
 type runtimeSettings struct {
 	DefaultUpstream              string `json:"default_upstream"`
 	AllowedUpstreams             string `json:"allowed_upstreams"`
@@ -91,7 +100,13 @@ func (a *adminServer) handleRuntimeConfig(w http.ResponseWriter, r *http.Request
 		view, err := a.gateway.runtime.Save(settings)
 		if err != nil {
 			a.auditRequest(r, "system.configuration", "runtime", err.Error(), false)
-			a.writeError(w, http.StatusBadRequest, "invalid runtime configuration")
+			var validationErr *runtimeValidationError
+			if errors.As(err, &validationErr) {
+				a.writeError(w, http.StatusBadRequest, "invalid runtime configuration")
+			} else {
+				log.Printf("runtime configuration save failed: %v", err)
+				a.writeError(w, http.StatusInternalServerError, "runtime configuration could not be saved")
+			}
 			return
 		}
 		detail := fmt.Sprintf("requested_by=%s mode=hot_reload public_proxy=%t pass_client_ip=%t disable_cache=%t concurrency=%d/%d download_mbps_per_ip=%d", session.Username, view.AllowUnsigned, view.PassClientIP, view.DisableCache, view.MaxConcurrentRequests, view.MaxConcurrentPerIP, view.MaxDownloadMbitPerIP)
@@ -136,11 +151,13 @@ func (m *runtimeConfigManager) Save(settings runtimeSettings) (runtimeSettingsVi
 	if m.path == "" || !filepath.IsAbs(m.path) {
 		return runtimeSettingsView{}, errors.New("runtime configuration path is unavailable")
 	}
+	// Validate and canonicalize first. A rejected save returns here without
+	// touching the backup, the main file, or the in-memory view.
 	normalized, canonical, err := applyRuntimeSettings(Config{}, settings)
 	if err != nil {
-		return runtimeSettingsView{}, err
+		return runtimeSettingsView{}, &runtimeValidationError{err: err}
 	}
-	currentData, err := json.MarshalIndent(m.current, "", "  ")
+	backupData, err := json.MarshalIndent(m.current, "", "  ")
 	if err != nil {
 		return runtimeSettingsView{}, err
 	}
@@ -148,17 +165,76 @@ func (m *runtimeConfigManager) Save(settings runtimeSettings) (runtimeSettingsVi
 	if err != nil {
 		return runtimeSettingsView{}, err
 	}
-	if err := writePrivateFileAtomic(m.path+".backup", append(currentData, '\n')); err != nil {
-		return runtimeSettingsView{}, fmt.Errorf("backup runtime configuration: %w", err)
+	backupData = append(backupData, '\n')
+	nextData = append(nextData, '\n')
+
+	// Stage both files in the target directory while the previously committed
+	// main and backup files keep serving. Staging never changes live state.
+	backupStage, err := stagePrivateRuntimeFile(m.path+".backup", backupData)
+	if err != nil {
+		return runtimeSettingsView{}, fmt.Errorf("stage runtime configuration backup: %w", err)
 	}
-	if err := writePrivateFileAtomic(m.path, append(nextData, '\n')); err != nil {
-		return runtimeSettingsView{}, fmt.Errorf("save runtime configuration: %w", err)
+	defer os.Remove(backupStage)
+	nextStage, err := stagePrivateRuntimeFile(m.path, nextData)
+	if err != nil {
+		return runtimeSettingsView{}, fmt.Errorf("stage runtime configuration: %w", err)
 	}
+	defer os.Remove(nextStage)
+
+	// Commit as a unit: backup (previous known-good state) first, then the new
+	// main file. Renames are atomic within the directory, so a crash at any
+	// point leaves either the old pair or the new pair — never a half-written
+	// file. The backup's contents are the previous current view, which equal
+	// the untouched main file in steady state, so even a crash between the two
+	// renames leaves a consistent pair on the next start.
+	if err := os.Rename(backupStage, m.path+".backup"); err != nil {
+		return runtimeSettingsView{}, fmt.Errorf("commit runtime configuration backup: %w", err)
+	}
+	if err := os.Rename(nextStage, m.path); err != nil {
+		return runtimeSettingsView{}, fmt.Errorf("commit runtime configuration: %w", err)
+	}
+
+	// Both files are durably in place before any in-memory state changes.
 	m.current = canonical
 	if m.onApply != nil {
 		m.onApply(normalized)
 	}
 	return runtimeSettingsView{runtimeSettings: canonical, PublicBaseURL: m.public, HotReload: m.onApply != nil, RestartOnSave: m.restart}, nil
+}
+
+// stagePrivateRuntimeFile writes data to a new temporary file next to target
+// and returns the temporary path. Nothing at target is modified.
+func stagePrivateRuntimeFile(target string, data []byte) (string, error) {
+	directory := filepath.Dir(target)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp(directory, ".runtime-config-*")
+	if err != nil {
+		return "", err
+	}
+	temporary := file.Name()
+	keep := false
+	defer func() {
+		_ = file.Close()
+		if !keep {
+			_ = os.Remove(temporary)
+		}
+	}()
+	if err := file.Chmod(0o600); err != nil {
+		return "", err
+	}
+	if _, err := file.Write(data); err != nil {
+		return "", err
+	}
+	if err := file.Sync(); err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+	keep = true
+	return temporary, nil
 }
 
 func runtimeSettingsFromConfig(cfg Config) runtimeSettings {
@@ -263,24 +339,41 @@ func loadRuntimeConfigWithFallback(base Config) Config {
 	if base.RuntimeConfigPath == "" || !filepath.IsAbs(base.RuntimeConfigPath) {
 		return base
 	}
-	for _, candidate := range []string{base.RuntimeConfigPath, base.RuntimeConfigPath + ".backup"} {
-		settings, err := readRuntimeSettings(candidate)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
+	mainPath := base.RuntimeConfigPath
+	backupPath := base.RuntimeConfigPath + ".backup"
+
+	mainSettings, mainErr := readRuntimeSettings(mainPath)
+	if mainErr == nil {
+		if configured, _, applyErr := applyRuntimeSettings(base, mainSettings); applyErr == nil {
+			return configured
+		} else {
+			mainErr = applyErr
 		}
-		if err != nil {
-			log.Printf("runtime configuration ignored path=%s error=%v", candidate, err)
-			continue
+	}
+
+	// The main file is missing, unreadable, corrupt, or fails validation.
+	if !errors.Is(mainErr, os.ErrNotExist) {
+		log.Printf("runtime configuration primary unusable path=%s error=%v", mainPath, mainErr)
+	}
+	backupSettings, backupErr := readRuntimeSettings(backupPath)
+	if backupErr == nil {
+		if configured, _, applyErr := applyRuntimeSettings(base, backupSettings); applyErr == nil {
+			log.Printf("runtime configuration rolled back to backup path=%s reason=%v", backupPath, mainErr)
+			return configured
+		} else {
+			backupErr = applyErr
 		}
-		configured, _, err := applyRuntimeSettings(base, settings)
-		if err != nil {
-			log.Printf("runtime configuration rejected path=%s error=%v", candidate, err)
-			continue
-		}
-		if candidate != base.RuntimeConfigPath {
-			log.Printf("runtime configuration rolled back to %s", candidate)
-		}
-		return configured
+	}
+
+	// Neither file can provide a usable configuration: keep the startup baseline.
+	if !errors.Is(backupErr, os.ErrNotExist) {
+		log.Printf("runtime configuration backup unusable path=%s error=%v", backupPath, backupErr)
+	}
+	switch {
+	case errors.Is(mainErr, os.ErrNotExist) && errors.Is(backupErr, os.ErrNotExist):
+		log.Printf("runtime configuration absent path=%s; using startup baseline", mainPath)
+	default:
+		log.Printf("runtime configuration unavailable; using startup baseline path=%s", mainPath)
 	}
 	return base
 }

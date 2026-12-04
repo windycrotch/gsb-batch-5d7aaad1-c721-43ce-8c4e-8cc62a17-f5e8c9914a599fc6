@@ -49,9 +49,14 @@ func (g *Gateway) modifyResponse(response *http.Response) error {
 			return response.Request.Context().Err()
 		}
 	}
-	maxBytes := g.liveRuntime().RewriteMaxBytes
-	if info.RewriteMaxBytes > 0 {
+	// The rewrite limit is pinned per request in targetInfo so an in-flight
+	// response keeps being processed under the configuration that admitted it.
+	maxBytes := int64(0)
+	if info != nil {
 		maxBytes = info.RewriteMaxBytes
+	}
+	if maxBytes <= 0 {
+		maxBytes = g.liveRuntime().RewriteMaxBytes
 	}
 	body, tooLarge, err := readLimitedBody(response.Body, maxBytes)
 	if err != nil {
@@ -114,9 +119,13 @@ func (g *Gateway) rewriteResponseHeaders(response *http.Response, info *targetIn
 		// executing scripts in the same origin as the standalone admin panel.
 		headers.Set("Content-Security-Policy", "sandbox")
 	}
-	disableCache := g.liveRuntime().DisableCache
+	// Cache policy is pinned per request so a hot reload cannot rewrite the
+	// cache headers of a response already in flight.
+	disableCache := false
 	if info != nil && info.DisableCache != nil {
 		disableCache = *info.DisableCache
+	} else {
+		disableCache = g.liveRuntime().DisableCache
 	}
 	if disableCache {
 		headers.Set("Cache-Control", "no-store")
@@ -191,9 +200,13 @@ func (g *Gateway) rewriteReferenceWithTarget(raw string, base *url.URL, info *ta
 }
 
 func (g *Gateway) publicURLForTarget(target *url.URL, info *targetInfo) string {
-	defaultUpstream := g.liveRuntime().DefaultUpstream
+	// Prefer the default upstream captured at admission time so URLs embedded
+	// in an in-flight response are rewritten with the request's own config.
+	var defaultUpstream *url.URL
 	if info != nil && info.DefaultUpstream != nil {
 		defaultUpstream = info.DefaultUpstream
+	} else {
+		defaultUpstream = g.liveRuntime().DefaultUpstream
 	}
 	if defaultUpstream != nil && sameOrigin(target, defaultUpstream) {
 		if path, ok := stripBasePath(target.EscapedPath(), defaultUpstream.EscapedPath()); ok {

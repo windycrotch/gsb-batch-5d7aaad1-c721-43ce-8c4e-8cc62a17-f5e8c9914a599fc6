@@ -498,11 +498,21 @@ func (g *Gateway) newUpstreamTransport(responseTimeout time.Duration) *http.Tran
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		dialer := &net.Dialer{Timeout: g.liveRuntime().DialTimeout, KeepAlive: 30 * time.Second}
 		info, _ := ctx.Value(targetContextKey{}).(*targetInfo)
 		if info == nil || !sameDialAddress(address, targetHostPort(info.URL)) {
 			return nil, fmt.Errorf("upstream dial target mismatch")
 		}
+		// Use the dial timeout captured when this request was admitted so a
+		// hot reload cannot change behavior mid-request. The transport-bound
+		// value is only a fallback for call paths without target info.
+		dialTimeout := info.DialTimeout
+		if dialTimeout <= 0 {
+			dialTimeout = responseTimeout
+			if rt := g.liveRuntime(); rt.DialTimeout > 0 {
+				dialTimeout = rt.DialTimeout
+			}
+		}
+		dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
 		var lastErr error
 		for _, resolved := range info.DialAddresses {
 			connection, err := dialer.DialContext(ctx, network, resolved)
@@ -1008,6 +1018,7 @@ func (g *Gateway) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		DisableCache:      &disableCache,
 		DefaultUpstream:   rt.DefaultUpstream,
 		RewriteMaxBytes:   rt.RewriteMaxBytes,
+		DialTimeout:       rt.DialTimeout,
 		PlaybackMeta:      pbMeta,
 		PlayingReportBody: playingReportBody,
 	}
@@ -1409,7 +1420,9 @@ func (g *Gateway) rewriteRequest(proxyRequest *httputil.ProxyRequest) {
 	} {
 		headers.Del(name)
 	}
-	passClientIP := g.liveRuntime().PassClientIP
+	// PassClientIP was captured when the request was admitted, so a hot
+	// reload cannot alter the forwarded headers of an in-flight request.
+	passClientIP := false
 	if info.PassClientIP != nil {
 		passClientIP = *info.PassClientIP
 	}

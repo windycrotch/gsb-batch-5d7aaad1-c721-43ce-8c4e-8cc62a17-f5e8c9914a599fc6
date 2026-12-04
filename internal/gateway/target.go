@@ -22,6 +22,7 @@ type targetInfo struct {
 	DisableCache      *bool
 	DefaultUpstream   *url.URL
 	RewriteMaxBytes   int64
+	DialTimeout       time.Duration
 	PlaybackMeta      playbackRequestMeta
 	PlayingReportBody []byte
 }
