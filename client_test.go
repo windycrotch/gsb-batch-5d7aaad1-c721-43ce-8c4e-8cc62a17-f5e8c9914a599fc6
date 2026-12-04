@@ -982,7 +982,9 @@ func TestClientClosedStart(t *testing.T) {
 	)
 	assert.NoError(t, createErr)
 	assert.NoError(t, c.Close())
+	c.mux.Lock()
 	assert.ErrorIs(t, c.start(&clientTransaction{}), ErrClientClosed)
+	c.mux.Unlock()
 }
 
 func TestWithNoRetransmit(t *testing.T) {

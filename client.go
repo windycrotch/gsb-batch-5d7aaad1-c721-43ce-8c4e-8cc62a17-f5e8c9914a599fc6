@@ -367,10 +367,15 @@ type clientTransaction struct {
 	id      transactionID
 	attempt int32
 	calls   int32
-	h       Handler
-	start   time.Time
-	rto     time.Duration
-	raw     []byte
+	// done is set once the transaction reached a terminal state and its
+	// handler has been (or is about to be) called. It guards against
+	// duplicate callbacks and against returning the transaction to the
+	// pool while another goroutine could still touch it.
+	done  bool
+	h     Handler
+	start time.Time
+	rto   time.Duration
+	raw   []byte
 }
 
 func (t *clientTransaction) handle(e Event) {
@@ -395,6 +400,8 @@ func putClientTransaction(t *clientTransaction) {
 	t.raw = t.raw[:0]
 	t.start = time.Time{}
 	t.attempt = 0
+	t.calls = 0
+	t.done = false
 	t.id = transactionID{}
 	clientTransactionPool.Put(t)
 }
@@ -406,19 +413,88 @@ func (t *clientTransaction) nextTimeout(now time.Time) time.Time {
 // start registers transaction.
 //
 // Could return ErrClientClosed, ErrTransactionExists.
+// Caller must hold c.mux.
 func (c *Client) start(t *clientTransaction) error {
-	c.mux.Lock()
-	defer c.mux.Unlock()
 	if c.closed {
 		return ErrClientClosed
 	}
-	_, exists := c.t[t.id]
-	if exists {
+	if _, exists := c.t[t.id]; exists {
 		return ErrTransactionExists
 	}
 	c.t[t.id] = t
 
 	return nil
+}
+
+// claimTransaction takes terminal ownership of the specific transaction
+// instance. It returns false if the transaction already reached a terminal
+// state or if the in-flight record with its id is no longer this instance
+// (a concurrent event took ownership). On success the record is removed and
+// the transaction is marked terminal in one locked step, which guarantees
+// that the caller is the only goroutine that may invoke its handler and
+// return it to the pool.
+func (c *Client) claimTransaction(transaction *clientTransaction) bool {
+	c.mux.Lock()
+	defer c.mux.Unlock()
+	if transaction.done {
+		return false
+	}
+	current, ok := c.t[transaction.id]
+	if !ok || current != transaction {
+		return false
+	}
+	transaction.done = true
+	delete(c.t, transaction.id)
+
+	return true
+}
+
+// finalizeTransaction claims terminal ownership of the transaction and
+// invokes its handler exactly once with the provided event, returning the
+// transaction to the pool afterwards. It must be called without holding
+// c.mux. A transaction already finalized by a racing callback or by Close
+// is left untouched.
+func (c *Client) finalizeTransaction(transaction *clientTransaction, event Event) {
+	if !c.claimTransaction(transaction) {
+		return
+	}
+	transaction.handle(event)
+	putClientTransaction(transaction)
+}
+
+// finishOwned terminalizes a transaction that the caller already exclusively
+// owns (it has been removed from the in-flight map, for example by a
+// retransmit callback). It is the out-of-map counterpart of
+// finalizeTransaction and still honors the done guard so a transaction can
+// never be returned to the pool or have its handler invoked twice.
+func (c *Client) finishOwned(transaction *clientTransaction, event Event) {
+	c.mux.Lock()
+	if transaction.done {
+		c.mux.Unlock()
+
+		return
+	}
+	transaction.done = true
+	c.mux.Unlock()
+
+	transaction.handle(event)
+	putClientTransaction(transaction)
+}
+
+// takeTransactionByID looks up and removes the in-flight transaction with
+// the given id without invoking its handler. It returns false if no active
+// transaction exists for the id.
+func (c *Client) takeTransactionByID(id transactionID) (*clientTransaction, bool) {
+	c.mux.Lock()
+	defer c.mux.Unlock()
+	transaction, ok := c.t[id]
+	if !ok || transaction.done {
+		return nil, false
+	}
+	transaction.done = true
+	delete(c.t, id)
+
+	return transaction, true
 }
 
 // Clock abstracts the source of current time.
@@ -549,6 +625,10 @@ func (a *tickerCollector) Close() error {
 var ErrClientClosed = errors.New("client is closed")
 
 // Close stops internal connection and agent, returning CloseErr on error.
+//
+// Every transaction still in flight when Close is called receives exactly
+// one callback carrying ErrClientClosed before Close returns. No further
+// callbacks are delivered after Close returns.
 func (c *Client) Close() error {
 	if err := c.checkInit(); err != nil {
 		return err
@@ -565,12 +645,43 @@ func (c *Client) Close() error {
 		return closeErr
 	}
 	var connErr error
+	// Closing the agent terminates all agent-level transactions and
+	// synchronously emits their final callbacks (with ErrAgentClosed).
 	agentErr := c.a.Close()
 	if c.closeConn {
 		connErr = c.c.Close()
 	}
 	close(c.close)
 	c.wg.Wait()
+	// Sweep every transaction that did not reach a terminal state yet and
+	// deliver exactly one recognizable close callback each. Transactions
+	// that are currently owned by an in-flight retransmit callback are not
+	// in the map (they unregistered themselves); such a callback detects the
+	// closed state when it resumes and finalizes its own transaction with the
+	// same ErrClientClosed, so Close never blocks on user code (for example a
+	// blocking Clock or Write).
+	for {
+		c.mux.Lock()
+		var transaction *clientTransaction
+		for id, t := range c.t {
+			transaction = t
+			delete(c.t, id)
+
+			break
+		}
+		if transaction != nil {
+			transaction.done = true
+		}
+		c.mux.Unlock()
+		if transaction == nil {
+			break
+		}
+		transaction.handle(Event{
+			TransactionID: transaction.id,
+			Error:         ErrClientClosed,
+		})
+		putClientTransaction(transaction)
+	}
 	if agentErr == nil && connErr == nil {
 		return nil
 	}
@@ -672,14 +783,6 @@ func (c *Client) Do(m *Message, f func(Event)) error {
 	return nil
 }
 
-func (c *Client) delete(id transactionID) {
-	c.mux.Lock()
-	if c.t != nil {
-		delete(c.t, id)
-	}
-	c.mux.Unlock()
-}
-
 type buffer struct {
 	buf []byte
 }
@@ -693,16 +796,27 @@ var bufferPool = &sync.Pool{ //nolint:gochecknoglobals
 func (c *Client) handleAgentCallback(event Event) { //nolint:cyclop
 	c.mux.Lock()
 	if c.closed {
+		// The client is closing (or closed): Close sweeps all transactions
+		// still registered in the map itself, so every agent event arriving
+		// here is ignored, including late responses.
 		c.mux.Unlock()
 
 		return
 	}
 	transaction, found := c.t[event.TransactionID]
 	if found {
-		delete(c.t, transaction.id)
+		// Unregister while processing. A transaction owned by this callback
+		// (in particular a retransmit that may block on Clock or Write) is
+		// invisible to other events and to Close until it reaches a terminal
+		// state or re-registers itself, so they can never touch it twice.
+		delete(c.t, event.TransactionID)
 	}
 	c.mux.Unlock()
 	if !found {
+		// Unknown or already finalized transaction: a late response after the
+		// transaction terminated must not reach a user transaction callback.
+		// The optional default handler still sees unmatched events (for
+		// example TURN data indications).
 		if c.handler != nil && !errors.Is(event.Error, ErrTransactionStopped) {
 			c.handler(event)
 		}
@@ -710,13 +824,13 @@ func (c *Client) handleAgentCallback(event Event) { //nolint:cyclop
 		return
 	}
 	if atomic.LoadInt32(&c.maxAttempts) <= transaction.attempt || event.Error == nil {
-		// Transaction completed.
-		transaction.handle(event)
-		putClientTransaction(transaction)
+		// Transaction completed (success, timeout or exhausted attempts).
+		c.finishOwned(transaction, event)
 
 		return
 	}
-	// Doing re-transmission.
+	// Doing re-transmission. All transaction fields are read here, before any
+	// blocking call, and only local copies are used afterwards.
 	transaction.attempt++
 	buff := bufferPool.Get().(*buffer) //nolint:forcetypeassert
 	buff.buf = buff.buf[:copy(buff.buf[:cap(buff.buf)], transaction.raw)]
@@ -726,41 +840,71 @@ func (c *Client) handleAgentCallback(event Event) { //nolint:cyclop
 		timeOut = transaction.nextTimeout(now)
 		id      = transaction.id
 	)
-	// Starting client transaction.
-	if startErr := c.start(transaction); startErr != nil {
-		c.delete(id)
-		event.Error = startErr
-		transaction.handle(event)
-		putClientTransaction(transaction)
+	// Re-register before the next attempt so that a response arriving during
+	// a.Start or while the retransmit write is in flight can complete the
+	// transaction. If Close ran while the clock was blocked, leave ownership
+	// to this callback instead of re-registering.
+	c.mux.Lock()
+	if c.closed {
+		c.mux.Unlock()
+		c.finishOwned(transaction, Event{
+			TransactionID: id,
+			Error:         ErrClientClosed,
+		})
 
 		return
 	}
-	// Starting agent transaction.
+	c.t[id] = transaction
+	c.mux.Unlock()
+	// Starting agent transaction for the next attempt.
 	if startErr := c.a.Start(id, timeOut); startErr != nil {
-		c.delete(id)
+		// Close may have raced with the agent Start. If so, Close already
+		// owns (or will sweep) the transaction; do not call its handler twice.
+		c.mux.RLock()
+		closed := c.closed
+		c.mux.RUnlock()
+		if closed {
+			return
+		}
 		event.Error = startErr
-		transaction.handle(event)
-		putClientTransaction(transaction)
+		c.finalizeTransaction(transaction, event)
 
 		return
 	}
 	// Writing message to connection again.
 	_, writeErr := c.c.Write(buff.buf)
 	if writeErr != nil {
-		c.delete(id)
-		event.Error = writeErr
-		// Stopping agent transaction instead of waiting until it's deadline.
-		// This will call handleAgentCallback with "ErrTransactionStopped" error
-		// which will be ignored.
+		// If Close ran concurrently (for example it closed the connection
+		// and thus caused this write failure), let Close deliver the
+		// recognizable close error instead of a write error.
+		c.mux.RLock()
+		closed := c.closed
+		c.mux.RUnlock()
+		if closed {
+			return
+		}
+		// Claim terminal ownership before stopping the agent transaction:
+		// the synchronous Stop emits a nested ErrTransactionStopped callback
+		// for the same id, which must be ignored, and a response that raced
+		// the failed write must not pool this transaction first.
+		owned := c.claimTransaction(transaction)
+		// Stopping agent transaction instead of waiting until its deadline.
+		terminalErr := error(writeErr)
 		if stopErr := c.a.Stop(id); stopErr != nil {
-			// Failed to stop agent transaction. Wrapping the error in StopError.
-			event.Error = StopErr{
+			// Failed to stop agent transaction. Wrapping the error in
+			// StopErr so the single callback carries both causes.
+			terminalErr = StopErr{
 				Err:   stopErr,
 				Cause: writeErr,
 			}
 		}
-		transaction.handle(event)
-		putClientTransaction(transaction)
+		if owned {
+			transaction.handle(Event{
+				TransactionID: id,
+				Error:         terminalErr,
+			})
+			putClientTransaction(transaction)
+		}
 
 		return
 	}
@@ -788,17 +932,31 @@ func (c *Client) Start(msg *Message, handler Handler) error {
 		t.attempt = 0
 		t.raw = append(t.raw[:0], msg.Raw...)
 		t.calls = 0
+		t.done = false
 		d := t.nextTimeout(t.start)
-		if err := c.start(t); err != nil {
+		c.mux.Lock()
+		err := c.start(t)
+		c.mux.Unlock()
+		if err != nil {
+			putClientTransaction(t)
+
 			return err
 		}
 		if err := c.a.Start(msg.TransactionID, d); err != nil {
+			// Ensure no residual client record keeps the transaction id
+			// blocked; the failure is reported synchronously to the caller.
+			if t, ok := c.takeTransactionByID(msg.TransactionID); ok {
+				putClientTransaction(t)
+			}
+
 			return err
 		}
 	}
 	_, err := msg.WriteTo(c.c)
 	if err != nil && handler != nil {
-		c.delete(msg.TransactionID)
+		if t, ok := c.takeTransactionByID(msg.TransactionID); ok {
+			putClientTransaction(t)
+		}
 		// Stopping transaction instead of waiting until deadline.
 		if stopErr := c.a.Stop(msg.TransactionID); stopErr != nil {
 			return StopErr{
