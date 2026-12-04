@@ -1,0 +1,42 @@
+{
+  "name": "Extract invoice totals",
+  "input": {
+    "type": "object",
+    "required": ["docs"],
+    "properties": { "docs": { "type": "array", "items": { "type": "string" } } }
+  },
+  "steps": [
+    {
+      "name": "extract",
+      "action": "llm.extract",
+      "each": "input.docs",
+      "concurrency": 4,
+      "continue_on_error": true,
+      "with": { "doc": "${{ item }}" },
+      "retry": { "max_attempts": 2, "backoff": "10ms" },
+      "output": {
+        "type": "object",
+        "required": ["doc", "total"],
+        "properties": {
+          "doc": { "type": "string" },
+          "total": { "type": "number" }
+        }
+      },
+      "next": "ok"
+    },
+    {
+      "name": "ok",
+      "expr": "extract.filter(it => it?.error == null)",
+      "next": "dead_letter"
+    },
+    {
+      "name": "dead_letter",
+      "expr": "extract.filter(it => it?.error != null)"
+    }
+  ],
+  "outputs": {
+    "succeeded": "${{ len(ok) }}",
+    "failed": "${{ len(dead_letter) }}",
+    "errors": "${{ dead_letter.map(it => it?.error?.message) }}"
+  }
+}
