@@ -76,6 +76,16 @@ Consequences to keep in mind:
   not sent it again. The position is shared, so the other sinks wait too.
   The stall shows in `/readiness` (`stalled_sinks`), `/api/stats`,
   `cdc_sink_stalled{sink}` and a warning at the start and once a minute.
+- Shutdown is a bounded drain, not an abandonment: the moment the stop
+  signal arrives, `/readiness` flips to not_ready (503, `draining: true`)
+  and stays that way until the process exits, while batches already being
+  delivered keep retrying their unavailable sinks for
+  `CDC_SHUTDOWN_DRAIN_TIMEOUT` (default 10s; keep it inside the
+  orchestrator's kill grace and fx's stop timeout). A sink that recovers
+  inside the window takes its batch and the position is confirmed; when the
+  window ends the batch fails unconfirmed — replayed on restart — and its
+  stall record is dropped, so `/api/stats` shows no leftover "stuck" sink.
+  The batch context is canceled only after the drain, never before.
 - A *poison event* is parked in the Redis dead-letter queue, and triaged via
   GET /dlq, POST /dlq/retry, POST /dlq/discard. The DLQ layer isolates it by
   bisecting the failing batch (halves in order; succeeding halves are
@@ -162,6 +172,7 @@ Consequences to keep in mind:
 | CDC_MASK_HMAC_KEY | - | Secret key for the hmac256 mask strategy (startup fails if a transform uses hmac256 without it) |
 | CDC_SCHEMA_EVENTS | true | Publish detected DDL changes to the <prefix>:schema Redis stream (detection/metrics/API always on) |
 | CDC_PPROF_ENABLED | false | Serve Go's profiler under /debug/pprof on the HTTP port |
+| CDC_SHUTDOWN_DRAIN_TIMEOUT | 10s | How long in-flight batches may keep retrying an unavailable sink after the shutdown signal before they fail unconfirmed (readiness flips to not_ready at once) |
 | SINK_CONFIG_FILE | - | Path to per-table sink YAML (see config/sinks.example.yaml). Without it, key-templated sinks mirror all tables |
 | REDIS_URL | - | Redis connection (enables stream sink if set) |
 | REDIS_STREAM_PREFIX | cdc | Stream key prefix |

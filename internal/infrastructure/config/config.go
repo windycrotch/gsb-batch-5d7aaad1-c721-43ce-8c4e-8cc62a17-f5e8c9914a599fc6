@@ -31,6 +31,11 @@ type Config struct {
 	// "<REDIS_STREAM_PREFIX>:schema". Detection, metrics, logging and the
 	// /api/schema history are always on; this only controls publishing.
 	SchemaEvents bool
+	// ShutdownDrainTimeout is how long batches already being delivered may
+	// keep retrying an unavailable sink after a shutdown signal arrives.
+	// Readiness flips to not_ready at once; when the window ends the batch
+	// fails unconfirmed and is replayed on restart. Zero drains nothing.
+	ShutdownDrainTimeout time.Duration
 	// Pprof exposes Go's profiler under /debug/pprof on the HTTP port.
 	Pprof bool
 }
@@ -106,6 +111,7 @@ func (c Config) Validate() error {
 		validation.Field(&c.Resilience),
 		validation.Field(&c.Backfill),
 		validation.Field(&c.Batch),
+		validation.Field(&c.ShutdownDrainTimeout, validation.Min(time.Duration(0))),
 	)
 }
 

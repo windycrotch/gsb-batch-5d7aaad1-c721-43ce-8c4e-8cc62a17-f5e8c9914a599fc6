@@ -43,6 +43,10 @@ func Load() (*Config, error) {
 		MaskHMACKey:  os.Getenv("CDC_MASK_HMAC_KEY"),
 		SchemaEvents: getBool("CDC_SCHEMA_EVENTS", true),
 		Pprof:        getBool("CDC_PPROF_ENABLED", false),
+		// On shutdown, in-flight batches held for an unavailable sink get
+		// this long to finish before they fail unconfirmed and are replayed
+		// on restart. Must stay well inside the orchestrator's kill grace.
+		ShutdownDrainTimeout: getDuration("CDC_SHUTDOWN_DRAIN_TIMEOUT", 10*time.Second),
 		DLQ: DLQConfig{
 			Enabled:    getBool("CDC_DLQ_ENABLED", true),
 			Threshold:  getInt("CDC_DLQ_THRESHOLD", 3),

@@ -41,21 +41,24 @@ type tableStats struct {
 }
 
 type statsResponse struct {
-	UptimeSeconds float64                      `json:"uptime_seconds"`
-	Version       string                       `json:"version"`
-	SlotName      string                       `json:"slot_name"`
-	Publication   string                       `json:"publication"`
-	Ready         bool                         `json:"ready"`
-	Streaming     bool                         `json:"streaming"`
-	CurrentLSN    string                       `json:"current_lsn"`
-	WALLagBytes   float64                      `json:"wal_lag_bytes"`
-	Inflight      float64                      `json:"inflight"`
-	EventsTotal   float64                      `json:"events_total"`
-	Operations    map[string]float64           `json:"operations"`
-	Sinks         []sinkStats                  `json:"sinks"`
-	Tables        []tableStats                 `json:"tables"`
-	Backfill      []domain.BackfillTableStatus `json:"backfill"`
-	DLQ           dlqStats                     `json:"dlq"`
+	UptimeSeconds float64 `json:"uptime_seconds"`
+	Version       string  `json:"version"`
+	SlotName      string  `json:"slot_name"`
+	Publication   string  `json:"publication"`
+	Ready         bool    `json:"ready"`
+	// Draining is set while a shutdown is in progress: in-flight batches
+	// are finishing within the drain window and readiness is not_ready.
+	Draining    bool                         `json:"draining"`
+	Streaming   bool                         `json:"streaming"`
+	CurrentLSN  string                       `json:"current_lsn"`
+	WALLagBytes float64                      `json:"wal_lag_bytes"`
+	Inflight    float64                      `json:"inflight"`
+	EventsTotal float64                      `json:"events_total"`
+	Operations  map[string]float64           `json:"operations"`
+	Sinks       []sinkStats                  `json:"sinks"`
+	Tables      []tableStats                 `json:"tables"`
+	Backfill    []domain.BackfillTableStatus `json:"backfill"`
+	DLQ         dlqStats                     `json:"dlq"`
 }
 
 type dlqStats struct {
@@ -83,6 +86,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	readiness := s.readiness()
 	resp.Ready = readiness.Status == "ready"
+	resp.Draining = readiness.Draining
 	if s.wal != nil {
 		resp.Streaming = s.wal.Streaming()
 		resp.CurrentLSN = s.wal.CurrentLSN()

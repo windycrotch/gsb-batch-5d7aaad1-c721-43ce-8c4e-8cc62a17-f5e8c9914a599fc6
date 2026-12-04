@@ -20,6 +20,11 @@ type CDCServiceConfig struct {
 	// held for an unavailable sink (defaults 1s and 30s).
 	StallBackoffInitial time.Duration
 	StallBackoffMax     time.Duration
+	// ShutdownDrainTimeout bounds how long a batch already being delivered
+	// may keep retrying an unavailable sink once shutdown begins. When the
+	// window ends the batch fails unconfirmed, so it is replayed on
+	// restart. Zero or negative fails held batches immediately.
+	ShutdownDrainTimeout time.Duration
 }
 
 type cdcService struct {
@@ -30,7 +35,10 @@ type cdcService struct {
 	stalls    *stalls
 	wg        sync.WaitGroup
 	shutdown  chan struct{}
-	stopOnce  sync.Once
+	// drainExpired closes when the shutdown drain window ends; until then
+	// held batches keep retrying instead of being abandoned.
+	drainExpired chan struct{}
+	stopOnce     sync.Once
 }
 
 type CDCServiceParams struct {
@@ -50,12 +58,13 @@ func NewCDCService(params CDCServiceParams) ports.CDCService {
 	}
 	logger := params.Logger.With(slog.String("component", "cdc_service"))
 	return &cdcService{
-		config:    cfg,
-		walReader: params.WALReader,
-		registry:  params.Registry,
-		logger:    logger,
-		stalls:    newStalls(logger),
-		shutdown:  make(chan struct{}),
+		config:       cfg,
+		walReader:    params.WALReader,
+		registry:     params.Registry,
+		logger:       logger,
+		stalls:       newStalls(logger),
+		shutdown:     make(chan struct{}),
+		drainExpired: make(chan struct{}),
 	}
 }
 
@@ -101,8 +110,26 @@ func (s *cdcService) Start(ctx context.Context) error {
 }
 
 func (s *cdcService) Stop(ctx context.Context) error {
-	s.logger.Info("stopping CDC service")
-	s.stopOnce.Do(func() { close(s.shutdown) })
+	s.logger.Info("stopping CDC service",
+		slog.Duration("drain_timeout", s.config.ShutdownDrainTimeout))
+	s.stopOnce.Do(func() {
+		close(s.shutdown)
+		// Batches already being delivered get the drain window to finish;
+		// when it ends, hold fails them unconfirmed so they are replayed
+		// on restart.
+		if s.config.ShutdownDrainTimeout <= 0 {
+			close(s.drainExpired)
+		} else {
+			time.AfterFunc(s.config.ShutdownDrainTimeout, func() { close(s.drainExpired) })
+		}
+	})
+
+	// Stop the reader first so no new batches are admitted while the
+	// in-flight ones drain; the reader lets the batch being delivered
+	// finish before it exits.
+	if err := s.walReader.Stop(ctx); err != nil {
+		s.logger.Error("failed to stop WAL reader", slog.String("error", err.Error()))
+	}
 
 	s.logger.Debug("waiting for in-flight events to complete")
 	done := make(chan struct{})
@@ -116,10 +143,6 @@ func (s *cdcService) Stop(ctx context.Context) error {
 		s.logger.Debug("all in-flight events completed")
 	case <-ctx.Done():
 		s.logger.Warn("shutdown timeout exceeded, some events may not have completed")
-	}
-
-	if err := s.walReader.Stop(ctx); err != nil {
-		s.logger.Error("failed to stop WAL reader", slog.String("error", err.Error()))
 	}
 
 	s.logger.Debug("shutting down sinks")
@@ -295,6 +318,12 @@ func (s *cdcService) processSink(
 // means the sinks that took it are not sent it again on every retry and the
 // replication connection is not torn down once per attempt. A sink with a
 // smaller delivery unit resumes at the piece that failed.
+//
+// Shutdown does not abandon a held batch outright: it keeps retrying until
+// the drain window (ShutdownDrainTimeout) ends, so a sink that recovers
+// during a rolling restart still takes the batch. When the window ends the
+// batch fails unconfirmed — its position is never acknowledged — and the
+// stall record is dropped so nothing "stuck" is left behind.
 func (s *cdcService) hold(
 	ctx context.Context,
 	sink domain.Sink,
@@ -311,8 +340,9 @@ func (s *cdcService) hold(
 		case <-ctx.Done():
 			timer.Stop()
 			return err
-		case <-s.shutdown:
+		case <-s.drainExpired:
 			timer.Stop()
+			s.stalls.abandon(name)
 			return err
 		case <-timer.C:
 		}

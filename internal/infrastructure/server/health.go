@@ -8,6 +8,7 @@ import (
 
 type HealthStatus struct {
 	ready      atomic.Bool
+	draining   atomic.Bool
 	sinkStatus atomic.Value
 }
 
@@ -23,6 +24,17 @@ func (h *HealthStatus) SetReady(ready bool) {
 
 func (h *HealthStatus) IsReady() bool {
 	return h.ready.Load()
+}
+
+// SetDraining marks the instance as shutting down: readiness must report
+// not_ready at once, however the last health check came out, so load
+// balancers stop sending traffic while in-flight batches drain.
+func (h *HealthStatus) SetDraining(draining bool) {
+	h.draining.Store(draining)
+}
+
+func (h *HealthStatus) IsDraining() bool {
+	return h.draining.Load()
 }
 
 func (h *HealthStatus) UpdateSinkStatus(statuses map[string]bool) {

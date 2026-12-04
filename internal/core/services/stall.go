@@ -87,6 +87,26 @@ func (t *stalls) clear(sink string) {
 	)
 }
 
+// abandon ends a sink's stall without the sink recovering: the shutdown
+// drain window expired and the held batch is failed unconfirmed so it is
+// replayed on restart. No "stuck" record may outlive the drain.
+func (t *stalls) abandon(sink string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	st, ok := t.bySink[sink]
+	if !ok {
+		return
+	}
+	delete(t.bySink, sink)
+	metrics.SinkStalled.WithLabelValues(sink).Set(0)
+	t.logger.Warn("drain window ended; failing the held batch so it is replayed on restart",
+		slog.String("sink", sink),
+		slog.Duration("held_for", time.Since(st.since).Round(time.Millisecond)),
+		slog.Int("attempts", st.attempts),
+	)
+}
+
 func (t *stalls) list(order []string) []domain.SinkStall {
 	t.mu.Lock()
 	defer t.mu.Unlock()

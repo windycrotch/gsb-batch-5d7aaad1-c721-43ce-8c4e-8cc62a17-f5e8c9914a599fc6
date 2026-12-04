@@ -202,3 +202,28 @@ func TestLoadSinksConfigDefaultsToSyncAll(t *testing.T) {
 		t.Error("without a config file the redis sinks must default to sync_all")
 	}
 }
+
+func TestShutdownDrainTimeoutConfig(t *testing.T) {
+	t.Setenv("CDC_SHUTDOWN_DRAIN_TIMEOUT", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.ShutdownDrainTimeout != 10*time.Second {
+		t.Errorf("default drain timeout = %v, want 10s", cfg.ShutdownDrainTimeout)
+	}
+
+	t.Setenv("CDC_SHUTDOWN_DRAIN_TIMEOUT", "3s")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.ShutdownDrainTimeout != 3*time.Second {
+		t.Errorf("drain timeout = %v, want 3s", cfg.ShutdownDrainTimeout)
+	}
+
+	t.Setenv("CDC_SHUTDOWN_DRAIN_TIMEOUT", "-1s")
+	if _, err = Load(); err == nil {
+		t.Error("a negative drain timeout must be rejected")
+	}
+}

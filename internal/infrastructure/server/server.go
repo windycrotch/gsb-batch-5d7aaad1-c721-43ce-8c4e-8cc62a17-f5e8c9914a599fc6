@@ -50,6 +50,7 @@ type InstanceInfo struct {
 
 type HealthChecker interface {
 	IsReady() bool
+	IsDraining() bool
 	SinkStatuses() map[string]bool
 }
 
@@ -311,14 +312,18 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 type readinessResponse struct {
-	Status         string             `json:"status"`
+	Status string `json:"status"`
+	// Draining is set from the moment the shutdown signal arrives until the
+	// process exits: readiness is not_ready for the whole drain window.
+	Draining       bool               `json:"draining,omitempty"`
 	StalledSinks   []domain.SinkStall `json:"stalled_sinks,omitempty"`
 	UnhealthySinks []string           `json:"unhealthy_sinks,omitempty"`
 }
 
-// readiness reports whether GTC is ready: the stream is live, every sink's
-// last health check passed, and no sink is holding the stream. It names the
-// sinks that are not.
+// readiness reports whether GTC is ready: not shutting down, the stream is
+// live, every sink's last health check passed, and no sink is holding the
+// stream. It names the sinks that are not. A single stalled or draining
+// sink makes the whole instance not_ready, however healthy the rest are.
 func (s *Server) readiness() readinessResponse {
 	resp := readinessResponse{Status: "ready"}
 	if s.stalls != nil {
@@ -326,6 +331,7 @@ func (s *Server) readiness() readinessResponse {
 	}
 	ready := s.checker != nil && s.checker.IsReady()
 	if s.checker != nil {
+		resp.Draining = s.checker.IsDraining()
 		for name, healthy := range s.checker.SinkStatuses() {
 			if !healthy {
 				resp.UnhealthySinks = append(resp.UnhealthySinks, name)
@@ -333,7 +339,7 @@ func (s *Server) readiness() readinessResponse {
 		}
 		slices.Sort(resp.UnhealthySinks)
 	}
-	if !ready || len(resp.StalledSinks) > 0 {
+	if !ready || resp.Draining || len(resp.StalledSinks) > 0 {
 		resp.Status = "not_ready"
 	}
 	return resp

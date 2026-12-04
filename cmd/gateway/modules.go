@@ -404,8 +404,9 @@ func newCDCService(
 		Registry:  registry,
 		Logger:    logger,
 		Config: services.CDCServiceConfig{
-			ParallelSinks:  cfg.ParallelSinks,
-			ExcludedTables: excluded,
+			ParallelSinks:        cfg.ParallelSinks,
+			ExcludedTables:       excluded,
+			ShutdownDrainTimeout: cfg.ShutdownDrainTimeout,
 		},
 	})
 }
@@ -495,12 +496,19 @@ func run(
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {
+			// Flip readiness to not_ready at once so load balancers stop
+			// routing traffic, then give in-flight batches the drain window
+			// (CDC_SHUTDOWN_DRAIN_TIMEOUT) to finish before their context
+			// is canceled. The HTTP server keeps serving 503s on
+			// /readiness until the drain is over.
+			health.SetDraining(true)
+			health.SetReady(false)
 			if stopMonitor != nil {
 				stopMonitor()
 			}
-			cancel()
 
 			err := svc.Stop(ctx)
+			cancel()
 			if srvErr := srv.Stop(ctx); srvErr != nil {
 				logger.Error("failed to stop HTTP server", slog.String("error", srvErr.Error()))
 			}
