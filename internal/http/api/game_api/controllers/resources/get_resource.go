@@ -2,13 +2,14 @@ package resources
 
 import (
 	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
 	"github.com/HugeSpaceship/HugeSpaceship/internal/resources"
 	"github.com/HugeSpaceship/HugeSpaceship/internal/resources/backends"
 	"github.com/HugeSpaceship/HugeSpaceship/internal/utils"
 	"github.com/HugeSpaceship/HugeSpaceship/pkg/validation"
-	"io"
-	"log/slog"
-	"net/http"
 )
 
 func GetResourceHandler(res *resources.ResourceManager) http.HandlerFunc {
@@ -21,13 +22,20 @@ func GetResourceHandler(res *resources.ResourceManager) http.HandlerFunc {
 
 		resReader, err := res.GetResource(r.Context(), hash)
 		if err != nil {
-			if errors.Is(err, backends.ResourceNotFound) {
+			switch {
+			case errors.Is(err, backends.ResourceMissingFromBackend):
+				// Distinguishable from a plain "not found": the resource is
+				// registered but its file is gone, so a re-upload can repair it.
+				utils.HttpLog(w, http.StatusConflict, "Resource record exists but the file is missing")
+				return
+			case errors.Is(err, backends.ResourceNotFound):
 				utils.HttpLog(w, http.StatusNotFound, "Resource not found")
 				return
+			default:
+				utils.HttpLog(w, http.StatusInternalServerError, "Failed to get resource")
+				slog.Error("Failed to open resource", slog.Any("err", err.Error()))
+				return
 			}
-			utils.HttpLog(w, http.StatusInternalServerError, "Failed to get resource")
-			slog.Error("Failed to open resource", slog.Any("err", err.Error()))
-			return
 		}
 		defer func(resReader io.ReadCloser) {
 			err := resReader.Close()

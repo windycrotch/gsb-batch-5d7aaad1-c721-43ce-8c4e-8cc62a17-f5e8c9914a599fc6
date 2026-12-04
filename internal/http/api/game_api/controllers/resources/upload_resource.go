@@ -3,11 +3,14 @@
 package resources
 
 import (
+	"errors"
+	"log/slog"
+	"net/http"
+
 	"github.com/HugeSpaceship/HugeSpaceship/internal/model/auth"
 	"github.com/HugeSpaceship/HugeSpaceship/internal/resources"
 	"github.com/HugeSpaceship/HugeSpaceship/internal/utils"
-	"log/slog"
-	"net/http"
+	"github.com/HugeSpaceship/HugeSpaceship/pkg/validation"
 )
 
 func UploadResources(res *resources.ResourceManager) http.HandlerFunc {
@@ -15,26 +18,37 @@ func UploadResources(res *resources.ResourceManager) http.HandlerFunc {
 		session := utils.GetContextValue[auth.Session](r.Context(), "session")
 		hash := r.PathValue("hash")
 
-		exists, err := res.HasResource(r.Context(), hash)
+		if ok, _ := validation.IsHashValid(hash); !ok {
+			utils.HttpLog(w, http.StatusBadRequest, "Invalid resource hash")
+			return
+		}
+
+		result, err := res.UploadResource(r.Context(), hash, r.Body, r.ContentLength, session.UserID)
 		if err != nil {
-			utils.HttpLog(w, http.StatusInternalServerError, "Failed to check if resource exists")
-			return
+			switch {
+			case errors.Is(err, resources.ErrResourceTooLarge):
+				// Rejected before anything was written.
+				utils.HttpLog(w, http.StatusRequestEntityTooLarge, "Resource is too large")
+				return
+			case errors.Is(err, resources.ErrInvalidResource):
+				// Rejected before anything was written.
+				utils.HttpLog(w, http.StatusBadRequest, "Invalid resource")
+				return
+			default:
+				slog.Error("error saving resource", slog.Any("error", err))
+				// A transient/backend failure: nothing half-written remains,
+				// and the client may safely retry the upload.
+				utils.HttpLog(w, http.StatusServiceUnavailable, "internal error in resource upload, please retry")
+				return
+			}
 		}
 
-		//oi im back but im not also uh i cant find the ps3! :(
-		// - SyngletOxygen 2023
-
-		if exists {
-			utils.HttpLog(w, http.StatusConflict, "Resource already exists")
+		if result.Created {
+			w.WriteHeader(http.StatusCreated)
 			return
 		}
-
-		err = res.UploadResource(r.Context(), hash, r.Body, r.ContentLength, session.UserID)
-		if err != nil {
-			slog.Error("error saving resource", slog.Any("error", err))
-			utils.HttpLog(w, http.StatusInternalServerError, "internal error in resource upload")
-			return
-		}
-		w.WriteHeader(http.StatusCreated)
+		// Idempotent replay or reconciled upload: explicitly succeed without
+		// writing the object a second time.
+		w.WriteHeader(http.StatusOK)
 	}
 }

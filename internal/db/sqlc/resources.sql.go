@@ -8,7 +8,7 @@ package sqlc
 import (
 	"context"
 
-	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const checkResource = `-- name: CheckResource :one
@@ -87,7 +87,7 @@ INSERT INTO resources (uploader,size,resource_type,hash,created) VALUES (
 `
 
 type InsertResourceParams struct {
-	Uploader uuid.UUID
+	Uploader pgtype.UUID
 	Size     int64
 	Type     ResourceType
 	Hash     string
