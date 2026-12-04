@@ -9,7 +9,11 @@ create table jobs
   created_date timestamp default CURRENT_TIMESTAMP,
   status       varchar(64),
   source       varchar(128),
-  destination  varchar(128)
+  destination  varchar(128),
+  -- Execution-attempt fence. New jobs start at 1; every restart bumps it.
+  -- Worker status/progress writes are conditional on (guid, generation) so
+  -- an old execution can never write back after a restart.
+  generation   bigint       not null default 1
 );
 
 alter table jobs
@@ -23,6 +27,9 @@ create unique index jobs_guid_uindex
 
 create index jobs_status_index
   on jobs (status);
+
+create index jobs_guid_generation_index
+  on jobs (guid, generation);
 
 -- auto-generated definition
 create table encode

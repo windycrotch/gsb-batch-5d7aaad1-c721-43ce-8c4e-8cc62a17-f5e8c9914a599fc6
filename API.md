@@ -200,15 +200,61 @@ Content-Type: application/json
 POST /api/jobs/:job_id/cancel
 ```
 
-##### Response
+Cancels a job in any live state (`queued`, `restarting`, `downloading`,
+`probing`, `encoding`, `uploading`). The server applies the transition
+atomically with a conditional `UPDATE`, and the worker enforces the same
+rule on every status/progress write via the execution generation fence:
+after the response the row converges to `cancelled` and no further
+`encode.progress`/`speed`/`fps` writes are accepted from that execution.
+
+Cancelling an already `cancelled` job is an explicit idempotent success.
+Cancelling a `completed` or `error` job is rejected with `409` and a
+stable `error_code`; the row is not modified.
+
+##### Success response (cancel applied)
 ```
 Content-Type: application/json
 ```
 ```json
 {
   "status": 200,
+  "action": "cancel",
+  "result": "cancelled",
+  "changed": true,
+  "generation": 1,
+  "message": "Job cancelled",
+  "job": { "id": 1, "guid": "…", "status": "cancelled", "generation": 1 }
 }
 ```
+
+##### Idempotent repeat response
+```json
+{
+  "status": 200,
+  "action": "cancel",
+  "result": "already_cancelled",
+  "changed": false,
+  "generation": 1,
+  "message": "Job is already cancelled"
+}
+```
+
+##### Rejection response (e.g. cancelling a completed job)
+```
+HTTP 409 Conflict
+```
+```json
+{
+  "status": 409,
+  "message": "Cannot cancel a completed job",
+  "error": "Cannot cancel a completed job",
+  "error_code": "JOB_COMPLETED",
+  "current_status": "completed"
+}
+```
+
+Stable `error_code` values: `JOB_NOT_FOUND` (404), `JOB_COMPLETED` (409),
+`JOB_FAILED` (409), `JOB_INVALID_TRANSITION` (409).
 
 ---
 
@@ -217,15 +263,73 @@ Content-Type: application/json
 POST /api/jobs/:job_id/restart
 ```
 
-##### Response
+Restarts a job only from `cancelled` or `error`. The restart transaction
+locks the row, re-checks the restartable state, increments
+`jobs.generation` (which immediately fences every write of the previous
+execution), resets `encode.progress = 0`, `encode.speed = NULL`,
+`encode.fps = 0`, and sets the job to `restarting`. A queue message carrying
+the new `generation` is then published; the worker moves the job through
+`downloading → probing → encoding → uploading → completed` from the reset
+counters. If queue delivery fails, the status is rolled back to the previous
+terminal state and the API returns `502 QUEUE_ENQUEUE_FAILED`; the job is
+never left looking queued with no queue message.
+
+Restarting a job in any live state (including `encoding` or an in-flight
+`restarting`) or a `completed` job is rejected with `409` and
+`error_code` `JOB_ALREADY_RUNNING` / `JOB_COMPLETED`; the row and generation
+are unchanged and no second queue message is produced.
+
+##### Success response
 ```
 Content-Type: application/json
 ```
 ```json
 {
   "status": 200,
+  "action": "restart",
+  "result": "restarted",
+  "changed": true,
+  "generation": 2,
+  "message": "Job restarted and re-queued",
+  "job": { "id": 1, "guid": "…", "status": "restarting", "generation": 2 }
 }
 ```
+
+##### Rejection response (restarting a running job)
+```
+HTTP 409 Conflict
+```
+```json
+{
+  "status": 409,
+  "message": "Job is already encoding; wait for it to finish or cancel it before restarting",
+  "error_code": "JOB_ALREADY_RUNNING",
+  "current_status": "encoding"
+}
+```
+
+##### Queue delivery failure
+```
+HTTP 502 Bad Gateway
+```
+```json
+{
+  "status": 502,
+  "message": "queue enqueue failed: …",
+  "error_code": "QUEUE_ENQUEUE_FAILED"
+}
+```
+The job status is rolled back to `cancelled`/`error` (the generation bump
+is retained so any still-running old attempt stays fenced).
+
+> The same state rules live in `api/jobflow` and are used by both the HTTP
+> handlers (`api/server`) and the worker entry (`api/worker`); the
+> conditional SQL in `api/data` is the database-boundary enforcement.
+> Automated coverage lives in `api/jobflow/jobflow_test.go`,
+> `api/server/jobs_transition_test.go` and
+> `api/worker/transition_test.go`; run `scripts/run-tests.sh`.
+
+---
 
 #### Machines
 Machines API resource.

@@ -37,10 +37,12 @@ func (f FFProbe) Run(input string) *FFProbeResponse {
 
 // FFProbeResponse defines the response from ffprobe.
 type FFProbeResponse struct {
-	Streams []stream `json:"streams"`
+	Streams []Stream `json:"streams"`
 }
 
-type stream struct {
+// Stream describes a single probed media stream. It is exported so worker
+// tests can construct probe responses through the real worker entry.
+type Stream struct {
 	Index              int         `json:"index"`
 	CodecName          string      `json:"codec_name"`
 	CodecLongName      string      `json:"codec_long_name"`

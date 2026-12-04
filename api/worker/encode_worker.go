@@ -6,7 +6,7 @@ import (
 	"os/signal"
 
 	"github.com/alfg/openencoder/api/config"
-	"github.com/alfg/openencoder/api/data"
+	"github.com/alfg/openencoder/api/jobflow"
 	"github.com/alfg/openencoder/api/logging"
 	"github.com/alfg/openencoder/api/types"
 	"github.com/gocraft/work"
@@ -14,6 +14,12 @@ import (
 )
 
 var log = logging.Log
+
+// workerRegistry tracks executions in this process. Production shares
+// jobflow.DefaultRegistry with the API wiring (the server handlers build
+// their service against it); tests install a dedicated registry to make
+// restart drain ordering deterministic.
+var workerRegistry = jobflow.DefaultRegistry
 
 // Context defines the job context to be passed to the worker.
 type Context struct {
@@ -58,12 +64,20 @@ func (c *Context) FindJob(job *work.Job, next work.NextMiddlewareFunc) error {
 	return next()
 }
 
-// SendJob worker handler for running job.
+// SendJob is the real queue entry point registered with the work pool. It
+// extracts the execution generation and hands the delivery to the guarded
+// pipeline. The state rules are enforced inside runEncodeJob through the
+// shared jobflow execution guard, so a cancelled job or a stale generation
+// is skipped before any stage runs.
 func (c *Context) SendJob(job *work.Job) error {
 	guid := job.ArgString("guid")
 	preset := job.ArgString("preset")
 	source := job.ArgString("source")
 	destination := job.ArgString("destination")
+	// Generation fences old attempts after a restart. Messages produced
+	// before fencing existed omit it; the guard interprets a missing value
+	// as attempt 1 (matching the jobs.generation default).
+	generation := job.ArgInt64("generation")
 
 	j := types.Job{
 		GUID:        guid,
@@ -72,15 +86,7 @@ func (c *Context) SendJob(job *work.Job) error {
 		Destination: destination,
 	}
 
-	// Check if job is cancelled.
-	db := data.New()
-	jobStatus, _ := db.Jobs.GetJobStatusByGUID(guid)
-	if jobStatus == types.JobCancelled {
-		return nil
-	}
-
-	// Start job.
-	runEncodeJob(j)
+	runEncodeJob(j, generation, workerRegistry)
 	log.Infof("worker: completed %s!\n", j.Preset)
 	return nil
 }
@@ -91,10 +97,6 @@ func startJob(id int, j types.Job) {
 	// runWorkflow(j)
 	log.Infof("worker: completed %s!\n", j.Preset)
 }
-
-// func (c *Context) Export(job *work.Job) error {
-// 	return nil
-// }
 
 // Config defines configuration for creating a NewWorker.
 type Config struct {
@@ -131,9 +133,6 @@ func NewWorker(workerCfg Config) {
 
 	// Map the name of jobs to handler functions
 	pool.Job(config.Get().WorkerJobName, (*Context).SendJob)
-
-	// Customize options:
-	// pool.JobWithOptions("export", work.JobOptions{Priority: 10, MaxFails: 1}, (*Context).Export)
 
 	// Start processing jobs
 	pool.Start()

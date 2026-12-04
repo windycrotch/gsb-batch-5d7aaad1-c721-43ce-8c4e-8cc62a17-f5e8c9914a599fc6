@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,11 +19,21 @@ const (
 	updateInterval = time.Second * 5
 )
 
+// ErrCancelled is returned by Run when the encoder was stopped via Cancel
+// (for example because the job was cancelled or superseded by a restart).
+var ErrCancelled = errors.New("cancelled")
+
 // FFmpeg struct.
 type FFmpeg struct {
 	Progress    progress
 	cmd         *exec.Cmd
 	isCancelled bool
+
+	// cancelMu guards isCancelled and cmd against concurrent Cancel/Run
+	// calls from the progress tracker and the state machine.
+	cancelMu sync.Mutex
+	// finishOnce closes the progress quit channel exactly once.
+	finishOnce sync.Once
 }
 
 type progress struct {
@@ -126,6 +137,11 @@ func (f *FFmpeg) Run(input, output, data string) error {
 		return err
 	}
 
+	// The quit channel is owned by this Run invocation and closed exactly
+	// once via finish, so the progress goroutine and any Cancel-driven exit
+	// always terminate without a close-of-closed-channel panic.
+	f.Progress.quit = make(chan struct{})
+
 	// Send progress updates.
 	go f.trackProgress()
 
@@ -134,8 +150,9 @@ func (f *FFmpeg) Run(input, output, data string) error {
 
 	err = f.cmd.Wait()
 	if err != nil {
-		if f.isCancelled {
-			return errors.New("cancelled")
+		if f.wasCancelled() {
+			f.finish()
+			return ErrCancelled
 		}
 		f.finish()
 		return err
@@ -144,14 +161,33 @@ func (f *FFmpeg) Run(input, output, data string) error {
 	return nil
 }
 
-// Cancel stops an FFmpeg job from running.
+// Cancel stops an FFmpeg job from running. It is safe to call concurrently
+// with Run and multiple times.
 func (f *FFmpeg) Cancel() {
-	log.Warn("killing ffmpeg process")
+	f.cancelMu.Lock()
 	f.isCancelled = true
-	if err := f.cmd.Process.Kill(); err != nil {
-		log.Warn("failed to kill process: ", err)
+	cmd := f.cmd
+	f.cancelMu.Unlock()
+
+	log.Warn("killing ffmpeg process")
+	if cmd != nil && cmd.Process != nil {
+		if err := cmd.Process.Kill(); err != nil {
+			log.Warn("failed to kill process: ", err)
+		}
 	}
 	log.Warn("killed ffmpeg process")
+}
+
+func (f *FFmpeg) wasCancelled() bool {
+	f.cancelMu.Lock()
+	defer f.cancelMu.Unlock()
+	return f.isCancelled
+}
+
+// ProgressSnapshot returns the most recently parsed frame/fps/speed
+// counters for the fenced progress tracker.
+func (f *FFmpeg) ProgressSnapshot() (frame int, fps float64, speed string) {
+	return f.Progress.Frame, f.Progress.FPS, f.Progress.Speed
 }
 
 // Version gets the ffmpeg version.
@@ -213,7 +249,6 @@ func (f *FFmpeg) setProgressParts(parts []string) {
 }
 
 func (f *FFmpeg) trackProgress() {
-	f.Progress.quit = make(chan struct{})
 	ticker := time.NewTicker(updateInterval)
 
 	for {
@@ -228,7 +263,11 @@ func (f *FFmpeg) trackProgress() {
 }
 
 func (f *FFmpeg) finish() {
-	close(f.Progress.quit)
+	f.finishOnce.Do(func() {
+		if f.Progress.quit != nil {
+			close(f.Progress.quit)
+		}
+	})
 }
 
 // Utilities for parsing ffmpeg options.

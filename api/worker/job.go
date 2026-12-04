@@ -2,6 +2,7 @@ package worker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -13,59 +14,90 @@ import (
 	"github.com/alfg/openencoder/api/data"
 	"github.com/alfg/openencoder/api/encoder"
 	"github.com/alfg/openencoder/api/helpers"
+	"github.com/alfg/openencoder/api/jobflow"
 	"github.com/alfg/openencoder/api/net"
 	"github.com/alfg/openencoder/api/notify"
 	"github.com/alfg/openencoder/api/types"
 )
 
-var progressCh chan struct{}
+// EncoderRunner is the encoder surface the encode stage depends on.
+// *encoder.FFmpeg satisfies it; tests supply a controllable double while
+// still entering through the real (*Context).SendJob worker entry.
+type EncoderRunner interface {
+	Run(input, output, options string) error
+	Cancel()
+	ProgressSnapshot() (frame int, fps float64, speed string)
+}
 
-func generatePresignedURL(job types.Job) (string, error) {
+// Pipeline seams. Production wiring points at the real implementations;
+// tests replace these variables to exercise the real worker entry and the
+// shared fenced transitions without running ffmpeg/network.
+var (
+	stageGeneratePresignedURL = generatePresignedURL
+	stageDownload             = download
+	stageProbe                = probe
+	stageEncode               = encode
+	stageUpload               = upload
+	stageCleanup              = cleanup
+	stageCompleted            = completed
+	stageSendAlert            = sendAlert
+
+	newEncoder = func() EncoderRunner { return &encoder.FFmpeg{} }
+
+	// progressTickInterval is how often the progress tracker samples the
+	// encoder and enforces the cancel/generation fence. Production uses
+	// ProgressInterval (5s); tests shorten it for deterministic timing.
+	progressTickInterval = ProgressInterval
+)
+
+func generatePresignedURL(exec *jobflow.Execution, job types.Job) (string, error) {
 	log.Info("generating a presigned URL")
 
-	// Update status.
-	db := data.New()
-	db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobDownloading)
+	// The fenced transition is the first state write of the execution; if
+	// the job was cancelled or superseded before this stage, it rejects and
+	// the pipeline aborts without touching external systems.
+	if err := exec.Transition(types.JobDownloading); err != nil {
+		return "", err
+	}
 
-	// Get presigned URL.
 	str, err := net.GetPresignedURL(job)
 	if err != nil {
 		log.Error(err)
+		return str, err
 	}
 	return str, nil
 }
 
-func download(job types.Job, storageDriver string) error {
+func download(exec *jobflow.Execution, job types.Job, storageDriver string) error {
 	log.Info("running download task for: ", storageDriver)
 
-	// Update status.
-	db := data.New()
-	db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobDownloading)
-
-	// Get job data.
-	j, err := db.Jobs.GetJobByGUID(job.GUID)
-	if err != nil {
-		log.Error(err)
+	if err := exec.Transition(types.JobDownloading); err != nil {
 		return err
 	}
-	encodeID := j.EncodeID
 
+	// Get job data (the encode id is carried by the execution snapshot).
 	if err := net.Download(job); err != nil {
 		log.Error(err)
 		return err
 	}
 
-	// Set progress to 100.
-	db.Jobs.UpdateTransferProgressByID(encodeID, 100)
-	return err
+	// Set progress to 100 through the generation fence so a restarted
+	// attempt's reset row cannot be touched by this old execution.
+	if applied, err := exec.WriteTransferProgress(100); err != nil {
+		log.Error(err)
+		return err
+	} else if !applied {
+		return jobflow.ErrExecutionSuperseded
+	}
+	return nil
 }
 
-func probe(job types.Job) (*encoder.FFProbeResponse, error) {
+func probe(exec *jobflow.Execution, job types.Job) (*encoder.FFProbeResponse, error) {
 	log.Info("running probe task")
 
-	// Update status.
-	db := data.New()
-	db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobProbing)
+	if err := exec.Transition(types.JobProbing); err != nil {
+		return nil, err
+	}
 
 	// Run FFProbe.
 	f := encoder.FFProbe{}
@@ -76,66 +108,80 @@ func probe(job types.Job) (*encoder.FFProbeResponse, error) {
 	if err != nil {
 		log.Error(err)
 	}
-	j, _ := db.Jobs.GetJobByGUID(job.GUID)
-	db.Jobs.UpdateEncodeProbeByID(j.EncodeID, string(b))
+	if err := data.New().Jobs.UpdateEncodeProbeByID(exec.Record().EncodeID, string(b)); err != nil {
+		return nil, err
+	}
 
 	return probeData, nil
 }
 
-func encode(job types.Job, probeData *encoder.FFProbeResponse) error {
+func encode(exec *jobflow.Execution, job types.Job, probeData *encoder.FFProbeResponse) error {
 	log.Info("running encode task")
 
-	// Update status.
-	db := data.New()
-	db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobEncoding)
+	if err := exec.Transition(types.JobEncoding); err != nil {
+		return err
+	}
 
+	db := data.New()
 	p, err := db.Presets.GetPresetByName(job.Preset)
 	if err != nil {
 		return err
 	}
 	dest := path.Dir(job.LocalSource) + "/dst/" + p.Output
 
-	// Get job data.
-	j, _ := db.Jobs.GetJobByGUID(job.GUID)
-
 	// Update encode options in DB.
-	db.Jobs.UpdateEncodeOptionsByID(j.EncodeID, p.Data)
-
-	// Run FFmpeg.
-	f := &encoder.FFmpeg{}
-	go trackEncodeProgress(j.GUID, j.EncodeID, probeData, f)
-	err = f.Run(job.Source, dest, p.Data)
-	if err != nil {
-		close(progressCh)
+	if err := db.Jobs.UpdateEncodeOptionsByID(exec.Record().EncodeID, p.Data); err != nil {
 		return err
 	}
-	close(progressCh)
-	return err
+
+	// Run FFmpeg through the injectable factory.
+	runner := newEncoder()
+
+	// Per-execution tracker lifecycle: no package-global channel, so
+	// concurrent jobs and superseded attempts can never cross-wire.
+	stopTracker := make(chan struct{})
+	trackerDone := make(chan struct{})
+	go func() {
+		runProgressTracker(exec, probeData, runner, stopTracker)
+		close(trackerDone)
+	}()
+
+	runErr := runner.Run(job.Source, dest, p.Data)
+
+	// Stop sampling and wait for the tracker's in-flight fenced write to
+	// finish before the pipeline moves to its next state.
+	close(stopTracker)
+	<-trackerDone
+
+	if runErr != nil {
+		if errors.Is(runErr, encoder.ErrCancelled) {
+			return jobflow.ErrExecutionCancelled
+		}
+		return runErr
+	}
+	return nil
 }
 
-func upload(job types.Job) error {
+func upload(exec *jobflow.Execution, job types.Job) error {
 	log.Info("running upload task")
 
-	// Update status.
-	db := data.New()
-	db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobUploading)
-
-	// Get job data.
-	j, err := db.Jobs.GetJobByGUID(job.GUID)
-	if err != nil {
-		log.Error(err)
+	if err := exec.Transition(types.JobUploading); err != nil {
 		return err
 	}
-	encodeID := j.EncodeID
 
 	if err := net.Upload(job); err != nil {
 		log.Error(err)
 		return err
 	}
 
-	// Set progress to 100.
-	db.Jobs.UpdateTransferProgressByID(encodeID, 100)
-	return err
+	// Set progress to 100 through the fence.
+	if applied, err := exec.WriteTransferProgress(100); err != nil {
+		log.Error(err)
+		return err
+	} else if !applied {
+		return jobflow.ErrExecutionSuperseded
+	}
+	return nil
 }
 
 func cleanup(job types.Job) error {
@@ -149,12 +195,10 @@ func cleanup(job types.Job) error {
 	return nil
 }
 
-func completed(job types.Job) error {
+func completed(_ types.Job) error {
 	log.Info("job completed")
-
-	// Update status.
-	db := data.New()
-	db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobCompleted)
+	// The authoritative completed status write is the fenced transition
+	// performed by runEncodeJob before this seam is invoked.
 	return nil
 }
 
@@ -170,28 +214,47 @@ func sendAlert(job types.Job) error {
 	// Only send Slack alert if configured.
 	if webhook.Value != "" {
 		message := fmt.Sprintf(AlertMessageFormat, job.GUID, job.Preset, job.Source, job.Destination)
-		err := notify.SendSlackMessage(webhook.Value, message)
-		if err != nil {
+		if err := notify.SendSlackMessage(webhook.Value, message); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func runEncodeJob(job types.Job) {
+// runEncodeJob runs the full download -> probe -> encode -> upload ->
+// cleanup -> complete pipeline for one queue delivery. The execution guard
+// enforces the shared state rules and generation fencing on every
+// status/progress write.
+func runEncodeJob(job types.Job, generation int64, registry *jobflow.Registry) {
+	db := data.New()
+
+	// The guard applies the same rules as the HTTP API at the real worker
+	// entry: cancelled/terminal jobs and stale generations are acked
+	// without starting the pipeline or writing anything.
+	exec, err := jobflow.StartExecution(db.Jobs, job.GUID, generation, registry)
+	if err != nil {
+		log.Error(err)
+		return
+	}
+	if exec == nil {
+		log.Infof("worker: skipping delivery for guid=%s (stale generation or terminal/cancelled state)", job.GUID)
+		return
+	}
+	defer exec.Finish()
+
 	// Set local src path.
 	job.LocalSource = helpers.CreateLocalSourcePath(
 		config.Get().WorkDirectory, job.Source, job.GUID)
+	job.Generation = exec.Generation()
 
-	db := data.New()
 	storageDriver, err := db.Settings.GetSetting(types.StorageDriver)
 	if err != nil {
 		log.Error(err)
 		return
 	}
 
-	// If STREAMING setting is enabled, get a presigned URL and update
-	// the job.Source.
+	// If STREAMING setting is enabled, get a presigned URL and update the
+	// job.Source.
 	s3Streaming, err := db.Settings.GetSetting(types.S3Streaming)
 	if err != nil {
 		log.Error(err)
@@ -200,22 +263,21 @@ func runEncodeJob(job types.Job) {
 
 	if s3Streaming.Value == "enabled" && storageDriver.Value == "s3" {
 		// 1a. Get presigned URL.
-		presigned, err := generatePresignedURL(job)
+		presigned, err := stageGeneratePresignedURL(exec, job)
 		if err != nil {
 			log.Error(err)
-			db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobError)
+			abortExecution(exec)
 			return
 		}
 
 		// Update source with presigned URL.
 		job.Source = presigned
-
 	} else {
 		// 1b. Download.
-		err := download(job, storageDriver.Value)
+		err := stageDownload(exec, job, storageDriver.Value)
 		if err != nil {
 			log.Error(err)
-			db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobError)
+			abortExecution(exec)
 			return
 		}
 
@@ -223,89 +285,140 @@ func runEncodeJob(job types.Job) {
 	}
 
 	// 2. Probe data.
-	probeData, err := probe(job)
+	probeData, err := stageProbe(exec, job)
 	if err != nil {
 		log.Error(err)
-		db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobError)
+		abortExecution(exec)
 		return
 	}
 
 	// 3. Encode.
-	err = encode(job, probeData)
+	err = stageEncode(exec, job, probeData)
 	if err != nil {
 		log.Error(err)
-		if err := cleanup(job); err != nil {
-			log.Error("cleanup err", err)
+		if cleanupErr := stageCleanup(job); cleanupErr != nil {
+			log.Error("cleanup err", cleanupErr)
 		}
 
-		// Set job to 'cancelled' if it was cancelled.
-		if err.Error() == types.JobCancelled {
-			db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobCancelled)
+		switch {
+		case errors.Is(err, jobflow.ErrExecutionCancelled):
+			// Cancellation was observed through the fence/cooperative
+			// stop. The cancel request has already committed
+			// status=cancelled for this generation; this guarded write is
+			// a no-op when that is so and can only apply if the status was
+			// still live (defensive).
+			_ = exec.TryTransition(types.JobCancelled)
+			return
+		case errors.Is(err, jobflow.ErrExecutionSuperseded):
+			// A restart bumped the generation or a cancel flipped the row
+			// out of the live set. This old execution must not write any
+			// terminal state or progress.
+			log.Infof("worker: execution guid=%s stopped after losing the state fence", job.GUID)
+			return
+		default:
+			abortExecution(exec)
 			return
 		}
-		db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobError)
-		return
 	}
 
 	// 4. Upload.
-	err = upload(job)
+	err = stageUpload(exec, job)
 	if err != nil {
 		log.Error(err)
-		db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobError)
+		abortExecution(exec)
 		return
 	}
 
 	// 5. Cleanup.
-	err = cleanup(job)
+	err = stageCleanup(job)
 	if err != nil {
 		log.Error(err)
-		db.Jobs.UpdateJobStatusByGUID(job.GUID, types.JobError)
+		abortExecution(exec)
 		return
 	}
 
-	// 6. Done
-	completed(job)
-	if err != nil {
+	// 6. Done — the fenced transition is the authoritative completion
+	// write; if it does not apply the execution was superseded.
+	if err := exec.Transition(types.JobCompleted); err != nil {
+		log.Warnf("worker: refusing to mark guid=%s completed: %v", job.GUID, err)
+		return
+	}
+	if err := stageCompleted(job); err != nil {
 		log.Error(err)
 	}
 
-	// 7. Alert
-	sendAlert(job)
-	if err != nil {
+	// 7. Alert.
+	if err := stageSendAlert(job); err != nil {
 		log.Error(err)
 	}
 }
 
-func trackEncodeProgress(guid string, encodeID int64, p *encoder.FFProbeResponse, f *encoder.FFmpeg) {
-	db := data.New()
-	progressCh = make(chan struct{})
-	ticker := time.NewTicker(ProgressInterval)
+// abortExecution records error only while this generation still owns a live
+// job. When the fence rejects the write the execution was cancelled or
+// superseded and must leave the row untouched.
+func abortExecution(exec *jobflow.Execution) {
+	if err := exec.Transition(types.JobError); err != nil {
+		log.Warnf("worker: not writing error for guid=%s: %v", exec.GUID(), err)
+	}
+}
+
+// runProgressTracker samples the encoder on a ticker and persists fenced
+// progress. It exits when stopCh closes (encode finished), when the
+// execution's local stop signal fires (in-process cancel/restart), or when
+// the database fence says the generation no longer owns a live job.
+func runProgressTracker(exec *jobflow.Execution, p *encoder.FFProbeResponse, runner EncoderRunner, stopCh <-chan struct{}) {
+	ticker := time.NewTicker(progressTickInterval)
+	defer ticker.Stop()
 
 	for {
 		select {
-		case <-progressCh:
-			ticker.Stop()
+		case <-stopCh:
+			return
+		case <-exec.StopChan():
+			log.Infof("progress: local stop signal for %s; cancelling encoder", exec.GUID())
+			runner.Cancel()
 			return
 		case <-ticker.C:
-			currentFrame := f.Progress.Frame
-			totalFrames, _ := strconv.Atoi(p.Streams[0].NbFrames)
-			speed := f.Progress.Speed
-			fps := f.Progress.FPS
+			currentFrame, fps, speed := runner.ProgressSnapshot()
 
-			// Check cancel.
-			status, _ := db.Jobs.GetJobStatusByGUID(guid)
-			if status == types.JobCancelled {
-				f.Cancel()
+			// Check the shared fence on every tick, regardless of whether
+			// total frames are known, so cancellation is observed for every
+			// job type.
+			alive, err := exec.Alive()
+			if err != nil {
+				log.Error(err)
+				return
+			}
+			if !alive {
+				log.Infof("progress: execution %s lost the state fence; cancelling encoder", exec.GUID())
+				runner.Cancel()
+				return
+			}
+
+			var totalFrames int
+			if p != nil && len(p.Streams) > 0 {
+				totalFrames, _ = strconv.Atoi(p.Streams[0].NbFrames)
 			}
 
 			// Only track progress if we know the total frames.
 			if totalFrames != 0 {
 				pct := (float64(currentFrame) / float64(totalFrames)) * 100
-
-				// Update DB with progress.
 				pct = math.Round(pct*100) / 100
 				log.Infof("progress: %d / %d - %0.2f%%", currentFrame, totalFrames, pct)
-				db.Jobs.UpdateEncodeProgressByID(encodeID, pct, speed, fps)
+
+				applied, err := exec.WriteProgress(pct, speed, fps)
+				if err != nil {
+					log.Error(err)
+					return
+				}
+				if !applied {
+					// Cancel/restart raced the write: the conditional UPDATE
+					// rejected this generation. Stop the encoder and let the
+					// pipeline unwind without further writes.
+					log.Infof("progress: fenced write rejected for %s; cancelling encoder", exec.GUID())
+					runner.Cancel()
+					return
+				}
 			}
 		}
 	}

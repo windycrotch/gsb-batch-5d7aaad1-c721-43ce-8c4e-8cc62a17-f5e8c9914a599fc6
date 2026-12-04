@@ -1,0 +1,39 @@
+# Test infrastructure for the cancel/restart transition suite.
+#
+# The Go tests are self-contained: Redis is provided by an in-process
+# miniredis protocol double (real gocraft/work enqueuer + worker pool),
+# and Postgres is auto-provisioned by the test harness via the
+# oe-test-pg container on 127.0.0.1:55433 when Docker is available.
+#
+# Use this compose file if you want explicit real services instead:
+#
+#   docker compose -f docker-compose.test.yml up -d
+#   OPENENCODER_TEST_REDIS_ADDR=127.0.0.1:6380 go test ./... -count=1
+#
+# Postgres on 55433 is picked up automatically by the harness defaults.
+services:
+  test-pg:
+    image: postgres:17-alpine
+    container_name: oe-test-pg
+    environment:
+      POSTGRES_USER: oe
+      POSTGRES_PASSWORD: oe
+      POSTGRES_DB: oe_test
+    ports:
+      - "55433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oe -d oe_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  test-redis:
+    image: redis:7-alpine
+    container_name: oe-test-redis
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

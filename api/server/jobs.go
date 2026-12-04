@@ -2,12 +2,14 @@ package server
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 	"sync"
 
 	"github.com/alfg/openencoder/api/config"
 	"github.com/alfg/openencoder/api/data"
+	"github.com/alfg/openencoder/api/jobflow"
 	"github.com/alfg/openencoder/api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/gocraft/work"
@@ -30,6 +32,65 @@ type response struct {
 	Job     *types.Job `json:"job"`
 }
 
+// workQueue adapts the package-level gocraft/work enqueuer (initialized by
+// NewServer and swapped by tests) to the jobflow.Queue interface. Reading the
+// global at call time keeps test seam replacement effective.
+type workQueue struct{}
+
+func (workQueue) Enqueue(jobName string, args map[string]interface{}) error {
+	if enqueuer == nil {
+		return errors.New("work queue enqueuer is not initialized")
+	}
+	_, err := enqueuer.Enqueue(jobName, work.Q(args))
+	return err
+}
+
+// newJobFlowService builds the shared cancel/restart service over the real
+// data repository and queue. The process-wide registry is shared with the
+// worker entry so co-located server+worker deployments get deterministic
+// same-process drain ordering; the generation fence is the cross-process
+// guarantee.
+func newJobFlowService() *jobflow.Service {
+	return jobflow.NewService(
+		data.New().Jobs,
+		workQueue{},
+		config.Get().WorkerJobName,
+		jobflow.DefaultRegistry,
+	)
+}
+
+// writeJobFlowError maps the shared state-machine errors to the HTTP
+// response contract: stable HTTP status plus machine-readable error_code.
+func writeJobFlowError(c *gin.Context, err error) {
+	var conflict *jobflow.ConflictError
+	if errors.As(err, &conflict) {
+		c.JSON(conflict.HTTPStatus, gin.H{
+			"status":         conflict.HTTPStatus,
+			"message":        conflict.Message,
+			"error":          conflict.Message,
+			"error_code":     conflict.Code,
+			"current_status": conflict.CurrentStatus,
+		})
+		return
+	}
+	var enqueueErr *jobflow.EnqueueError
+	if errors.As(err, &enqueueErr) {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"status":     http.StatusBadGateway,
+			"message":    enqueueErr.Error(),
+			"error":      enqueueErr.Error(),
+			"error_code": jobflow.CodeEnqueueFailed,
+		})
+		return
+	}
+	log.Error(err)
+	c.JSON(http.StatusInternalServerError, gin.H{
+		"status":     http.StatusInternalServerError,
+		"error":      err.Error(),
+		"error_code": "JOB_INTERNAL_ERROR",
+	})
+}
+
 func createJobHandler(c *gin.Context) {
 	user, _ := c.Get(JwtIdentityKey)
 
@@ -46,7 +107,10 @@ func createJobHandler(c *gin.Context) {
 		return
 	}
 
-	// Create Job and push the work to work queue.
+	// Create Job row first in the queued state (generation 1). The queue
+	// delivery below carries the same generation; if delivery fails the row
+	// is parked in error instead of being left looking queued with no
+	// message (see A6).
 	job := types.Job{
 		GUID:        xid.New().String(),
 		Preset:      json.Preset,
@@ -55,21 +119,18 @@ func createJobHandler(c *gin.Context) {
 		Status:      types.JobQueued, // Status queued.
 	}
 
-	// Send to work queue.
-	_, err := enqueuer.Enqueue(config.Get().WorkerJobName, work.Q{
-		"guid":        job.GUID,
-		"preset":      job.Preset,
-		"source":      job.Source,
-		"destination": job.Destination,
-	})
-	if err != nil {
-		log.Info(err)
-	}
-
 	db := data.New()
 	created := db.Jobs.CreateJob(job)
+	if created == nil || created.ID == 0 {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":     http.StatusInternalServerError,
+			"error":      "failed to create job",
+			"error_code": "JOB_CREATE_FAILED",
+		})
+		return
+	}
 
-	// Create the encode relationship.
+	// Create the encode relationship with the initial counter values.
 	ed := types.Encode{
 		JobID: created.ID,
 		Progress: types.NullFloat64{
@@ -93,6 +154,33 @@ func createJobHandler(c *gin.Context) {
 	}
 	edCreated := db.Jobs.CreateEncode(ed)
 	created.EncodeID = edCreated.EncodeID
+
+	// Send to work queue with the execution generation fence.
+	_, err := enqueuer.Enqueue(config.Get().WorkerJobName, work.Q{
+		"guid":        created.GUID,
+		"preset":      created.Preset,
+		"source":      created.Source,
+		"destination": created.Destination,
+		"generation":  created.Generation,
+	})
+	if err != nil {
+		log.Error("job create queue enqueue failed: ", err)
+		// Compensate the database state so the job is never presented as
+		// queued without a queue message. Operators can restart it once the
+		// queue is healthy.
+		if updErr := db.Jobs.UpdateJobStatusByID(int(created.ID), types.JobError); updErr != nil {
+			log.Error("failed to mark enqueue-failed job as error: ", updErr)
+		}
+		created.Status = types.JobError
+		c.JSON(http.StatusBadGateway, gin.H{
+			"status":     http.StatusBadGateway,
+			"message":    "queue enqueue failed: " + err.Error(),
+			"error":      "queue enqueue failed: " + err.Error(),
+			"error_code": jobflow.CodeEnqueueFailed,
+			"job":        created,
+		})
+		return
+	}
 
 	// Create response.
 	resp := response{
@@ -205,6 +293,11 @@ func getJobStatusByIDHandler(c *gin.Context) {
 	})
 }
 
+// cancelJobByIDHandler applies the shared cancel state rule through the
+// jobflow service. Cancelling a queued or running job converges to
+// cancelled; cancelling an already-cancelled job is an explicit idempotent
+// success; cancelling completed/errored jobs is a recognizable conflict
+// and leaves the row untouched.
 func cancelJobByIDHandler(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("id"))
 	user, _ := c.Get(JwtIdentityKey)
@@ -215,15 +308,37 @@ func cancelJobByIDHandler(c *gin.Context) {
 		return
 	}
 
-	// Update status.
-	db := data.New()
-	db.Jobs.UpdateJobStatusByID(id, types.JobCancelled)
+	job, outcome, err := newJobFlowService().Cancel(c.Request.Context(), int64(id))
+	if err != nil {
+		writeJobFlowError(c, err)
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"status": http.StatusOK,
+		"status":     http.StatusOK,
+		"action":     outcome.Action,
+		"result":     outcome.Result,
+		"changed":    outcome.Changed,
+		"generation": outcome.Generation,
+		"message":    cancelMessage(outcome.Result),
+		"job":        job,
 	})
 }
 
+func cancelMessage(result string) string {
+	if result == jobflow.ResultAlreadyCancelled {
+		return "Job is already cancelled"
+	}
+	return "Job cancelled"
+}
+
+// restartJobByIDHandler applies the shared restart state rule through the
+// jobflow service. Only cancelled/errored jobs are restartable: the
+// transaction bumps the execution generation, resets progress/speed/fps and
+// moves the row to restarting; the queue message carries the new generation.
+// Delivery failure rolls the status back and returns a recognizable 502.
+// Restarting a live (queued/running) or completed job is a 409 with a
+// stable error code and no state change.
 func restartJobByIDHandler(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("id"))
 	user, _ := c.Get(JwtIdentityKey)
@@ -234,24 +349,19 @@ func restartJobByIDHandler(c *gin.Context) {
 		return
 	}
 
-	// Update status.
-	db := data.New()
-	db.Jobs.UpdateJobStatusByID(id, types.JobRestarting)
-
-	job, _ := db.Jobs.GetJobByID(int64(id))
-
-	// Send back to work queue.
-	_, err := enqueuer.Enqueue(config.Get().WorkerJobName, work.Q{
-		"guid":        job.GUID,
-		"preset":      job.Preset,
-		"source":      job.Source,
-		"destination": job.Destination,
-	})
+	job, outcome, err := newJobFlowService().Restart(c.Request.Context(), int64(id))
 	if err != nil {
-		log.Info(err)
+		writeJobFlowError(c, err)
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"status": http.StatusOK,
+		"status":     http.StatusOK,
+		"action":     outcome.Action,
+		"result":     outcome.Result,
+		"changed":    outcome.Changed,
+		"generation": outcome.Generation,
+		"message":    "Job restarted and re-queued",
+		"job":        job,
 	})
 }

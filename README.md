@@ -82,6 +82,34 @@ cd static && npm run serve
 
 See [Quick-Setup-Guide](https://github.com/alfg/openencoder/wiki/Quick-Setup-Guide-%5Bfor-development%5D) for full development setup guide.
 
+
+## Testing
+
+The cancel/restart state machine is covered by automated tests that drive the
+real HTTP handlers (`api/server` via `registerRoutes` + JWT) and the real
+worker entry (`(*worker.Context).SendJob`, including a real gocraft/work pool
+over Redis). The shared rules live in `api/jobflow` and are enforced at the
+database boundary by conditional, generation-fenced SQL in `api/data`.
+
+```sh
+# Pure rule/orchestration tests (no services needed):
+go test ./api/jobflow/ -count=1
+
+# Full suite: Postgres is used for real (the harness auto-starts the
+# oe-test-pg container on 127.0.0.1:55433 when Docker is available and
+# creates per-package databases from scripts/*.sql); Redis defaults to an
+# in-process miniredis double. DB-backed tests skip if Postgres is absent.
+scripts/run-tests.sh
+
+# Optional: run the queue paths against the real Redis container:
+docker compose -f docker-compose.test.yml up -d
+OPENENCODER_TEST_REDIS_ADDR=127.0.0.1:6380 go test ./... -count=1
+```
+
+Environment overrides: `OPENENCODER_TEST_DSN` (external Postgres DSN),
+`OPENENCODER_TEST_REDIS_ADDR` (real Redis), `OPENENCODER_TEST_NO_DOCKER=1`.
+
+
 ## API
 See: [API.md](/API.md)
 
