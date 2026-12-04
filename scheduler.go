@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -55,6 +57,12 @@ type ScheduledTask struct {
 	// Parsed once at registration so a malformed expression is refused where
 	// someone is watching, rather than on the first tick that needed it.
 	schedule cron.Schedule
+
+	// lastFiring is the latest scheduled firing this process has claimed, so
+	// that a stop followed by a start does not run the same firing twice. It
+	// cannot survive a process restart — nothing in memory can — which is why
+	// the catch-up window exists.
+	lastFiring time.Time
 }
 
 func (t *ScheduledTask) Options() TaskOptions {
@@ -121,6 +129,11 @@ type Scheduler struct {
 	cancelFunc context.CancelFunc
 	wg         sync.WaitGroup
 	mu         sync.Mutex
+
+	// stopping is set by Stop and cleared by Start. While set, no new
+	// execution is begun by anyone — not a loop, not a tick, not a manual
+	// trigger — so that Stop having returned means nothing will start again.
+	stopping atomic.Bool
 
 	// tick is how often this runtime is woken to look for due work. It bounds
 	// the resolution of every schedule, so registration validates against it.
@@ -265,6 +278,10 @@ func (s *Scheduler) Start(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// A start is a new lifecycle: triggers are accepted again, and the stop
+	// that ended the previous one no longer applies.
+	s.stopping.Store(false)
+
 	ctx, cancel := context.WithCancel(ctx)
 	s.cancelFunc = cancel
 
@@ -288,6 +305,7 @@ func (s *Scheduler) runTaskLoop(ctx context.Context, t *ScheduledTask) {
 	// as it does deployed, where the tick does the waking. A schedule that only
 	// takes effect in production is a schedule nobody can test.
 	if t.schedule != nil {
+		s.catchUpMissedFiring(ctx, t)
 		s.runCronLoop(ctx, t)
 		return
 	}
@@ -303,6 +321,42 @@ func (s *Scheduler) runTaskLoop(ctx context.Context, t *ScheduledTask) {
 			_ = s.executeTaskSafe(ctx, t)
 		}
 	}
+}
+
+// catchUpMissedFiring runs a cron task once at startup if a firing fell due
+// while this process was not running to claim it.
+//
+// A restart, a deploy, or a brief outage skips whatever came due in between,
+// and from the business side the job simply "did not run". The catch-up is
+// deliberately bounded: only a firing inside the most recent window is
+// replayed, and only once — anything older is not traced, because a job that
+// has been down for a day should not spend its first minute re-running the
+// day. Interval tasks get nothing here: an interval measures from a running
+// process, so there is no missed firing to reconstruct, and their ticker
+// simply starts now.
+//
+// RunOnStartup already runs the task immediately, which subsumes anything the
+// catch-up would do, so the two are not stacked.
+func (s *Scheduler) catchUpMissedFiring(ctx context.Context, t *ScheduledTask) {
+	if t.options.RunOnStartup {
+		return
+	}
+	firing, missed := t.missedFiring(s.tick, time.Now())
+	if !missed {
+		return
+	}
+	// Stop may have landed between the loop starting and this point; a
+	// catch-up is new work, and new work is not begun after that.
+	if ctx.Err() != nil {
+		return
+	}
+	s.logger.Info(fmt.Sprintf("[Scheduler] Catching up missed firing of worker '%s' (due %s UTC)",
+		t.options.Name, firing.Format(time.RFC3339)))
+	t.claimFiring(firing)
+	// Errors and panics are recorded by executeTaskSafe exactly as for a
+	// normal trigger: the run is marked failed, the running flag is released,
+	// and the schedule that follows is unaffected.
+	_ = s.executeTaskSafe(ctx, t)
 }
 
 // runCronLoop waits for each firing in turn rather than polling.
@@ -329,12 +383,23 @@ func (s *Scheduler) runCronLoop(ctx context.Context, t *ScheduledTask) {
 			timer.Stop()
 			return
 		case <-timer.C:
+			t.claimFiring(next)
 			_ = s.executeTaskSafe(ctx, t)
 		}
 	}
 }
 
+// ErrSchedulerStopped is returned to any trigger that arrives after Stop:
+// loops, ticks, and manual executions alike. Stop having returned must mean
+// that nothing starts again, and a goroutine cannot be prevented from waking
+// — so the refusal lives at the one place every execution passes through.
+var ErrSchedulerStopped = errors.New("scheduler has been stopped")
+
 func (s *Scheduler) executeTaskSafe(ctx context.Context, t *ScheduledTask) (err error) {
+	if s.stopping.Load() {
+		return ErrSchedulerStopped
+	}
+
 	if t.options.SkipOverlaps {
 		t.mu.Lock()
 		if t.running {
@@ -413,7 +478,15 @@ func (s *Scheduler) executeTaskSafe(ctx context.Context, t *ScheduledTask) (err 
 }
 
 // Stop gracefully stops all running background workers, waiting up to timeout for completion.
+//
+// The flag is set before anything else so that no trigger — a loop tick, a
+// catch-up, a manual execution — begins from this point on. Workers already
+// running are then given up to timeout to finish. Ones that do not are named
+// in the log and remain observable through RunningTasks; they cannot be
+// killed, but nothing new will start after Stop returns.
 func (s *Scheduler) Stop(timeout time.Duration) {
+	s.stopping.Store(true)
+
 	s.mu.Lock()
 	if s.cancelFunc != nil {
 		s.cancelFunc()
@@ -430,6 +503,31 @@ func (s *Scheduler) Stop(timeout time.Duration) {
 	case <-done:
 		s.logger.Info("[Scheduler] All background workers shut down gracefully.")
 	case <-time.After(timeout):
-		s.logger.Warn("[Scheduler] Timed out waiting for background workers to shut down.")
+		s.logger.Warn(fmt.Sprintf("[Scheduler] Timed out waiting for background workers to shut down; still running: %v", s.RunningTasks()))
 	}
+}
+
+// RunningTasks names the tasks executing right now, in name order.
+//
+// This is how a worker that outlived the shutdown timeout is observed: Stop
+// cannot kill a goroutine, so the contract is that the straggler is visible
+// here rather than silently still running.
+func (s *Scheduler) RunningTasks() []string {
+	s.mu.Lock()
+	tasks := make([]*ScheduledTask, 0, len(s.tasks))
+	for _, t := range s.tasks {
+		tasks = append(tasks, t)
+	}
+	s.mu.Unlock()
+
+	var names []string
+	for _, t := range tasks {
+		t.mu.Lock()
+		if t.running {
+			names = append(names, t.options.Name)
+		}
+		t.mu.Unlock()
+	}
+	sort.Strings(names)
+	return names
 }

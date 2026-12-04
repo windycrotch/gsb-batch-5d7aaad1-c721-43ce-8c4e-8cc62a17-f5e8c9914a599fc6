@@ -149,6 +149,45 @@ func (t *ScheduledTask) dueIn(window time.Duration, now time.Time) bool {
 	return !next.IsZero() && !next.After(utc)
 }
 
+// missedFiring reports the firing a startup catch-up should replay, if any:
+// the latest firing inside the most recent window that this process has not
+// already claimed.
+//
+// The window bounds the catch-up deliberately. A firing older than one window
+// is not traced — a job down for a day replays what the last window missed,
+// not the day — and a firing this process already ran (a stop followed by a
+// start within the same window) is not run twice. Interval tasks have no
+// schedule and therefore no missed firing: their interval simply restarts.
+func (t *ScheduledTask) missedFiring(window time.Duration, now time.Time) (time.Time, bool) {
+	if t.schedule == nil {
+		return time.Time{}, false
+	}
+	// UTC for the same reason dueIn documents: the window a firing fell into
+	// must not depend on the zone of the clock asking.
+	utc := now.UTC()
+	firing := t.schedule.Next(utc.Add(-window))
+	if firing.IsZero() || firing.After(utc) {
+		return time.Time{}, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.lastFiring.IsZero() && !firing.After(t.lastFiring) {
+		return time.Time{}, false
+	}
+	return firing, true
+}
+
+// claimFiring records that this process ran the firing at the given instant,
+// so a later missedFiring — after a stop and start within the same window —
+// does not replay it.
+func (t *ScheduledTask) claimFiring(at time.Time) {
+	t.mu.Lock()
+	if at.After(t.lastFiring) {
+		t.lastFiring = at
+	}
+	t.mu.Unlock()
+}
+
 // scheduleDescription states how a task is scheduled, in the form its author
 // wrote it. Carried on every run span so a run can be read without also having
 // to look up how the worker was registered.
