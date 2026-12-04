@@ -1,0 +1,15 @@
+rfb-cnpj-dados-publicos
+.agents
+
+# Environment & Data files
+.env
+data/
+*.sqlite
+*.db
+*.tmp
+
+# Binaries
+/bin/
+/cnpj-etl
+/cnpj-etl.exe
+*.exe
