@@ -1,0 +1,36 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.golangci*'
+      - 'Makefile'
+  schedule:
+    - cron: '0 6 * * 1'  # Mondays 06:00 UTC — weekly baseline
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    uses: praetorian-inc/public-workflows/.github/workflows/go-sec.yml@348e1c73964ccc6a177a034ec0ec191b52bebb4f  # v2.21.28
+    permissions:
+      contents: read
+      pull-requests: read     # go-sec.yml preflight reads PR files + repo tree
+      security-events: write
+      actions: read           # required by codeql-action/upload-sarif for run metadata
+    with:
+      gosec-version: "v2.28.0"
+      govulncheck-version: "v1.7.0"
+    secrets: inherit

@@ -1,0 +1,11 @@
+*
+!*/
+!*.*
+!Makefile
+!Dockerfile
+!LICENSE
+!CODEOWNERS
+
+local/
+.claude/
+.feature-development/

@@ -1,0 +1,18 @@
+name: Instruction-File Drift Detection
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+
+concurrency:
+  group: instruction-drift-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  drift-check:
+    uses: praetorian-inc/public-workflows/.github/workflows/agents-md-drift.yml@348e1c73964ccc6a177a034ec0ec191b52bebb4f  # v2.21.28
+    permissions:
+      contents: read
+      pull-requests: write
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

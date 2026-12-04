@@ -1,0 +1,25 @@
+name: Codex PR Review
+
+# Thin caller of the centralized hardened Codex PR reviewer
+# (praetorian-inc/public-workflows). All security posture lives there:
+# same-repo gate, anti-injection prompt, drop-sudo sandbox, Harden-Runner,
+# CODEOWNERS on the reusable workflow file. Do not copy security settings
+# back into this file — always widen via a PR to public-workflows.
+
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+  pull_request_review_comment:
+    types: [created]
+
+jobs:
+  codex-review:
+    uses: praetorian-inc/public-workflows/.github/workflows/codex-code.yml@348e1c73964ccc6a177a034ec0ec191b52bebb4f  # v2.21.28
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+    with:
+      model: "gpt-5.6-sol"
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

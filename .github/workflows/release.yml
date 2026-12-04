@@ -1,0 +1,31 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: praetorian-inc/public-workflows/.github/workflows/go-release.yml@348e1c73964ccc6a177a034ec0ec191b52bebb4f  # v2.21.28
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+      release-mode: auto-tag-from-main
+      # Reviewer-less environment satisfying the repo's OIDC sub-claim customization
+      # (include_claim_keys lists "environment": an environment-less job with
+      # id-token: write fails at job preparation). Do NOT add required reviewers:
+      # auto-tag mode releases on every main merge, and the tag is pushed before
+      # this gate — see the environment input docs in go-release.yml.
+      environment: release
+    # Auto-tag every merge to main as the praetorian-ci-version-bumper App (a
+    # creation-only bypass actor on the org Protected Version Tags ruleset), then
+    # build + publish via GoReleaser using this repo's local .goreleaser.yaml.
+    secrets:
+      VERSION_BUMPER_APP_ID: ${{ secrets.VERSION_BUMPER_APP_ID }}
+      VERSION_BUMPER_PRIVATE_KEY: ${{ secrets.VERSION_BUMPER_PRIVATE_KEY }}
