@@ -1,0 +1,34 @@
+load("@tweag-credential-helper//bzl:defs.bzl", "credential_helper")
+
+credential_helper(
+    name = "tweag-credential-helper",
+    cache = "@tweag-credential-helper//cache",
+    cache_type_name = "NewMemCache",
+    helperfactory = "@tweag-credential-helper//helperfactory/fallback",
+    helperfactory_type_name = "FallbackHelperFactory",
+    pure = "on",
+    visibility = ["//visibility:public"],
+)
+
+# Only development and test targets below
+
+filegroup(
+    name = "all_files",
+    srcs = [
+        "BUILD.bazel",
+        "LICENSE",
+        "MODULE.bazel",
+        "WORKSPACE",
+        "go.mod",
+        "go.sum",
+        "prebuilt_lockfile.json",
+        "tools/credential-helper",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+exports_files([
+    ".bcr/metadata.template.json",
+    "prebuilt_lockfile.json",
+    "tools/credential-helper",
+])
