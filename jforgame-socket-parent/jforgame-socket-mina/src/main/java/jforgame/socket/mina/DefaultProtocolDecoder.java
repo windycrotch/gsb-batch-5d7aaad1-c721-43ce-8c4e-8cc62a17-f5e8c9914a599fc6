@@ -82,10 +82,11 @@ public class DefaultProtocolDecoder extends CumulativeProtocolDecoder {
         byte[] body = new byte[bodySize];
         in.get(body);
 
-        trafficObserver.onInbound(cmd, length);
-
         Class<?> msgClazz = messageFactory.getMessage(cmd);
         Object msg = messageCodec.decode(msgClazz, body);
+
+        // Count inbound traffic only after the frame body is decoded successfully.
+        trafficObserver.onInbound(cmd, length);
 
         out.write(new RequestDataFrame(headerMeta, msg));
         return true;

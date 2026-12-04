@@ -24,10 +24,36 @@ public interface RequestExecutionInterceptor {
     }
 
     /**
-     * Callback after request method execution completes.
+     * Terminal finalization callback for a request.
      * <p>
-     * If the handling method returns a response object, the response has been written back to {@code requestContext},
-     * and the default response dispatch logic has also been executed.
+     * This method is guaranteed to be invoked <b>exactly once</b> for every
+     * request that enters {@code RequestProcessor}, regardless of which
+     * terminal state the request reaches:
+     * </p>
+     * <ul>
+     *     <li>controller returned a non-null response and it has been sent
+     *         ({@link jforgame.socket.core.dispatch.RequestOutcome#RESPONSE_SENT});</li>
+     *     <li>controller returned {@code null}/void
+     *         ({@link jforgame.socket.core.dispatch.RequestOutcome#NO_RESPONSE});</li>
+     *     <li>a {@link #beforeExecute} interceptor rejected the request
+     *         ({@link jforgame.socket.core.dispatch.RequestOutcome#REJECTED});</li>
+     *     <li>the controller, response sending or a lifecycle callback threw
+     *         ({@link jforgame.socket.core.dispatch.RequestOutcome#EXECUTION_FAILED}).</li>
+     * </ul>
+     * <p>
+     * On the success path the response has already been written back before this
+     * callback runs. On the failure path {@link #handleException} has already
+     * observed the error. Use this callback to release per-request resources or
+     * temporary state attached to the session. The framework isolates exceptions
+     * thrown by one interceptor's finalization so that every interceptor and
+     * every completion listener still runs.
+     * </p>
+     * <p>
+     * The terminal outcome and the error (if any) are available through
+     * {@link RequestContext#getOutcome()} and {@link RequestContext#getError()}.
+     * Implementations must be thread-safe when the same interceptor instance is
+     * shared by concurrent requests.
+     * </p>
      *
      * @param session        socket session
      * @param requestContext request context

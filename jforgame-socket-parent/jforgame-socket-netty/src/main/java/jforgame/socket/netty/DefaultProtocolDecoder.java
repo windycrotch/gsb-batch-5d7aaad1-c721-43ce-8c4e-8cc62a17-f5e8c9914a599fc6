@@ -36,17 +36,23 @@ public class DefaultProtocolDecoder extends ByteToMessageDecoder {
 
     private final MessageCodec messageCodec;
 
-    private final MessageTrafficObserver trafficObserver = DefaultTrafficObserver.INSTANCE;
+    private final MessageTrafficObserver trafficObserver;
 
 
     public DefaultProtocolDecoder(MessageFactory messageFactory, MessageCodec messageCodec) {
-        this(messageFactory, messageCodec, 4096);
+        this(messageFactory, messageCodec, 4096, DefaultTrafficObserver.INSTANCE);
     }
 
     public DefaultProtocolDecoder(MessageFactory messageFactory, MessageCodec messageCodec, int maxProtocolBytes) {
+        this(messageFactory, messageCodec, maxProtocolBytes, DefaultTrafficObserver.INSTANCE);
+    }
+
+    public DefaultProtocolDecoder(MessageFactory messageFactory, MessageCodec messageCodec,
+                                  int maxProtocolBytes, MessageTrafficObserver trafficObserver) {
         this.messageFactory = messageFactory;
         this.messageCodec = messageCodec;
         this.maxProtocolBytes = maxProtocolBytes;
+        this.trafficObserver = trafficObserver == null ? DefaultTrafficObserver.INSTANCE : trafficObserver;
     }
 
     public void setMaxProtocolBytes(int maxProtocolBytes) {
@@ -83,11 +89,12 @@ public class DefaultProtocolDecoder extends ByteToMessageDecoder {
         byte[] body = new byte[bodySize];
         in.readBytes(body);
 
-        trafficObserver.onInbound(cmd, length);
-
         Class<?> msgClazz = messageFactory.getMessage(cmd);
 
+        // Count inbound traffic only after the frame has been fully cut and its
+        // body decoded into a message object successfully.
         Object message = messageCodec.decode(msgClazz, body);
+        trafficObserver.onInbound(cmd, length);
         out.add(new RequestDataFrame(headerMeta, message));
     }
 

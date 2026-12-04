@@ -109,6 +109,18 @@ public interface IdSession extends Closeable {
     }
 
     /**
+     * Removes a session attribute. Used by request finalization/cleanup logic to
+     * release temporary state bound to the session (for example an in-flight
+     * request lease). The default implementation is a no-op for sessions that
+     * do not maintain a local attribute map; framework session implementations
+     * override it.
+     *
+     * @param key attribute key
+     */
+    default void removeAttribute(String key) {
+    }
+
+    /**
      * nio raw session
      * //     * @see io.netty.channel.Channel
      * //     * @see org.apache.mina.core.session.IoSession

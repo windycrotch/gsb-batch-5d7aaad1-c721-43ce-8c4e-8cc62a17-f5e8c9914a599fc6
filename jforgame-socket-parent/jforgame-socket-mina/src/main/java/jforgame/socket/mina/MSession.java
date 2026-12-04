@@ -10,9 +10,9 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Session implementation based on MINA, provides session-related operations.
@@ -38,9 +38,9 @@ public class MSession implements IdSession {
     protected IoSession session;
 
     /**
-     * Extended attributes
+     * Extended attributes. Concurrent map for safe access from IO and business threads.
      */
-    protected Map<String, Object> attrs = new HashMap<>();
+    protected Map<String, Object> attrs = new ConcurrentHashMap<>();
 
     public MSession(IoSession session) {
         this.id = UUID.randomUUID().toString().replace("-", "");
@@ -140,6 +140,11 @@ public class MSession implements IdSession {
     @Override
     public Object getAttribute(String key) {
         return attrs.get(key);
+    }
+
+    @Override
+    public void removeAttribute(String key) {
+        attrs.remove(key);
     }
 
     @Override

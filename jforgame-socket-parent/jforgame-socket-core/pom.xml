@@ -26,5 +26,12 @@
             <artifactId>jforgame-codec-api</artifactId>
             <version>${project.parent.version}</version>
         </dependency>
+
+        <!-- Test-only logging binding: allows tests to assert error logging is not swallowed -->
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>

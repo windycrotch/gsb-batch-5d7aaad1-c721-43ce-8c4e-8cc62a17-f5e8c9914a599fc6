@@ -33,11 +33,17 @@ public class DefaultProtocolEncoder extends MessageToByteEncoder<Object> {
 
     private final MessageCodec messageCodec;
 
-    private final MessageTrafficObserver trafficObserver = DefaultTrafficObserver.INSTANCE;
+    private final MessageTrafficObserver trafficObserver;
 
     public DefaultProtocolEncoder(MessageFactory messageFactory, MessageCodec messageCodec) {
+        this(messageFactory, messageCodec, DefaultTrafficObserver.INSTANCE);
+    }
+
+    public DefaultProtocolEncoder(MessageFactory messageFactory, MessageCodec messageCodec,
+                                   MessageTrafficObserver trafficObserver) {
         this.messageFactory = messageFactory;
         this.messageCodec = messageCodec;
+        this.trafficObserver = trafficObserver == null ? DefaultTrafficObserver.INSTANCE : trafficObserver;
     }
 
     @Override
@@ -62,9 +68,15 @@ public class DefaultProtocolEncoder extends MessageToByteEncoder<Object> {
             // Write body
             out.writeBytes(body);
 
+            // Account outbound traffic only after the complete frame
+            // (12-byte header + body) has been encoded successfully into the
+            // outbound buffer. Requests that never produced a response (null
+            // return, rejection, controller exception) never reach this encoder,
+            // so they cannot generate a fake outbound count; a codec/write
+            // failure below/above also skips the count.
             trafficObserver.onOutbound(cmd, msgLength);
         } catch (Exception e) {
-            logger.error("wrote message {} failed", cmd, e);
+            logger.error("wrote message cmd={} failed, outbound traffic not counted", cmd, e);
         }
     }
 

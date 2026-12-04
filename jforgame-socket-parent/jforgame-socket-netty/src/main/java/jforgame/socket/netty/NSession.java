@@ -10,9 +10,9 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Netty session.
@@ -43,9 +43,12 @@ public class NSession implements IdSession {
     protected Channel channel;
 
     /**
-     * extension properties
+     * extension properties.
+     * Concurrent map: session attributes may be accessed from the Netty IO
+     * thread and multiple business threads when requests are processed in
+     * parallel (or keyed to different workers).
      */
-    protected Map<String, Object> attrs = new HashMap<>();
+    protected Map<String, Object> attrs = new ConcurrentHashMap<>();
 
     public NSession(Channel channel) {
         super();
@@ -137,6 +140,11 @@ public class NSession implements IdSession {
     @Override
     public Object getAttribute(String key) {
         return attrs.get(key);
+    }
+
+    @Override
+    public void removeAttribute(String key) {
+        attrs.remove(key);
     }
 
     @Override
