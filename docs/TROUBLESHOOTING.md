@@ -167,7 +167,7 @@ Isso não apaga os dados já carregados nas tabelas de domínio (`empresa`, `est
 
 ### `[ETL Pipeline] Execução já em andamento, ignorando novo disparo concorrente.`
 
-Não é um erro — é o guard de execução única funcionando (boot, cron e trigger manual da API não podem rodar o pipeline ao mesmo tempo). Espere a execução atual terminar.
+Não é um erro — é o guard de execução única funcionando (boot, cron e trigger manual da API não podem rodar o pipeline ao mesmo tempo). Pela API, um disparo enquanto outra execução está ativa recebe `409 Conflict` com a execução atual no corpo. Consulte `GET /api/v1/etl/runs/current` para ver a fase da execução em andamento e espere ela terminar — toda execução converge para `success` ou `failed` com `finished_at` preenchido.
 
 ---
 

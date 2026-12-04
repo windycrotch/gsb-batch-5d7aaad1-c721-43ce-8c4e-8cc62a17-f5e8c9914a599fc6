@@ -118,8 +118,14 @@ func main() {
 		os.Exit(0)
 	}
 
+	// Every ETL execution — boot check, cron tick, manual dashboard/API
+	// trigger — goes through the RunManager, which owns the run lifecycle
+	// (queued → running → success/failed), refuses concurrent runs with a
+	// distinguishable answer, and drains gracefully on shutdown.
+	runManager := etl.NewRunManager(pipeline.Run)
+
 	// Launch HTTP API Server + Web Dashboard in background Goroutine (Imediato)
-	apiServer := api.NewServer(cfg, dbDriver, pipeline, redisClient, searchClient)
+	apiServer := api.NewServer(cfg, dbDriver, runManager, redisClient, searchClient)
 	go func() {
 		if err := apiServer.Start(); err != nil {
 			log.Fatalf("[FATAL] Erro no servidor HTTP API: %v", err)
@@ -128,8 +134,8 @@ func main() {
 
 	// Execute initial check/pipeline run on startup in background
 	go func() {
-		if err := pipeline.Run(); err != nil {
-			log.Printf("[WARNING] Ocorreu uma falha na verificação inicial do pipeline: %v", err)
+		if _, err := runManager.Trigger(etl.TriggerBoot); err != nil {
+			log.Printf("[WARNING] Verificação inicial do pipeline não iniciada: %v", err)
 		}
 	}()
 
@@ -142,8 +148,31 @@ func main() {
 	}
 
 	// Start Cron scheduler daemon (blocks main thread until interrupt signal)
-	cronScheduler := scheduler.NewScheduler(cfg, pipeline)
+	cronScheduler := scheduler.NewScheduler(cfg, runManager)
 	if err := cronScheduler.Start(); err != nil {
 		log.Fatalf("[FATAL] Erro ao iniciar agendador: %v", err)
 	}
+
+	// Graceful shutdown sequence, in order:
+	//  1. Stop accepting new ETL triggers (API starts answering 503).
+	//  2. Wait for the in-flight run (if any) to reach its terminal state,
+	//     up to SHUTDOWN_TIMEOUT_SECONDS.
+	//  3. Close the dashboard's live-log (SSE) connections and the HTTP
+	//     server, then exit.
+	log.Println("[Shutdown] Sinal de desligamento recebido. Novas execuções do ETL não serão aceitas.")
+	runManager.BeginShutdown()
+
+	log.Printf("[Shutdown] Aguardando execução em andamento finalizar (timeout: %v)...", cfg.ShutdownTimeout)
+	if runManager.Wait(cfg.ShutdownTimeout) {
+		log.Println("[Shutdown] Nenhuma execução do ETL pendente.")
+	} else {
+		log.Printf("[Shutdown] Timeout de %v esgotado com execução ainda em andamento — encerrando mesmo assim. Os arquivos já importados continuam registrados no banco; a próxima execução retoma o restante.", cfg.ShutdownTimeout)
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := apiServer.Shutdown(shutdownCtx); err != nil {
+		log.Printf("[Shutdown] Warning ao encerrar servidor HTTP: %v", err)
+	}
+	log.Println("[Shutdown] Encerramento concluído.")
 }

@@ -12,26 +12,31 @@ import (
 )
 
 type Scheduler struct {
-	cfg      *config.Config
-	pipeline *etl.Pipeline
-	cron     *cron.Cron
+	cfg        *config.Config
+	runManager *etl.RunManager
+	cron       *cron.Cron
 }
 
-func NewScheduler(cfg *config.Config, pipeline *etl.Pipeline) *Scheduler {
+func NewScheduler(cfg *config.Config, runManager *etl.RunManager) *Scheduler {
 	return &Scheduler{
-		cfg:      cfg,
-		pipeline: pipeline,
-		cron:     cron.New(),
+		cfg:        cfg,
+		runManager: runManager,
+		cron:       cron.New(),
 	}
 }
 
+// Start launches the cron daemon and blocks until an interrupt signal
+// arrives. The daily job goes through the RunManager like every other
+// trigger, so a cron tick that lands while a manual/boot run is still
+// active gets a distinguishable refusal instead of spawning a parallel
+// download/import.
 func (s *Scheduler) Start() error {
 	log.Printf("[Scheduler] Configurando agendador diário com expressão cron: '%s'", s.cfg.CronSchedule)
 
 	_, err := s.cron.AddFunc(s.cfg.CronSchedule, func() {
 		log.Println("[Scheduler] Executando rotina diária agendada da Receita Federal...")
-		if err := s.pipeline.Run(); err != nil {
-			log.Printf("[Scheduler] ERRO na rotina agendada: %v", err)
+		if _, err := s.runManager.Trigger(etl.TriggerCron); err != nil {
+			log.Printf("[Scheduler] Rotina agendada não iniciada: %v", err)
 		}
 	})
 	if err != nil {
@@ -47,6 +52,8 @@ func (s *Scheduler) Start() error {
 	<-sigChan
 
 	log.Println("[Scheduler] Encerrando agendador gracefully...")
+	// Stop() prevents new cron firings; a run already in flight is owned by
+	// the RunManager, which main drains after Start returns.
 	s.cron.Stop()
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -31,6 +32,12 @@ type Config struct {
 	AutoCleanup     bool
 	CronSchedule    string
 	RunOnce         bool
+
+	// ShutdownTimeout bounds how long the process waits, after receiving a
+	// stop signal, for an in-flight ETL run to finish on its own before
+	// exiting anyway. New triggers are refused as soon as the signal
+	// arrives, regardless of this value.
+	ShutdownTimeout time.Duration
 
 	// Redis is optional. Empty RedisAddr means "no Redis" — the app falls
 	// back to an in-process pipeline lock and skips API rate limiting
@@ -115,6 +122,8 @@ func LoadConfig() (*Config, error) {
 		AutoCleanup:     getEnvAsBool("AUTO_CLEANUP", true),
 		CronSchedule:    getEnv("CRON_SCHEDULE", "0 3 * * *"),
 		RunOnce:         getEnvAsBool("RUN_ONCE", false),
+
+		ShutdownTimeout: time.Duration(getEnvAsInt("SHUTDOWN_TIMEOUT_SECONDS", 300)) * time.Second,
 
 		RedisAddr:          getEnv("REDIS_ADDR", ""),
 		RedisPassword:      getEnv("REDIS_PASSWORD", ""),

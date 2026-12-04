@@ -88,7 +88,7 @@ Pontos de design:
 | `pkg/extractor` | Extrai `.zip` (com proteção contra zip-slip) e faz streaming de CSV, decodificando `ISO-8859-1` → `UTF-8` linha a linha via `csv.Reader`. |
 | `pkg/schema` | Define as tabelas/colunas do domínio (`schema.Tables`) — usado tanto para gerar o DDL de cada driver quanto para casar um arquivo extraído com sua tabela de destino pelo prefixo do nome. |
 | `pkg/database` | Interface `DBDriver` + implementações concretas (Postgres, MySQL, SQLite, ClickHouse). Cada driver decide seu próprio `BatchLimit`, como criar índices via `EnsureIndexes`, e se `UpsertBatchTracked` de fato compara/rastreia mudanças ou só cai pro `InsertBatch` de sempre (MySQL e Postgres rastreiam hoje, SQLite/ClickHouse ainda não — ver [Histórico de mudanças](#histórico-de-mudanças-upsertbatchtracked)). |
-| `pkg/etl` | Orquestra crawler → downloader → extractor → database em `Pipeline.Run()`; dono do lock de execução única. |
+| `pkg/etl` | Orquestra crawler → downloader → extractor → database em `Pipeline.Run()`; `RunManager` dá ciclo de vida às execuções (queued → running → success/failed), garante uma por vez com resposta distinguível e drena no desligamento. |
 | `pkg/api` | Servidor HTTP: middleware de autenticação, handlers REST, broadcaster de Server-Sent Events para o console de logs do dashboard. |
 | `pkg/web` | Dashboard estático (HTML/CSS/JS) embutido no binário via `go:embed` — não depende de arquivos externos em produção. |
 | `pkg/scheduler` | Encapsula `robfig/cron` para disparar `Pipeline.Run()` na expressão configurada em `CRON_SCHEDULE`. |
@@ -126,6 +126,31 @@ Cenário: duas réplicas da aplicação (`instancia-A` e `instancia-B`), ambas c
 A instância B nunca chega a listar/baixar arquivo nenhum — `TryAcquire` retorna `false` porque a chave já existe no Redis (posta por A). Sem `REDIS_ADDR` configurado (cada instância com seu `lock.Local`), esse mesmo cenário faria **as duas** processarem ao mesmo tempo, disputando os mesmos arquivos — é exatamente o caso que só o lock distribuído resolve; uma instância sozinha não precisa dele.
 
 Se a instância A cair no meio da carga (crash, OOM, `docker restart`), o heartbeat para de renovar o `EXPIRE` e a chave expira sozinha em até 5 minutos (o TTL) — na próxima janela do cron, B consegue adquirir o lock normalmente. Não existe lock "travado pra sempre" por uma instância que morreu.
+
+## Ciclo de vida das execuções do ETL (`pkg/etl` — `RunManager`)
+
+Toda execução do pipeline — verificação de boot, tick do cron ou clique em "Verificação Manual" no dashboard — passa pelo `RunManager`, que a trata como um recurso com ciclo de vida explícito:
+
+```
+trigger ──► queued ──► running ──► success
+                              └──► failed (com a mensagem de erro preservada)
+```
+
+Garantias:
+
+- **Uma execução por vez, com resposta distinguível.** `Trigger` recusa disparos concorrentes com `ErrRunInProgress` (a API traduz para `409 Conflict` com a execução atual no corpo) em vez de empilhar downloads/imports paralelos. O `pkg/lock` continua existindo como segunda camada, para o caso multi-instância via Redis — o `RunManager` é a camada em processo que também dá identidade e estado a cada execução.
+- **Sempre converge para estado terminal.** A transição final roda em `defer` dentro da goroutine da execução: sucesso, erro retornado e até `panic` terminam em `success`/`failed` com `finished_at` preenchido — nenhuma execução fica presa em `running`.
+- **Consultável.** `GET /api/v1/etl/runs` e `GET /api/v1/etl/runs/{id}` (ou o id especial `current`) expõem fase, timestamps e erro de cada execução — é o que o dashboard consulta depois de um trigger aceito.
+- **Estado em memória, de propósito.** O histórico (últimas 50 execuções) vive só no processo. Após um restart, nenhuma execução interrompida é reportada como ainda em andamento — e como os arquivos já importados ficam registrados no banco (`IsFileProcessed`), a próxima execução retoma de onde parou.
+
+### Desligamento gracioso
+
+Ao receber `SIGINT`/`SIGTERM`, a sequência em `main.go` é:
+
+1. O cron para de agendar novos disparos (`cron.Stop()`).
+2. `runManager.BeginShutdown()` — novos triggers passam a receber `ErrShuttingDown` (a API responde `503`).
+3. `runManager.Wait(SHUTDOWN_TIMEOUT_SECONDS)` — a execução em andamento, se houver, é aguardada até terminar sozinha ou até o timeout; no timeout o processo encerra mesmo assim (sem estado "running" fantasma, ver acima).
+4. `apiServer.Shutdown()` — primeiro fecha as conexões SSE do console de logs do dashboard (`SSEBroadcaster.Close()`), depois drena o `http.Server`.
 
 ## Busca por nome e Meilisearch (`pkg/search`)
 

@@ -61,11 +61,51 @@ document.addEventListener('DOMContentLoaded', () => {
         headers: { 'X-API-Token': apiToken }
       });
       const data = await res.json();
-      appendLog(`[Trigger] ${data.message || 'Verificação disparada com sucesso.'}`);
+      if (res.status === 202) {
+        appendLog(`[Trigger] Execução ${data.run.id} aceita (na fila).`);
+        trackRun(data.run.id);
+      } else if (res.status === 409) {
+        const cur = data.current_run;
+        appendLog(`[Trigger] Recusado: já existe uma execução em andamento${cur ? ` (${cur.id}, fase: ${cur.status})` : ''}.`);
+        if (cur && cur.id) trackRun(cur.id);
+      } else if (res.status === 503) {
+        appendLog('[Trigger] Recusado: o serviço está em desligamento e não aceita novas execuções.');
+      } else {
+        appendLog(`[Trigger] ${data.error || data.message || 'Resposta inesperada do servidor.'}`);
+      }
     } catch (err) {
       appendLog(`[Trigger Error] ${err.message}`);
     }
   });
+
+  // Polls a run until it reaches a terminal phase, logging each transition
+  // (queued → running → success/failed) so the outcome of a trigger is
+  // visible here, not just buried in the raw log stream.
+  function trackRun(runId) {
+    let lastStatus = '';
+    const intervalId = setInterval(async () => {
+      if (!apiToken) {
+        clearInterval(intervalId);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/v1/etl/runs/${encodeURIComponent(runId)}`, {
+          headers: { 'X-API-Token': apiToken }
+        });
+        if (!res.ok) return;
+        const run = await res.json();
+        if (run.status !== lastStatus) {
+          lastStatus = run.status;
+          appendLog(`[ETL] Execução ${run.id}: ${run.status}${run.error ? ` — ${run.error}` : ''}`);
+        }
+        if (run.status === 'success' || run.status === 'failed') {
+          clearInterval(intervalId);
+        }
+      } catch (err) {
+        // Silent: the next tick retries.
+      }
+    }, 3000);
+  }
 
   // Tab controls
   document.querySelectorAll('.tab-btn').forEach(btn => {

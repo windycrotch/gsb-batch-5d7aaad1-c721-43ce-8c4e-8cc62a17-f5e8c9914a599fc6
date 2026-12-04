@@ -27,6 +27,7 @@ type SSEBroadcaster struct {
 	mu      sync.Mutex
 	clients map[chan string]bool
 	history []string
+	closed  bool
 }
 
 var GlobalBroadcaster = &SSEBroadcaster{
@@ -36,6 +37,13 @@ var GlobalBroadcaster = &SSEBroadcaster{
 func (b *SSEBroadcaster) Broadcast(message string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+
+	if b.closed {
+		// The process is shutting down and every stream is already gone —
+		// late log lines still go to stderr via LogBroadcasterWriter, they
+		// just have no SSE clients left to reach.
+		return
+	}
 
 	b.history = append(b.history, message)
 	if len(b.history) > sseHistoryLimit {
@@ -47,6 +55,25 @@ func (b *SSEBroadcaster) Broadcast(message string) {
 		case client <- message:
 		default:
 		}
+	}
+}
+
+// Close ends every connected SSE stream and refuses new ones — called as
+// part of graceful shutdown so the dashboard's live-log connections close
+// along with the server instead of hanging until the process exits. Client
+// channels are closed while holding mu so a concurrent Broadcast can't be
+// mid-send on a channel being closed (send-on-closed-channel panic).
+func (b *SSEBroadcaster) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.closed {
+		return
+	}
+	b.closed = true
+	for client := range b.clients {
+		close(client)
+		delete(b.clients, client)
 	}
 }
 
@@ -65,16 +92,24 @@ func (b *SSEBroadcaster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	clientChan := make(chan string, 100)
 
 	b.mu.Lock()
+	if b.closed {
+		// Shutting down: don't register a stream that would never be
+		// closed by Close() (it already ran).
+		b.mu.Unlock()
+		http.Error(w, "servidor em desligamento", http.StatusServiceUnavailable)
+		return
+	}
 	backlog := make([]string, len(b.history))
 	copy(backlog, b.history)
 	b.clients[clientChan] = true
 	b.mu.Unlock()
 
+	// The channel is closed by Close() (broadcaster-side shutdown), never
+	// here — closing it in this handler too would risk a double close.
 	defer func() {
 		b.mu.Lock()
 		delete(b.clients, clientChan)
 		b.mu.Unlock()
-		close(clientChan)
 	}()
 
 	for _, msg := range backlog {
@@ -99,7 +134,13 @@ func (b *SSEBroadcaster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if canFlush {
 				flusher.Flush()
 			}
-		case msg := <-clientChan:
+		case msg, ok := <-clientChan:
+			if !ok {
+				// Broadcaster closed (server shutting down): end the
+				// stream cleanly so the client's EventSource sees the
+				// connection close instead of hanging.
+				return
+			}
 			fmt.Fprintf(w, "data: %s\n\n", msg)
 			if canFlush {
 				flusher.Flush()

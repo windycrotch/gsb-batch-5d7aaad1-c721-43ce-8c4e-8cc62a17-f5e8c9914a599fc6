@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -23,7 +24,7 @@ var nonAlphanumericRegex = regexp.MustCompile(`[^a-zA-Z0-9]`)
 type APIHandler struct {
 	cfg          *config.Config
 	db           database.DBDriver
-	pipeline     *etl.Pipeline
+	runManager   *etl.RunManager
 	rateLimiter  *RateLimiter   // nil when Redis isn't configured — rate limiting is then simply skipped
 	searchClient *search.Client // nil when Meilisearch isn't configured — HandleSearch then always uses SQL
 
@@ -35,11 +36,11 @@ type APIHandler struct {
 	statsCachedAt time.Time
 }
 
-func NewAPIHandler(cfg *config.Config, db database.DBDriver, pipeline *etl.Pipeline, rateLimiter *RateLimiter, searchClient *search.Client) *APIHandler {
+func NewAPIHandler(cfg *config.Config, db database.DBDriver, runManager *etl.RunManager, rateLimiter *RateLimiter, searchClient *search.Client) *APIHandler {
 	return &APIHandler{
 		cfg:          cfg,
 		db:           db,
-		pipeline:     pipeline,
+		runManager:   runManager,
 		rateLimiter:  rateLimiter,
 		searchClient: searchClient,
 	}
@@ -272,19 +273,69 @@ func (h *APIHandler) HandleStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// HandleTriggerETL answers a manual trigger with a distinguishable
+// acceptance result instead of an opaque "started in background":
+//
+//   - 202 Accepted + the run object — a new run was accepted (queued).
+//   - 409 Conflict + the currently active run — a run is already in
+//     progress; no second download/import is spawned.
+//   - 503 Service Unavailable — the service is shutting down and no longer
+//     accepts new runs.
 func (h *APIHandler) HandleTriggerETL(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	go func() {
-		GlobalBroadcaster.Broadcast("Iniciando verificação manual do ETL disparada via Dashboard/API...")
-		if err := h.pipeline.Run(); err != nil {
-			GlobalBroadcaster.Broadcast("ERRO no ETL: " + err.Error())
-		} else {
-			GlobalBroadcaster.Broadcast("ETL finalizado com sucesso!")
-		}
-	}()
+	run, err := h.runManager.Trigger(etl.TriggerManual)
+	switch {
+	case errors.Is(err, etl.ErrShuttingDown):
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	case errors.Is(err, etl.ErrRunInProgress):
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"error":       err.Error(),
+			"current_run": h.runManager.Current(),
+		})
+	case err != nil:
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	default:
+		w.WriteHeader(http.StatusAccepted)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"message": "Execução do ETL aceita e enfileirada. Acompanhe pelo id da execução.",
+			"run":     run,
+		})
+	}
+}
 
-	json.NewEncoder(w).Encode(map[string]string{
-		"message": "Rotina de verificação e carga do ETL iniciada em background.",
+// HandleListRuns backs GET /api/v1/etl/runs — every run this process knows
+// about, newest first, each with its current phase and (when finished) end
+// time and error.
+func (h *APIHandler) HandleListRuns(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"runs": h.runManager.List(),
 	})
+}
+
+// HandleGetRun backs GET /api/v1/etl/runs/{id}. The special id "current"
+// returns the active run (or {"run": null} when idle), which is what the
+// dashboard polls while a run is in flight.
+func (h *APIHandler) HandleGetRun(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	id := strings.TrimPrefix(r.URL.Path, "/api/v1/etl/runs/")
+	if id == "" || id == "current" {
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"run": h.runManager.Current(),
+		})
+		return
+	}
+
+	run := h.runManager.Get(id)
+	if run == nil {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Execução não encontrada."})
+		return
+	}
+	json.NewEncoder(w).Encode(run)
 }

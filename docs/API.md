@@ -292,17 +292,103 @@ Sem Meilisearch, pode levar alguns segundos (até o teto de 8s antes de cair pro
 
 ## `POST /api/v1/trigger-etl`
 
-Dispara manualmente uma verificação/carga de novos dados, em background — a resposta HTTP não espera o pipeline terminar.
+Dispara manualmente uma verificação/carga de novos dados. Toda execução do ETL é um recurso com ciclo de vida próprio (`queued` → `running` → `success`/`failed`) — ver `GET /api/v1/etl/runs` abaixo. A resposta HTTP não espera o pipeline terminar, mas diz exatamente o que aconteceu com o seu disparo:
+
+**`202 Accepted`** — uma nova execução foi aceita e enfileirada:
+
+```json
+{
+  "message": "Execução do ETL aceita e enfileirada. Acompanhe pelo id da execução.",
+  "run": {
+    "id": "run-20261205-143022-0001",
+    "trigger": "manual",
+    "status": "queued",
+    "queued_at": "2026-12-05T14:30:22.104-03:00"
+  }
+}
+```
+
+**`409 Conflict`** — já existe uma execução em andamento (boot, cron ou outro trigger manual). Nenhuma segunda execução é criada; a resposta identifica a execução atual para você acompanhá-la:
+
+```json
+{
+  "error": "já existe uma execução do ETL em andamento",
+  "current_run": {
+    "id": "run-20261205-140000-0001",
+    "trigger": "cron",
+    "status": "running",
+    "queued_at": "2026-12-05T14:00:00.012-03:00",
+    "started_at": "2026-12-05T14:00:00.015-03:00"
+  }
+}
+```
+
+**`503 Service Unavailable`** — o serviço recebeu sinal de desligamento e não aceita novas execuções (a execução em andamento, se houver, é aguardada até o fim ou até `SHUTDOWN_TIMEOUT_SECONDS`).
 
 ```bash
 curl -X POST -H "X-API-Token: $API_TOKEN" http://localhost:8080/api/v1/trigger-etl
 ```
 
-```json
-{ "message": "Rotina de verificação e carga do ETL iniciada em background." }
+---
+
+## `GET /api/v1/etl/runs`
+
+Lista as execuções do ETL conhecidas por este processo (mais recentes primeiro), cada uma com fase atual, horário de fim e erro quando houver. Toda execução termina em estado final (`success` ou `failed`) — nenhuma fica presa em `running`.
+
+```bash
+curl -H "X-API-Token: $API_TOKEN" http://localhost:8080/api/v1/etl/runs
 ```
 
-**Importante:** esta resposta é sempre `200 OK` com essa mensagem, mesmo se já houver uma execução em andamento (boot, cron ou outro trigger manual) — nesse caso o pipeline recusa a nova execução internamente e isso só aparece no stream de logs (`/api/v1/events`), não no corpo desta resposta. Acompanhe o console de logs do dashboard (ou este mesmo endpoint SSE) para ver o resultado real.
+```json
+{
+  "runs": [
+    {
+      "id": "run-20261205-143022-0002",
+      "trigger": "manual",
+      "status": "failed",
+      "queued_at": "2026-12-05T14:30:22.104-03:00",
+      "started_at": "2026-12-05T14:30:22.110-03:00",
+      "finished_at": "2026-12-05T14:31:05.552-03:00",
+      "error": "erro ao listar arquivos zip para a competência 2026-11: ..."
+    },
+    {
+      "id": "run-20261205-140000-0001",
+      "trigger": "cron",
+      "status": "success",
+      "queued_at": "2026-12-05T14:00:00.012-03:00",
+      "started_at": "2026-12-05T14:00:00.015-03:00",
+      "finished_at": "2026-12-05T14:12:44.901-03:00"
+    }
+  ]
+}
+```
+
+Campos de cada execução:
+
+| Campo | Descrição |
+|---|---|
+| `id` | Identificador único da execução neste processo |
+| `trigger` | Origem: `manual` (dashboard/API), `cron` (agendador) ou `boot` (verificação inicial) |
+| `status` | `queued`, `running`, `success` ou `failed` |
+| `queued_at` | Quando a execução foi aceita |
+| `started_at` | Quando ela começou de fato (ausente enquanto `queued`) |
+| `finished_at` | Quando ela terminou (presente em toda execução finalizada) |
+| `error` | Mensagem de erro, presente apenas quando `status` = `failed` |
+
+O histórico é mantido **em memória** (últimas 50 execuções): após um restart, nenhuma execução antiga é reportada como ainda em andamento — os arquivos já importados continuam registrados no banco (`IsFileProcessed`), então a próxima execução retoma de onde parou em vez de refazer o trabalho.
+
+---
+
+## `GET /api/v1/etl/runs/{id}`
+
+Retorna uma execução específica. O id especial `current` retorna a execução ativa no momento (ou `{"run": null}` quando ocioso) — é o que o dashboard consulta enquanto uma execução está em andamento.
+
+```bash
+curl -H "X-API-Token: $API_TOKEN" http://localhost:8080/api/v1/etl/runs/run-20261205-143022-0002
+curl -H "X-API-Token: $API_TOKEN" http://localhost:8080/api/v1/etl/runs/current
+```
+
+`404 Not Found` se o id não existir (ou já tiver saído do histórico em memória).
 
 ---
 
@@ -318,6 +404,7 @@ Comportamento:
 - Ao conectar, o servidor reenvia imediatamente as últimas ~200 linhas de log já emitidas (histórico), então um cliente que conecta depois do pipeline já ter começado não vê um stream vazio.
 - Um comentário SSE (`: ping`) é enviado a cada 15s para manter a conexão viva através de proxies reversos com timeout de conexão ociosa.
 - Cada linha de log da aplicação chega como um evento `data: <linha>`.
+- No desligamento do serviço, as conexões abertas são encerradas pelo servidor (o `EventSource` do navegador reconecta sozinho se a página continuar aberta) e novas conexões recebem `503`.
 
 Exemplo de consumo em JavaScript (é exatamente o que o dashboard faz):
 
@@ -341,6 +428,8 @@ Todos os erros seguem o mesmo formato:
 |---|---|
 | `400` | Parâmetro obrigatório ausente ou inválido |
 | `401` | Token ausente ou inválido |
-| `404` | Recurso não encontrado (ex.: CNPJ inexistente na base) |
+| `404` | Recurso não encontrado (ex.: CNPJ inexistente na base, id de execução desconhecido) |
+| `409` | `POST /api/v1/trigger-etl` com uma execução já em andamento — o corpo traz a execução atual |
 | `429` | Rate limit excedido (só quando Redis está configurado) — veja o header `Retry-After` |
 | `500` | Erro interno (ex.: falha de conexão com o banco) |
+| `503` | Serviço em desligamento — novas execuções do ETL e novas conexões de log não são aceitas |

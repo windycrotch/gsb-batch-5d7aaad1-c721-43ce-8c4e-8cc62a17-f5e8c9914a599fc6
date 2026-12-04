@@ -158,6 +158,7 @@ cp .env.example .env
 | `AUTO_CLEANUP` | Apaga `.zip`/`.csv` logo após importar (`true`/`false`) | `true` |
 | `CRON_SCHEDULE` | Expressão cron para checagem diária | `0 3 * * *` |
 | `RUN_ONCE` | Se `true`, roda uma vez e encerra (equivalente a `--once`) | `false` |
+| `SHUTDOWN_TIMEOUT_SECONDS` | Ao receber sinal de parada, quanto tempo esperar a execução do ETL em andamento terminar antes de encerrar mesmo assim (novos disparos são recusados imediatamente) | `300` |
 | `REDIS_ADDR` | Endereço `host:porta` do Redis. **Opcional** — vazio = lock do pipeline fica local e rate limiting desativado | — |
 | `REDIS_PASSWORD` | Senha do Redis, se houver | — |
 | `REDIS_DB` | Número do banco lógico do Redis | `0` |
@@ -198,7 +199,7 @@ Acesse `http://<host>:<API_PORT>`, informe o `API_TOKEN`. O painel mostra:
 - Estatísticas ao vivo (total de empresas/estabelecimentos/sócios, atualiza sozinho a cada 15s).
 - Console de logs em tempo real via SSE (com histórico das últimas mensagens, não só o que acontece depois de você abrir a página).
 - Busca de CNPJ e busca por razão social/UF.
-- Botão para disparar uma verificação manual da Receita Federal.
+- Botão para disparar uma verificação manual da Receita Federal — cada execução do ETL tem ciclo de vida próprio (`queued` → `running` → `success`/`failed`), consultável pela API (`GET /api/v1/etl/runs`); disparos repetidos enquanto uma execução está em andamento recebem `409 Conflict` com a execução atual, em vez de empilhar trabalho paralelo.
 
 ### API REST
 
@@ -210,6 +211,8 @@ curl -H "X-API-Token: $API_TOKEN" http://localhost:8080/api/v1/status
 curl -H "X-API-Token: $API_TOKEN" http://localhost:8080/api/v1/cnpj/00000000000191
 curl -H "X-API-Token: $API_TOKEN" "http://localhost:8080/api/v1/busca?q=agencia&uf=MG"
 curl -X POST -H "X-API-Token: $API_TOKEN" http://localhost:8080/api/v1/trigger-etl
+curl -H "X-API-Token: $API_TOKEN" http://localhost:8080/api/v1/etl/runs          # ciclo de vida das execuções
+curl -H "X-API-Token: $API_TOKEN" http://localhost:8080/api/v1/etl/runs/current  # execução ativa agora (ou null)
 ```
 
 ### CLI
