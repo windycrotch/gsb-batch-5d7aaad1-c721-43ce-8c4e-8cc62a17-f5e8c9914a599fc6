@@ -1,0 +1,6 @@
+{
+  "title": "Core Concepts",
+  "description": "The server, configuration, routing and errors",
+  "icon": "Layers",
+  "pages": ["server", "configuration", "routing", "error-handling"]
+}

@@ -1,0 +1,46 @@
+---
+title: "Introduction"
+description: "Ginboot is an open-source Go web framework built on Gin, with request binding, configuration, database repositories, OpenTelemetry and AWS Lambda support built in."
+icon: Book
+---
+
+Ginboot is a lightweight and powerful Go web framework built on top of Gin. It handles the code every production API ends up writing (request binding, error mapping, configuration, repositories, tracing) so you can go from an empty directory to a production-ready API without assembling the plumbing yourself. Handlers stay plain Go functions: there are no annotations, no DI container and no code generation.
+
+<Callout type="info">
+  New here? The [Getting Started](/docs/1-getting-started) guide takes about five minutes, and
+  [start.ginboot.com](https://start.ginboot.com) will scaffold a project for you.
+</Callout>
+
+## Start here
+
+<Cards>
+  <Card
+    title="Getting Started"
+    href="/docs/1-getting-started"
+    description="Scaffold a project or install Ginboot into an existing Go module, then run your first server."
+  />
+  <Card
+    title="Core Concepts"
+    href="/docs/2-core-concepts/server"
+    description="The server lifecycle, declarative configuration, controller-based routing and error handling."
+  />
+  <Card
+    title="Features"
+    href="/docs/3-features/database"
+    description="Databases, authentication, caching, service-to-service calls, Lambda, telemetry and more."
+  />
+  <Card
+    title="Advanced & Operations"
+    href="/docs/4-advanced/deployment"
+    description="BDD testing, deploying to AWS Lambda with SAM, Ginboot Cloud, and release notes."
+  />
+</Cards>
+
+## Why Ginboot
+
+- **Database agnostic** — a single `GenericRepository[T]` interface over MongoDB, SQL and DynamoDB, giving you CRUD and pagination with almost no code. See [Database Support](/docs/3-features/database).
+- **Runs anywhere** — the same controllers serve HTTP locally and API Gateway events on AWS Lambda, with the runtime detected automatically. See [AWS Lambda Support](/docs/3-features/aws-lambda).
+- **Declarative configuration** — `ginboot.yml` plus automatic `.env` loading and environment variable injection, read back through a typed `server.Config()`. See [Configuration](/docs/2-core-concepts/configuration).
+- **Pluggable telemetry** — an optional OpenTelemetry plugin (`ginboot/telemetry`) ships traces, metrics and logs to Grafana or any OTLP backend without bloating the core. See [Telemetry](/docs/3-features/telemetry).
+- **Context-bound logger** — `ctx.Logger().Info(...)` correlates every log line with the active distributed trace.
+- **Service-to-service calls** — `ctx.CallService(...)` resolves targets from config, environment or DNS and propagates W3C trace and auth headers. See [Inter-Service Communication](/docs/3-features/service-communication).

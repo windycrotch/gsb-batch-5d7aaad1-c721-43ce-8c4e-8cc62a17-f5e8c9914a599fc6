@@ -1,0 +1,13 @@
+go 1.26.3
+
+use (
+	.
+	./db/inmemory
+	./telemetry
+	db/dynamodb
+	db/mongo
+	db/sql
+	example
+	runtime/lambda
+	storage/s3
+)

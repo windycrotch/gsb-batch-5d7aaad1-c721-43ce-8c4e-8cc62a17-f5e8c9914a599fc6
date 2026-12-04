@@ -1,0 +1,6 @@
+{
+  "title": "Advanced & Operations",
+  "description": "Testing, deployment, hosting and release notes",
+  "icon": "Settings2",
+  "pages": ["testing", "parity", "deployment", "ginboot-cloud", "changelog"]
+}
