@@ -1,0 +1,1037 @@
+---
+about: Over
+actions: Acties
+active_duration: Actieve duur
+add: Toevoegen
+add_a_field: Een veld toevoegen
+add_a_firmware: Een firmware toevoegen
+add_a_forward_payload: Een payload-doorsturing toevoegen
+add_a_gateway: Een gateway toevoegen
+add_a_handler: Een Handler toevoegen
+add_a_node: Een knooppunt toevoegen
+add_a_schedule: Een planning toevoegen
+add_a_policy: Een beleid toevoegen
+add_a_service_account: Een serviceaccount toevoegen
+add_a_source: Een bron toevoegen
+add_a_task: Een taak toevoegen
+add_a_user: Een gebruiker toevoegen
+add_a_virtual_assistant: Een virtuele assistent toevoegen
+add_a_virtual_device: Een virtueel apparaat toevoegen
+add_an_item: Een item toevoegen
+add_widget: Widget toevoegen
+address: Adres
+agent_user_id: Gebruikers-ID van de agent
+alerts_empty_message: Er zijn momenteel geen meldingen.
+alerts_empty_title: Geen meldingen gevonden
+alive_check_interval: Interval voor activiteitscontrole
+all_rights_reserved: Alle rechten voorbehouden
+allow_overwrite: Overschrijven toestaan
+apache_license_2: Apache License 2.0
+api: API
+ask_confirmation: Bevestiging vragen
+assigned_firmware: Toegewezen firmware
+assigned_nodes: Toegewezen knooppunten
+auto_disable: Automatisch uitschakelen
+auto_update: Automatisch bijwerken
+axis: As
+backup: Back-up
+backup_and_restore: Back-up en herstel
+backup_locations: Back-uplocaties
+battery: Batterij
+baud_rate: Baudrate
+body: Inhoud
+bridge: Brug
+brightness: Helderheid
+broker: Broker
+browse: Bladeren
+build_date: Builddatum
+button: Knop
+button_text: Knoptekst
+cancel: Annuleren
+chart_configuration: Grafiekconfiguratie
+chart_type: Grafiektype
+chat_ids: "Chat-ID's"
+clear: Wissen
+clear_all: Alles wissen
+color: Kleur
+color_temperature: Kleurtemperatuur
+column_display: Kolomweergave
+conditions: Voorwaarden
+configuration: Configuratie
+configure_via: Configureren via
+confirm_password: Wachtwoord bevestigen
+confirmation_message: Bevestigingsbericht
+connection_timeout: Verbindingstime-out
+control_configuration: Besturingsconfiguratie
+control_type: Besturingstype
+copied: Gekopieerd
+copy: Kopiëren
+corner_smoothing: Hoekafronding
+cpu: CPU
+cpu_disabled: CPU uitgeschakeld
+create_new: Nieuw maken
+created_on: Gemaakt op
+cron_expression: Cron-expressie
+current_password: Huidig wachtwoord
+cursor_tooltip: Cursortooltip
+custom_data: Aangepaste gegevens
+custom_mapping: Aangepaste toewijzing
+custom_variables: Aangepaste variabelen
+dampening: Demping
+dashboard: Dashboard
+data: Gegevens
+data_repository: Gegevensrepository
+data_repository_add_an_entry: "Gegevensrepository: een item toevoegen"
+data_repository_modify_an_entry: "Gegevensrepository: een item wijzigen"
+data_retrieved_from_server: Gegevens opgehaald van de server
+data_type: Gegevenstype
+date_yyyy_mm_dd: Datum (jjjj-mm-dd)
+day_of_month: Dag van de maand
+day_of_week: Dagen van de week
+delete: Verwijderen
+description: Beschrijving
+destination_field: Doelveld
+detailed_filter: Gedetailleerd filter
+details: Details
+device_filter: Apparaatfilter
+device_type: Apparaattype
+dialog:
+  clear_sleeping_queue_heading: Wilt u de wachtrij wissen?
+  clear_sleeping_queue_msg: Alle berichten in de slaapwachtrij worden verworpen
+  delete_resource_msg: Weet u zeker dat u de geselecteerde items wilt verwijderen?
+  delete_title_backup: Back-upbestanden verwijderen?
+  delete_title_dashboard: Dashboard verwijderen?
+  delete_title_data_repository: Gegevensrepositories verwijderen?
+  delete_title_field: Velden verwijderen?
+  delete_title_firmware: Firmware verwijderen?
+  delete_title_forward_payload: Payload-doorsturingen verwijderen?
+  delete_title_gateway: Gateways verwijderen?
+  delete_title_handler: Handlers verwijderen?
+  delete_title_node: Knooppunten verwijderen?
+  delete_title_schedule: Planningen verwijderen?
+  delete_title_service_account: Serviceaccount verwijderen?
+  regenerate_token_heading: "Servicetoken opnieuw genereren?"
+  regenerate_token_msg: "Dit maakt het huidige token ongeldig. Alles wat ervan gebruikmaakt, stopt met werken. Het nieuwe token wordt één keer getoond."
+  delete_title_user: Gebruiker verwijderen?
+  delete_title_policy: Beleid verwijderen?
+  delete_title_source: Bronnen verwijderen?
+  delete_title_task: Taken verwijderen?
+  delete_title_virtual_assistant: Virtuele assistent verwijderen?
+  delete_title_virtual_device: Virtueel apparaat verwijderen?
+  node_reset_heading: Knooppunt resetten?
+  node_reset_msg: "Weet u zeker dat u de geselecteerde knooppunten wilt resetten?<br/>Na deze bewerking:<3><0>De configuratie wordt naar de fabrieksinstellingen hersteld.</0><1>U kunt de toegang tot de geselecteerde knooppunten vanuit MyController verliezen!</1></3>"
+  reboot_nodes_heading: Knooppunt herstarten?
+  reboot_nodes_msg: Weet u zeker dat u de geselecteerde knooppunten wilt herstarten?
+  reset_msg_jwt_secret: "Weet u zeker dat u het JWT-geheim wilt resetten? Na deze bewerking worden alle bestaande sessies op deze server ongeldig en wordt u afgemeld!"
+  reset_title_jwt_secret: JWT-geheim resetten
+  restore_heading: Herstel bevestigen?
+  restore_msg: "Weet u zeker dat u wilt herstellen vanuit het geselecteerde back-upbestand?<br/>Na deze bewerking:<3><0>Servergegevens worden hersteld naar <1>{{fileName}}</1></0><1>Deze bewerking kan niet ongedaan worden gemaakt</1><2>Maak altijd een back-up voordat u herstelt</2><3>Mogelijk moet u de server handmatig starten</3></3>"
+disable: Uitschakelen
+disable_scrollbar: Schuifbalk uitschakelen
+disabled: Uitgeschakeld
+disabled_all: Alles uitgeschakeld
+discover_nodes: Knooppunten ontdekken
+disk: Schijf
+disks: Schijven
+display_name: Weergavenaam
+display_percentage: Percentage weergeven
+display_text: Weergavetekst
+display_value: Waarde weergeven
+do_update: Bijwerken
+documentation: Documentatie
+down: Omlaag
+download: Downloaden
+drop_down_position: Positie van de keuzelijst
+duration: Duur
+edit: Bewerken
+edit_dashboard_settings: Dashboardinstellingen bewerken
+share_with: "Delen met"
+share_with_help: "Typ een gebruikersnaam. Geen lijst. Schrijven laat die persoon het dashboard wijzigen. Zonder vinkje kan die alleen kijken."
+share_with_invalid: "Voer elke gebruikersnaam één keer in, zonder spaties. Niet uw eigen naam."
+share_write: "Schrijven"
+edit_widget_settings: Widgetinstellingen bewerken
+email: E-mail
+edit_statement: Instructie bewerken
+effect: Effect
+enable: Inschakelen
+enabled: Ingeschakeld
+encryption_key: Versleutelingsleutel
+endpoint: Eindpunt
+endpoints: Eindpunten
+entities: Entiteiten
+error:
+  console:
+    invalid_login_credentials: Ongeldige aanmeldgegevens.
+    login_msg_loading_failed: Fout bij het ophalen van het aanmeldbericht
+evaluation: Evaluatie
+evaluations: Evaluaties
+event_filters: Gebeurtenisfilters
+events: Gebeurtenissen
+executed_count: Aantal uitvoeringen
+execution_interval: Uitvoeringsinterval
+execution_interval_0h0m0s: Uitvoeringsinterval (0h0m0s)
+execution_mode: Uitvoeringsmodus
+experimental: Experimenteel
+expires_on: Verloopt op
+export_type: Exporttype
+'false': 'False'
+favorite: Favoriet
+fetch_info: Info ophalen
+fetching: Bezig met ophalen
+field: Veld
+field_details: Velddetails
+field_id: Veld-ID
+fields: Velden
+file_details: Bestandsdetails
+file_uploaded_successfully: Bestand succesvol geüpload
+filename: Bestandsnaam
+filename_placeholder: Sleep een bestand hierheen of blader om te uploaden
+fill_opacity_%: Fill Opacity (%)
+filter: Filter
+filter_type: Filtertype
+filters: Filters
+firmware_details: Firmwaredetails
+firmware_file: Firmwarebestand
+firmware_update: Firmware-update
+firmwares: Firmwares
+flush_interval: Flush-interval
+forgot_username_or_password: Gebruikersnaam of wachtwoord vergeten?
+form_generic_error_message: "Controleer de fouten en/of verplichte velden (*)"
+form_view: Formulierweergave
+forum: Forum
+forward_payload: Payload-doorsturing
+forward_payload_details: Details van payload-doorsturing
+frequency: Frequentie
+from: Van
+from_email: Van-e-mail
+full_name: Volledige naam
+function: Functie
+gateway: Gateway
+gateway_details: Gatewaydetails
+gateway_id: Gateway-ID
+gateways: Gateways
+all_gateways: Alle gateways
+all_nodes: Alle knooppunten
+show_sources: Bronnen tonen
+show_fields: Velden tonen
+select_gateway: Gateway
+no_topology_nodes: Geen knooppunten om weer te geven
+no_topology_nodes_for_gateway: Geen knooppunten gevonden voor deze gateway
+geo_location: GEO-locatie
+git_commit: Git-commit
+global_configuration: Algemene configuratie
+golang_version: GoLang-versie
+handler: Handler
+handler_details: Handlerdetails
+handler_parameters: Handlerparameters
+handler_type: Handlertype
+handlers: Handlers
+header_name: Headernaam
+headers: Headers
+heartbeat_request: Heartbeat-aanvraag
+height_px: Hoogte (px)
+helper_text:
+  invalid_address_esphome: "Ongeldig adres, voorbeeld: node1.local:6053"
+  invalid_api: Ongeldige API
+  invalid_backup_retention_count: "Ongeldig retentieaantal, 0 voor geen limiet"
+  invalid_baud_rate: Ongeldige baudrate
+  invalid_broker_url: Ongeldige broker-URL
+  invalid_current_password: Voer uw huidige wachtwoord in
+  invalid_data: Ongeldige gegevens
+  invalid_date: Ongeldige datum
+  invalid_day_of_month: Ongeldige dag van de maand
+  invalid_directory: Ongeldige map
+  invalid_duration: Ongeldige duur
+  invalid_email: Ongeldig e-mailadres
+  invalid_execution_interval_empty: Het uitvoeringsinterval mag niet leeg zijn
+  invalid_field_id: "Ongeldige veld-ID. tekens, min=1, max=100"
+  invalid_filters: Ongeldige filters
+  invalid_height: Ongeldige hoogte
+  invalid_host: Ongeldige host
+  invalid_id: "Ongeldige ID. tekens, min=4, max=100, spaties niet toegestaan"
+  invalid_interval: Ongeldig interval
+  invalid_key: "Ongeldige sleutel. tekens, min=1 en max=100"
+  invalid_key_path: Sleutelpad mag niet leeg zijn
+  invalid_latitude: Ongeldige breedtegraad
+  invalid_limit: Ongeldige limiet
+  invalid_location: Ongeldige locatie
+  invalid_longitude: Ongeldige lengtegraad
+  invalid_maximum_backup: "Ongeldig maximum aantal back-ups. geheel getal, min=0"
+  invalid_name: "Ongeldige naam. tekens, min=2, max=100"
+  invalid_node_id: "Ongeldige knooppunt-ID. tekens, min=1 en max=100"
+  invalid_offset: Ongeldige offset
+  invalid_path: Ongeldig pad
+  invalid_payload: Ongeldige payload
+  invalid_port: Ongeldige poort
+  invalid_prefix: Ongeldig voorvoegsel
+  invalid_profile_confirm_password: Ongeldige wachtwoordbevestiging
+  invalid_profile_password: "Ongeldig wachtwoord. tekens, min=3, max=100"
+  invalid_profile_username: "Ongeldige gebruikersnaam. tekens, min=3, max=100, spaties niet toegestaan"
+  invalid_repeat_count: Ongeldig aantal herhalingen
+  invalid_response_code: "Voer een geldige antwoordcode in, 0 om te negeren"
+  invalid_retry_count: "Ongeldig aantal nieuwe pogingen. geheel getal, min=0"
+  invalid_script_empty: Script mag niet leeg zijn
+  invalid_server_url: Ongeldige server-URL
+  invalid_source_id: "Ongeldige bron-ID. tekens, min=1 en max=100"
+  invalid_text: "Ongeldige tekst. tekens, min=1 en max=100"
+  invalid_time: Ongeldige tijd
+  invalid_title: Ongeldige titel
+  invalid_token: Ongeldig token
+  invalid_topic: Ongeldig onderwerp
+  invalid_type: Ongeldig type
+  invalid_url: Ongeldige URL
+  invalid_username: Ongeldige gebruikersnaam
+  invalid_password: Ongeldig wachtwoord
+  password_leave_empty: Laat leeg om het huidige wachtwoord te behouden
+  service_account_user: Laat leeg om voor uzelf aan te maken. Kies een gebruiker om het account voor die persoon aan te maken.
+  invalid_value: Ongeldige waarde
+  invalid_width: Ongeldige breedte
+hide_border: Rand verbergen
+hide_header: Koptekst verbergen
+hide_status_column: Statuskolom verbergen
+hide_value_column: Waardekolom verbergen
+host: Host
+host_id: Host-ID
+host_ids: "Host-ID's"
+html: HTML
+hue: Tint
+icon_or_image_location: Locatie van pictogram of afbeelding
+id: ID
+ignore_duplicate: Duplicaten negeren
+image_source: Afbeeldingsbron
+image_type: Afbeeldingstype
+in_progress: Bezig
+inactive_duration: Inactieve duur
+include_configuration: Configuratie opnemen
+include_global_configuration: Algemene configuratie opnemen
+include_insecure_share: Onbeveiligde share opnemen
+include_secure_share: Beveiligde share opnemen
+insecure: Onbeveiligd
+internal_message_ack: Interne berichtbevestiging
+interpolation: Interpolatie
+interval: Interval
+interval_0h0m0s: Interval (0h0m0s)
+invalid_file: Ongeldig bestand
+is_sleep_node: Slaapknooppunt
+is_static: Statisch
+javascript: Javascript
+json: JSON
+jwt_secret: JWT Secret
+keep_me_logged_in_30_days: 30 dagen aangemeld blijven.
+key: Sleutel
+key_path: Sleutelpad
+label: Label
+labels: Labels
+language: Taal
+last_evaluation: Laatste evaluatie
+last_modified: Laatst gewijzigd
+last_run: Laatste uitvoering
+last_seen: Laatst gezien
+last_status: Laatste status
+last_success: Laatste succes
+latitude: Breedtegraad
+legend_orientation: Legendestand
+legend_position: Legendepositie
+library_version: Bibliotheekversie
+light: Licht
+limit: Limiet
+loading: Laden
+location: Locatie
+location_name: Locatienaam
+locations: Locaties
+log_in: Aanmelden
+log_rotate_interval: Logrotatie-interval
+login: Aanmelding
+login_page: Aanmeldpagina
+login_to_your_account: Meld u aan bij uw account
+logout: Afmelden
+longitude: Lengtegraad
+mapping: Toewijzing
+mark_all_read: Alles als gelezen markeren
+markdown: Markdown
+markdown_v2: Markdown v2
+match_all: Aan alles voldoen
+max_y_axis: Max. (Y-as)
+maximum: Maximum
+maximum_age: Maximale leeftijd
+maximum_backup: Maximum aantal back-ups
+maximum_size: Maximumgrootte
+maximum_value: Maximumwaarde
+memory: Geheugen
+memory_disabled: Geheugen uitgeschakeld
+message: Bericht
+message_logger: Berichtlogboek
+method: Methode
+metric_configuration: Metriekconfiguratie
+metric_function: Metriekfunctie
+metric_interval: Metriekinterval
+metric_type: Metriektype
+metrics: Metrieken
+metrics_database_disabled: "WAARSCHUWING: metriekendatabase uitgeschakeld"
+min_y_axis: Min. (Y-as)
+minimum: Minimum
+minimum_value: Minimumwaarde
+minimum_width: Minimumbreedte
+mixed_resources: Gemengde resources
+modified_on: Gewijzigd op
+name: Naam
+name_key: Naamsleutel
+never_expire: Verloopt nooit
+new: Nieuw
+new_password: Nieuw wachtwoord
+no_change_since: Ongewijzigd sinds
+a_few_seconds_ago: een paar seconden geleden
+in_a_few_seconds: over een paar seconden
+no_dashboard_message: Er is geen dashboard beschikbaar om te laden.
+no_dashboard_title: Geen dashboards beschikbaar
+no_data: Geen gegevens
+no_labels: Geen labels
+no_login_message: Geen bericht ingesteld voor aanmelding
+node: Knooppunt
+node_configuration: Knooppuntconfiguratie
+node_details: Knooppuntdetails
+node_endpoints: Knooppunteindpunten
+node_id: Knooppunt-ID
+node_state_updater: Statusbijwerker van knooppunt
+nodes: Knooppunten
+none: Geen
+notifications: Meldingen
+number_of_axis: Aantal assen
+occurrences: Voorkomens
+'off': 'OFF'
+off_text: OFF-tekst
+offset_0h0m0s: Offset (0h0m0s)
+offset_y_%: Offset Y (%)
+'on': 'ON'
+on_button: ON-knop
+on_receive: Bij ontvangst
+on_send: Bij verzenden
+on_text: ON-tekst
+operations: Bewerkingen
+operator: Operator
+options: Opties
+opts:
+  backup_provider:
+    desc_disk: Gegevens naar schijf back-uppen
+    label_disk: Schijf
+  button_type:
+    label_danger: Gevaar (rood)
+    label_primary: Primair (blauw)
+    label_secondary: Secundair (blauw)
+    label_warning: Waarschuwing (geel)
+  chart_group_type:
+    desc_group_chart: Eén as met meerdere resources
+    desc_mixed_chart: Meerdere assen met meerdere resources
+    desc_pie_chart: Enkel cirkeldiagram
+    label_group_chart: Groepsgrafiek
+    label_mixed_chart: Gemengde grafiek
+    label_pie_chart: Cirkeldiagram
+  chart_interpolation:
+    label_basis: Basis
+    label_cardinal: Cardinal
+    label_catmull_rom: CatmullRom
+    label_linear: Linear
+    label_monotone_x: MonotoneX
+    label_monotone_y: MonotoneY
+    label_natural: Natural
+    label_step: Step
+    label_step_after: StepAfter
+    label_step_before: StepBefore
+  chart_type:
+    desc_area_chart: Vlakdiagram
+    desc_bar_chart: Staafdiagram
+    desc_line_chart: Lijndiagram
+    desc_pie_chart: Pie Chart
+    desc_scatter_chart: Spreidingsdiagram
+    label_area_chart: Vlakdiagram
+    label_bar_chart: Staafdiagram
+    label_line_chart: Lijndiagram
+    label_pie_chart: Cirkeldiagram
+    label_scatter_chart: Spreidingsdiagram
+  code_editor_language:
+    label_html: HTML
+    label_javascript: Javascript
+    label_json: JSON
+    label_plaintext: Platte tekst
+    label_xml: XML
+    label_yaml: YAML
+  control_type:
+    label_mixed_control: Gemengde besturing
+    label_switch_button: Drukschakelaar
+    label_switch_toggle: Schakelaar
+  control_type_mixed:
+    label_button_push: Drukknop
+    label_input: Invoer
+    label_options_select: Selectieopties
+    label_options_tab: Tabopties
+    label_slider: Schuifregelaar
+    label_switch_button: Drukschakelaar
+    label_switch_toggle: Toggle Switch
+  dampening:
+    desc_active_duration: Actieve duur van de taak
+    desc_consecutive: Aantal opeenvolgende voorkomens
+    desc_evaluation: Aantal voorkomens in N evaluaties
+    desc_none: Demping uitschakelen
+    label_active_duration: Actieve duur
+    label_consecutive: Opeenvolgend
+    label_evaluation: Evaluatie
+    label_none: Geen
+  data_unit:
+    label_bytes: Bytes
+    label_eib: Exbibytes (EiB)
+    label_gib: Gibibytes (GiB)
+    label_kib: Kibibytes (KiB)
+    label_mib: Mebibytes (MiB)
+    label_pib: Pebibytes (PiB)
+    label_tib: Tebibytes (TiB)
+  event_type:
+    label_created: Gemaakt
+    label_deleted: Verwijderd
+    label_requested: Aangevraagd
+    label_updated: Bijgewerkt
+  gw_msg_logger:
+    desc_file_logger: Berichten worden in een bestand gelogd
+    desc_none: Berichten worden niet gelogd
+    label_file_logger: Bestandslogboek
+    label_none: Geen
+  gw_protocol:
+    desc_ethernet: Ethernet-protocol
+    desc_http: HTTP-protocol
+    desc_mqtt: MQTT-protocol
+    desc_serial: Serieel protocol
+    label_ethernet: Ethernet
+    label_http: HTTP
+    label_mqtt: MQTT
+    label_serial: Serieel
+  gw_provider:
+    desc_esphome: esphome.io
+    desc_generic: Algemene aanbieder
+    desc_mysensors_v2: MySensors.org versie 2.x
+    desc_philips_hue: developers.meethue.com
+    desc_system_monitoring: Registreert systeembronnen en rapporteert
+    desc_tasmota: tasmota.github.io
+    label_esphome: ESPHome
+    label_generic: Algemeen
+    label_mysensors_v2: MySensors V2
+    label_philips_hue: PhilipsHue
+    label_system_monitoring: Systeembewaking
+    label_tasmota: Tasmota
+  handler_type:
+    desc_backup: Een back-up van de server maken
+    desc_email: Verzendt e-mail
+    desc_noop: Handler zonder actie
+    desc_resource: Interne resourcegerelateerde acties
+    desc_telegram: Verzendt tekst naar Telegram
+    desc_webhook: Roept een webhook-URL aan
+    label_backup: Back-up
+    label_email: E-mail
+    label_noop: Noop
+    label_resource: Resource
+    label_telegram: Telegram
+    label_webhook: Webhook
+  http_method:
+    label_delete: DELETE
+    label_get: GET
+    label_post: POST
+    label_put: PUT
+  image_load_type:
+    desc_custom_mapping: Toegewezen afbeelding tonen op basis van de veldwaarde
+    desc_image: Base64-gecodeerde afbeelding uit de veldwaarde
+    label_custom_mapping: Aangepaste toewijzing
+    label_image: Ruwe afbeelding
+  image_rotation:
+    desc_rotate_180: 180° draaien
+    desc_rotate_left_90: 90° naar links draaien
+    desc_rotate_none: geen rotatie
+    desc_rotate_right_90: 90° naar rechts draaien
+    label_rotate_180: 180° draaien
+    label_rotate_left_90: 90° links
+    label_rotate_none: Geen
+    label_rotate_right_90: 90° rechts
+  image_source:
+    desc_disk: Afbeelding van een lokaal schijfpad
+    desc_field: Afbeeldingsgegevens uit een veldresource
+    desc_url: Afbeelding van een URL
+    label_disk: Schijf
+    label_field: Veld
+    label_url: URL
+  interval:
+    label_day_01: 1 dag
+    label_hour_01: 1 uur
+    label_hour_03: 3 uur
+    label_hour_06: 6 uur
+    label_minute_01: 1 minuut
+    label_minute_02: 2 minuten
+    label_minute_03: 3 minuten
+    label_minute_05: 5 minuten
+    label_minute_10: 10 minuten
+    label_minute_15: 15 minuten
+    label_minute_30: 30 minuten
+    label_never: Nooit
+    label_second_01: 1 seconde
+    label_second_05: 5 seconden
+    label_second_10: 10 seconden
+    label_second_15: 15 seconden
+    label_second_30: 30 seconden
+    label_second_45: 45 seconden
+  legend_orientation:
+    desc_horizontal: Horizontaal plaatsen
+    desc_vertical: Verticaal plaatsen
+    label_horizontal: Horizontaal
+    label_vertical: Verticaal
+  legend_position:
+    desc_bottom_center: Onder in het midden
+    desc_bottom_left: Onder links
+    desc_right: Rechterkant
+    desc_top_left: Boven links
+    label_bottom_center: Onder midden
+    label_bottom_left: Onder links
+    label_right: Rechts
+    label_top_left: Boven links
+  light_type:
+    desc_cw_ww: Koud wit en warm wit
+    desc_rgb: RGB-licht
+    desc_rgb_cw: RGB met koud wit
+    desc_rgb_cw_ww: RGB met koud wit en warm wit
+    desc_single: "Enkel, koud wit of warm wit"
+    label_cw_ww: CW WW
+    label_rgb: RGB
+    label_rgb_cw: RGB CW
+    label_rgb_cw_ww: RGB CW WW
+    label_single: Enkel
+  metric_duration:
+    label_day_002: Laatste 2 dagen
+    label_day_007: Laatste 7 dagen
+    label_day_030: Laatste 30 dagen
+    label_day_060: Laatste 60 dagen
+    label_day_090: Laatste 90 dagen
+    label_day_180: Laatste 180 dagen
+    label_day_365: Laatste 365 dagen
+    label_hour_01: Laatste 1 uur
+    label_hour_02: Laatste 2 uur
+    label_hour_03: Laatste 3 uur
+    label_hour_06: Laatste 6 uur
+    label_hour_12: Laatste 12 uur
+    label_hour_24: Laatste 24 uur
+    label_minute_30: Laatste 30 minuten
+  metric_function:
+    label_count: Aantal
+    label_maximum: Maximum
+    label_mean: Gemiddelde
+    label_median: Mediaan
+    label_minimum: Minimum
+    label_percentile_50: 50e percentiel
+    label_percentile_75: 75e percentiel
+    label_percentile_95: 95e percentiel
+    label_percentile_99: 99e percentiel
+    label_sum: Som
+  metric_type:
+    label_binary: Binair
+    label_counter: Teller
+    label_gauge: Meter
+    label_gauge_float: Meter (drijvende komma)
+    label_geo: GEO
+    label_none: Geen
+    label_string: Tekenreeks
+  rgb_component:
+    desc_color_picker: Vooraf gedefinieerde kleuren
+    desc_hue_slider: Schuifregelaar voor tint
+    label_color_picker: Snelle kleurkiezer
+    label_hue_slider: Tintregelaar
+  schedule_frequency:
+    desc_daily: Wordt elke dag uitgevoerd
+    desc_monthly: Wordt eenmaal per maand uitgevoerd
+    desc_on_date: Wordt slechts eenmaal uitgevoerd op de opgegeven datum en tijd
+    desc_weekly: Wordt eenmaal per week uitgevoerd
+    label_daily: Dagelijks
+    label_monthly: Maandelijks
+    label_on_date: Op datum
+    label_weekly: Wekelijks
+  schedule_type:
+    desc_cron: Cron-expressie
+    desc_repeat: Herhaalt met een opgegeven interval
+    desc_simple: "Dagelijkse, wekelijkse of maandelijkse planning"
+    desc_sunrise: Op basis van de zonsopkomst
+    desc_sunset: Op basis van de zonsondergang
+    label_cron: Cron
+    label_repeat: Herhalen
+    label_simple: Eenvoudig
+    label_sunrise: Zonsopkomst
+    label_sunset: Zonsondergang
+  theme_color:
+    label_blue: Blauw
+    label_cyan: Cyaan
+    label_gold: Goud
+    label_green: Groen
+    label_multiple_ordered: Meerdere geordend
+    label_multiple_unordered: Meerdere ongeordend
+    label_orange: Oranje
+    label_purple: Paars
+  trait_type:
+    label_app_selector: Appkiezer
+    label_arm_disarm: In-/uitschakelen
+    label_brightness: Helderheid
+    label_camera_stream: Camerastream
+    label_channel: Kanaal
+    label_color_setting: Kleurinstelling
+    label_cook: Koken
+    label_dispense: Uitgeven
+    label_dock: Aanmeren
+    label_energy_storage: Energieopslag
+    label_fan_speed: Ventilatorsnelheid
+    label_fill: Vullen
+    label_humidity_setting: Vochtigheidsinstelling
+    label_input_selector: Invoerkiezer
+    label_light_effects: Lichteffecten
+    label_locator: Zoeker
+    label_lock_unlock: Vergrendelen/ontgrendelen
+    label_media_state: Mediastatus
+    label_modes: Modi
+    label_network_control: Netwerkbesturing
+    label_object_detection: Objectdetectie
+    label_on_off: Aan/uit
+    label_open_close: Openen/sluiten
+    label_reboot: Herstarten
+    label_rotation: Rotatie
+    label_run_cycle: Uitvoeringscyclus
+    label_scene: Scène
+    label_sensor_state: Sensorstatus
+    label_software_update: Software-update
+    label_start_stop: Start/stop
+    label_status_report: Statusrapport
+    label_temperature_control: Temperatuurregeling
+    label_temperature_setting: Temperatuurinstelling
+    label_timer: Timer
+    label_toggles: Schakelaars
+    label_transport_control: Afspeelbesturing
+    label_volume: Volume
+  utilization_chart:
+    label_circle_050: Halve cirkel
+    label_circle_075: 3/4 cirkel
+    label_circle_100: Volledige cirkel
+    label_spark_area: Spark-vlak
+    label_spark_bar: Spark-staaf
+    label_spark_line: Spark-lijn
+    label_table: Tabel
+  va_provider:
+    desc_alexa: Amazon Alexa
+    desc_google_assistant: Google Assistant
+    label_alexa: Alexa
+    label_google_assistant: Google Assistant
+  vd_type:
+    label_air_conditioner: Airconditioner
+    label_air_cooler: Luchtkoeler
+    label_air_freshener: Luchtverfrisser
+    label_air_purifier: Luchtreiniger
+    label_audio_video_receiver: Audio-videoreceiver
+    label_awning: Zonneluifel
+    label_bathtub: Badkuip
+    label_bed: Bed
+    label_blender: Blender
+    label_blinds: Jaloezieën
+    label_boiler: Ketel
+    label_camera: Camera
+    label_carbon_monoxide_detector: Koolmonoxidemelder
+    label_charger: Oplader
+    label_closet: Kast
+    label_coffee_maker: Koffiezetapparaat
+    label_cooktop: Kookplaat
+    label_curtain: Gordijn
+    label_dehumidifier: Ontvochtiger
+    label_dehydrator: Droogapparaat
+    label_dishwasher: Vaatwasser
+    label_door: Deur
+    label_door_bell: Deurbel
+    label_drawer: Lade
+    label_dryer: Droger
+    label_fan: Ventilator
+    label_faucet: Kraan
+    label_fireplace: Open haard
+    label_freezer: Vriezer
+    label_fryer: Frituurpan
+    label_garage_door: Garagedeur
+    label_gate: Poort
+    label_grill: Grill
+    label_heater: Verwarming
+    label_hood: Afzuigkap
+    label_humidifier: Luchtbevochtiger
+    label_kettle: Waterkoker
+    label_light: Licht
+    label_lock: Slot
+    label_media_remote: Media-afstandsbediening
+    label_microwave: Magnetron
+    label_mop: Dweil
+    label_mower: Grasmaaier
+    label_multicooker: Multicooker
+    label_network: Netwerk
+    label_outlet: Stopcontact
+    label_oven: Oven
+    label_pergola: Pergola
+    label_pet_feeder: Voederautomaat
+    label_pressure_cooker: Snelkookpan
+    label_radiator: Radiator
+    label_refrigerator: Koelkast
+    label_router: Router
+    label_scene: Scène
+    label_security_system: Beveiligingssysteem
+    label_sensor: Sensor
+    label_set_top_box: Decoder
+    label_shower: Douche
+    label_shutter: Rolluik
+    label_smoke_detector: Rookmelder
+    label_soundbar: Soundbar
+    label_sous_vide: Sous-vide
+    label_speaker: Luidspreker
+    label_sprinkler: Sprinkler
+    label_stand_mixer: Keukenmachine
+    label_streaming_box: Streamingbox
+    label_streaming_soundbar: Streaming-soundbar
+    label_streaming_stick: Streamingstick
+    label_switch: Schakelaar
+    label_tank: Tank
+    label_television: Televisie
+    label_thermostat: Thermostaat
+    label_vacuum: Stofzuiger
+    label_valve: Klep
+    label_washer: Wasmachine
+    label_water_heater: Boiler
+    label_water_purifier: Waterzuiveraar
+    label_water_softener: Waterontharder
+    label_weather_station: Weerstation
+    label_window: Raam
+    label_yogurt_maker: Yoghurtmaker
+  week_day:
+    label_friday: Vrijdag
+    label_monday: Maandag
+    label_saturday: Zaterdag
+    label_sunday: Zondag
+    label_thursday: Donderdag
+    label_tuesday: Dinsdag
+    label_wednesday: Woensdag
+  widget_type:
+    desc_chart_panel: Gegevens in grafieken weergeven
+    desc_control_panel: Besturingsacties op resources uitvoeren
+    desc_empty_panel: Leeg paneel
+    desc_image_panel: Afbeelding uit verschillende bronnen weergeven
+    desc_light_panel: Bestuurt een licht
+    desc_utilization_panel: Benuttingsstatus weergeven
+    label_chart_panel: Grafiekpaneel
+    label_control_panel: Bedieningspaneel
+    label_empty_panel: Leeg paneel
+    label_image_panel: Afbeeldingspaneel
+    label_light_panel: Lichtpaneel
+    label_utilization_panel: Benuttingspaneel
+others: Overige
+padding_bottom_px: Opvulling onder (px)
+padding_left_px: Opvulling links (px)
+padding_right_px: Opvulling rechts (px)
+padding_top_px: Opvulling boven (px)
+panel_title: Paneltitel
+parameters_to_handler: Parameters naar Handler
+parse_mode: Parseermodus
+password: Wachtwoord
+path: Pad
+payload: Payload
+send: Verzenden
+payload_off: Payload OFF
+payload_on: Payload ON
+payloads: Payloads
+per_cpu_disabled: Per CPU uitgeschakeld
+port: Poort
+port_name: Poortnaam
+post_run: Na uitvoering
+power: Vermogen
+pre_delay: Voorvertraging
+pre_run: Voor uitvoering
+prefix: Voorvoegsel
+previous_value: Vorige waarde
+process: Proces
+processes: Processen
+profile: Profiel
+protocol: Protocol
+provider: Aanbieder
+provider_type: Aanbiedertype
+publish: Publiceren
+qos: QoS
+query_parameters: Queryparameters
+queue_failed_messages: Mislukte berichten in de wachtrij plaatsen
+quick_id: Snelle ID
+re_enable: Opnieuw inschakelen
+re_enable_duration: Duur van opnieuw inschakelen
+react_version: React-versie
+read_only: Alleen-lezen
+reboot: Herstarten
+reconnect_delay: Herverbindvertraging
+refresh_interval: Vernieuwingsinterval
+refresh_node_info: Knooppuntinfo vernieuwen
+reload: Opnieuw laden
+repeat_count: Aantal herhalingen
+request_heartbeat: Heartbeat aanvragen
+reset: Resetten
+resetting: Bezig met resetten...
+resource: Resource
+resource_by_labels: Resource op labels
+resource_by_quick_id: Resource op snelle ID
+resource_configuration: Resourceconfiguratie
+resource_filters: Resourcefilters
+resource_name: Resourcenaam
+resource_type: Resourcetype
+resources: Resources
+response_code: Antwoordcode
+restore: Herstellen
+retention_count: Retentieaantal
+retry_count: Aantal nieuwe pogingen
+rgb: RGB
+rgb_component: RGB-component
+rotation: Rotatie
+round_decimal: Decimalen afronden
+rule: Regel
+run_a_backup: Een back-up uitvoeren
+run_backup: Back-up uitvoeren
+s_no: '#'
+saturation: Verzadiging
+save: Opslaan
+schedule: Planning
+schedule_details: Planningsdetails
+schedule_type: Planningstype
+schedules: Planningen
+script: Script
+select_an_option: Selecteer een optie
+server: Server
+service_account_not_generated: Token van serviceaccount niet gegenereerd
+service_account_copy_title: Token van serviceaccount kopiëren
+service_account_copy_warning_msg: Dit token wordt slechts één keer getoond. Het wordt niet opgeslagen en kan niet opnieuw worden opgehaald. Sla het nu op.
+service_account_barcode_help: Scan deze code om u aan te melden met het token.
+show_barcode: "Barcode tonen"
+hide_barcode: "Barcode verbergen"
+regenerate_token: "Token opnieuw genereren"
+service_account_details: Details van serviceaccount
+service_accounts: Serviceaccounts
+policies: Beleid
+policy_details: Beleidsdetails
+settings: Instellingen
+show_grid_x: X-raster tonen
+show_grid_y: Y-raster tonen
+show_title: Titel tonen
+since: Sinds
+size: Grootte
+sleeping_queue: Slaapwachtrij
+sort_order_priority: Sorteerprioriteit
+source: Bron
+source_code: Broncode
+source_details: Brondetails
+source_field: Bronveld
+source_id: Bron-ID
+sources: Bronnen
+spec: Specificatie
+stack_charts: Grafieken stapelen
+state: Toestand
+status: Status
+status_at: Status om
+status_configuration: Statusconfiguratie
+step: Stap
+storage_export_type: Exporttype van opslag
+stream_message_ack: Streamberichtbevestiging
+string: Tekenreeks
+stroke_width_px: Lijndikte (px)
+sub_type: Subtype
+subject: Onderwerp
+subscribe: Abonneren
+swap_disabled: Swap uitgeschakeld
+sync_interval: Synchronisatie-interval
+system: Systeem
+system_message: Systeembericht
+table_configuration: Tabelconfiguratie
+table_view: Tabelweergave
+target_directory: Doelmap
+target_location: Doellocatie
+task: Taak
+task_details: Taakdetails
+tasks: Taken
+telegram: Telegram
+temperature: Temperatuur
+text: Tekst
+the_open_source_controller: The Open Source Controller
+theme: Thema
+theme_color: Themakleur
+theme_dark: Donker
+theme_light: Licht
+theme_system: Systeem
+thickness: Dikte
+threshold_mode: Drempelmodus
+thresholds: Drempels
+thresholds_color: Drempelkleur
+time_hh_mm_ss: "Tijd (uu:mm:ss)"
+timeout: Time-out
+timestamp: Tijdstempel
+timestamp_key: Tijdstempelsleutel
+title: Titel
+to: Aan
+to_emails: Aan-e-mails
+token: Token
+topology: Topologie
+topic: Onderwerp
+trait: Eigenschap
+traits: Eigenschappen
+transmit_pre_delay: Voorvertraging van verzending
+trigger_on_event: Activeren bij gebeurtenis
+'true': 'True'
+type: Type
+unit: Eenheid
+up: Omhoog
+update: Bijwerken
+update_body: Inhoud bijwerken
+update_data: Gegevens bijwerken
+update_endpoint: Eindpunt bijwerken
+update_firmware: Firmware bijwerken
+update_node: Knooppunt bijwerken
+update_post_run: Na uitvoering bijwerken
+update_pre_run: Voor uitvoering bijwerken
+update_query_parameters: Queryparameters bijwerken
+update_resource: Resource bijwerken
+update_script: Script bijwerken
+update_trait: Eigenschap bijwerken
+update_value: Waarde bijwerken
+update_y_axis: Y-as bijwerken
+upload: Uploaden
+upload_firmware: Firmware uploaden
+url: URL
+use_global: Globaal gebruiken
+use_global_encryption_key: Algemene versleutelingsleutel gebruiken
+use_global_password: Algemeen wachtwoord gebruiken
+use_global_style: Algemene stijl gebruiken
+user_id: Gebruikers-ID
+username: Gebruikersnaam
+validate_time_everyday: Tijd dagelijks valideren
+validity: Geldigheid
+value: Waarde
+value_formatter: Waardeopmaak
+value_key: Waardesleutel
+variable: Variabele
+variable_name: Variabelenaam
+variables: Variabelen
+version: Versie
+virtual_assistant: Virtuele assistent
+virtual_assistant_details: Details van virtuele assistent
+virtual_assistants: Virtuele assistenten
+virtual_device_details: Details van virtueel apparaat
+virtual_devices: Virtuele apparaten
+web_console: Webconsole
+webhook: Webhook
+websocket_disconnected: Websocket verbroken
+welcome_to_mycontroller: Welkom bij MyController
+width_px: Breedte (px)
+y_axis: Y-as
+y_axis_configuration: Configuratie van de Y-as
+yaml: YAML
+yaml_view: YAML-weergave
+statement: Instructie
+statements: Instructies
+user_details: Gebruikersdetails
+users: Gebruikers
+layout: Indeling
+layout_tree: Boom
+layout_force: Kracht
+refresh: Vernieuwen
+include_child_nodes: Onderliggende knooppunten opnemen
+child_nodes: Onderliggende knooppunten

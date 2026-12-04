@@ -1,0 +1,1037 @@
+---
+about: О программе
+actions: Действия
+active_duration: Длительность активности
+add: Добавить
+add_a_field: Добавить поле
+add_a_firmware: Добавить прошивку
+add_a_forward_payload: Добавить пересылку payload
+add_a_gateway: Добавить шлюз
+add_a_handler: Добавить обработчик
+add_a_node: Добавить узел
+add_a_schedule: Добавить расписание
+add_a_policy: Добавить политику
+add_a_service_account: Добавить служебную учётную запись
+add_a_source: Добавить источник
+add_a_task: Добавить задачу
+add_a_user: Добавить пользователя
+add_a_virtual_assistant: Добавить виртуального помощника
+add_a_virtual_device: Добавить виртуальное устройство
+add_an_item: Добавить элемент
+add_widget: Добавить виджет
+address: Адрес
+agent_user_id: ID пользователя агента
+alerts_empty_message: В настоящее время нет оповещений.
+alerts_empty_title: Оповещения не найдены
+alive_check_interval: Интервал проверки активности
+all_rights_reserved: Все права защищены
+allow_overwrite: Разрешить перезапись
+apache_license_2: Apache License 2.0
+api: API
+ask_confirmation: Запрашивать подтверждение
+assigned_firmware: Назначенная прошивка
+assigned_nodes: Назначенные узлы
+auto_disable: Автоотключение
+auto_update: Автообновление
+axis: Ось
+backup: Резервная копия
+backup_and_restore: Резервное копирование и восстановление
+backup_locations: Расположения резервных копий
+battery: Батарея
+baud_rate: Скорость передачи
+body: Содержимое
+bridge: Мост
+brightness: Яркость
+broker: Брокер
+browse: Обзор
+build_date: Дата сборки
+button: Кнопка
+button_text: Текст кнопки
+cancel: Отмена
+chart_configuration: Настройка диаграммы
+chart_type: Тип диаграммы
+chat_ids: ID чатов
+clear: Очистить
+clear_all: Очистить всё
+color: Цвет
+color_temperature: Цветовая температура
+column_display: Отображение столбцов
+conditions: Условия
+configuration: Конфигурация
+configure_via: Настроить через
+confirm_password: Подтвердите пароль
+confirmation_message: Сообщение подтверждения
+connection_timeout: Тайм-аут соединения
+control_configuration: Настройка управления
+control_type: Тип управления
+copied: Скопировано
+copy: Копировать
+corner_smoothing: Сглаживание углов
+cpu: CPU
+cpu_disabled: CPU отключён
+create_new: Создать новый
+created_on: Создано
+cron_expression: Выражение cron
+current_password: Текущий пароль
+cursor_tooltip: Подсказка курсора
+custom_data: Пользовательские данные
+custom_mapping: Пользовательское сопоставление
+custom_variables: Пользовательские переменные
+dampening: Демпфирование
+dashboard: Дашборд
+data: Данные
+data_repository: Хранилище данных
+data_repository_add_an_entry: "Хранилище данных: добавить запись"
+data_repository_modify_an_entry: "Хранилище данных: изменить запись"
+data_retrieved_from_server: Данные получены с сервера
+data_type: Тип данных
+date_yyyy_mm_dd: Дата (гггг-мм-дд)
+day_of_month: День месяца
+day_of_week: Дни недели
+delete: Удалить
+description: Описание
+destination_field: Целевое поле
+detailed_filter: Подробный фильтр
+details: Сведения
+device_filter: Фильтр устройств
+device_type: Тип устройства
+dialog:
+  clear_sleeping_queue_heading: Очистить очередь?
+  clear_sleeping_queue_msg: Все сообщения в очереди сна будут отброшены
+  delete_resource_msg: Вы действительно хотите удалить выбранные элементы?
+  delete_title_backup: Удалить файлы резервных копий?
+  delete_title_dashboard: Удалить дашборд?
+  delete_title_data_repository: Удалить хранилища данных?
+  delete_title_field: Удалить поля?
+  delete_title_firmware: Удалить прошивку?
+  delete_title_forward_payload: Удалить пересылки payload?
+  delete_title_gateway: Удалить шлюзы?
+  delete_title_handler: Удалить обработчики?
+  delete_title_node: Удалить узлы?
+  delete_title_schedule: Удалить расписания?
+  delete_title_service_account: Удалить служебную учётную запись?
+  regenerate_token_heading: "Создать токен служебной учётной записи заново?"
+  regenerate_token_msg: "Текущий токен будет уничтожен. Всё, что его использует, перестанет работать. Новый токен показывается один раз."
+  delete_title_user: Удалить пользователя?
+  delete_title_policy: Удалить политику?
+  delete_title_source: Удалить источники?
+  delete_title_task: Удалить задачи?
+  delete_title_virtual_assistant: Удалить виртуального помощника?
+  delete_title_virtual_device: Удалить виртуальное устройство?
+  node_reset_heading: Сбросить узел?
+  node_reset_msg: "Вы действительно хотите сбросить выбранные узлы?<br/>После этой операции:<3><0>Конфигурация будет восстановлена до заводских настроек.</0><1>Вы можете потерять доступ к выбранным узлам из MyController!</1></3>"
+  reboot_nodes_heading: Перезагрузить узел?
+  reboot_nodes_msg: Вы действительно хотите перезагрузить выбранные узлы?
+  reset_msg_jwt_secret: "Вы действительно хотите сбросить секрет JWT? После этой операции все существующие сеансы на этом сервере станут недействительными, и вы будете выведены из системы!"
+  reset_title_jwt_secret: Сбросить секрет JWT
+  restore_heading: Подтвердить восстановление?
+  restore_msg: "Вы действительно хотите восстановить данные из выбранного файла резервной копии?<br/>После этой операции:<3><0>Данные сервера будут восстановлены до <1>{{fileName}}</1></0><1>Эту операцию нельзя отменить</1><2>Всегда создавайте резервную копию перед восстановлением</2><3>Возможно, сервер потребуется запустить вручную</3></3>"
+disable: Отключить
+disable_scrollbar: Отключить полосу прокрутки
+disabled: Отключено
+disabled_all: Все отключено
+discover_nodes: Обнаружить узлы
+disk: Диск
+disks: Диски
+display_name: Отображаемое имя
+display_percentage: Показывать процент
+display_text: Отображаемый текст
+display_value: Показывать значение
+do_update: Обновить
+documentation: Документация
+down: Вниз
+download: Скачать
+drop_down_position: Положение раскрывающегося списка
+duration: Длительность
+edit: Изменить
+edit_dashboard_settings: Изменить настройки дашборда
+share_with: "Поделиться с"
+share_with_help: "Введите имя пользователя. Без списка. Запись позволяет изменить панель. Без флажка можно только смотреть."
+share_with_invalid: "Введите каждое имя пользователя один раз, без пробелов. Не указывайте своё."
+share_write: "Запись"
+edit_widget_settings: Изменить настройки виджета
+email: Эл. почта
+edit_statement: Изменить инструкцию
+effect: Эффект
+enable: Включить
+enabled: Включено
+encryption_key: Ключ шифрования
+endpoint: Конечная точка
+endpoints: Конечные точки
+entities: Сущности
+error:
+  console:
+    invalid_login_credentials: Неверные учётные данные.
+    login_msg_loading_failed: Ошибка при получении сообщения входа
+evaluation: Оценка
+evaluations: Оценки
+event_filters: Фильтры событий
+events: События
+executed_count: Число выполнений
+execution_interval: Интервал выполнения
+execution_interval_0h0m0s: Интервал выполнения (0h0m0s)
+execution_mode: Режим выполнения
+experimental: Экспериментально
+expires_on: Истекает
+export_type: Тип экспорта
+'false': 'False'
+favorite: Избранное
+fetch_info: Получить сведения
+fetching: Получение
+field: Поле
+field_details: Сведения о поле
+field_id: ID поля
+fields: Поля
+file_details: Сведения о файле
+file_uploaded_successfully: Файл успешно загружен
+filename: Имя файла
+filename_placeholder: Перетащите файл сюда или выберите для загрузки
+fill_opacity_%: Непрозрачность заливки (%)
+filter: Фильтр
+filter_type: Тип фильтра
+filters: Фильтры
+firmware_details: Сведения о прошивке
+firmware_file: Файл прошивки
+firmware_update: Обновление прошивки
+firmwares: Прошивки
+flush_interval: Интервал сброса
+forgot_username_or_password: Забыли имя пользователя или пароль?
+form_generic_error_message: "Проверьте ошибки и/или обязательные поля (*)"
+form_view: Вид формы
+forum: Форум
+forward_payload: Пересылка payload
+forward_payload_details: Сведения о пересылке payload
+frequency: Частота
+from: От
+from_email: Эл. почта отправителя
+full_name: Полное имя
+function: Функция
+gateway: Шлюз
+gateway_details: Сведения о шлюзе
+gateway_id: ID шлюза
+gateways: Шлюзы
+all_gateways: Все шлюзы
+all_nodes: Все узлы
+show_sources: Показать источники
+show_fields: Показать поля
+select_gateway: Шлюз
+no_topology_nodes: Нет узлов для отображения
+no_topology_nodes_for_gateway: Узлы для этого шлюза не найдены
+geo_location: GEO-местоположение
+git_commit: Коммит Git
+global_configuration: Глобальная конфигурация
+golang_version: Версия GoLang
+handler: Обработчик
+handler_details: Сведения об обработчике
+handler_parameters: Параметры обработчика
+handler_type: Тип обработчика
+handlers: Обработчики
+header_name: Имя заголовка
+headers: Заголовки
+heartbeat_request: Запрос heartbeat
+height_px: Высота (px)
+helper_text:
+  invalid_address_esphome: "Недопустимый адрес, пример: node1.local:6053"
+  invalid_api: Недопустимый API
+  invalid_backup_retention_count: "Недопустимое число хранимых копий, 0 — без ограничения"
+  invalid_baud_rate: Недопустимая скорость передачи
+  invalid_broker_url: Недопустимый URL брокера
+  invalid_current_password: Введите текущий пароль
+  invalid_data: Недопустимые данные
+  invalid_date: Недопустимая дата
+  invalid_day_of_month: Недопустимый день месяца
+  invalid_directory: Недопустимый каталог
+  invalid_duration: Недопустимая длительность
+  invalid_email: Недопустимый адрес эл. почты
+  invalid_execution_interval_empty: Интервал выполнения не должен быть пустым
+  invalid_field_id: "Недопустимый ID поля. Символы, min=1, max=100"
+  invalid_filters: Недопустимые фильтры
+  invalid_height: Недопустимая высота
+  invalid_host: Недопустимый хост
+  invalid_id: "Недопустимый ID. Символы, min=4, max=100, пробелы запрещены"
+  invalid_interval: Недопустимый интервал
+  invalid_key: "Недопустимый ключ. Символы, min=1 и max=100"
+  invalid_key_path: Путь к ключу не может быть пустым
+  invalid_latitude: Недопустимая широта
+  invalid_limit: Недопустимый лимит
+  invalid_location: Недопустимое расположение
+  invalid_longitude: Недопустимая долгота
+  invalid_maximum_backup: "Недопустимое максимальное число копий. Целое, min=0"
+  invalid_name: "Недопустимое имя. Символы, min=2, max=100"
+  invalid_node_id: "Недопустимый ID узла. Символы, min=1 и max=100"
+  invalid_offset: Недопустимое смещение
+  invalid_path: Недопустимый путь
+  invalid_payload: Недопустимый payload
+  invalid_port: Недопустимый порт
+  invalid_prefix: Недопустимый префикс
+  invalid_profile_confirm_password: Недопустимое подтверждение пароля
+  invalid_profile_password: "Недопустимый пароль. Символы, min=3, max=100"
+  invalid_profile_username: "Недопустимое имя пользователя. Символы, min=3, max=100, пробелы запрещены"
+  invalid_repeat_count: Недопустимое число повторов
+  invalid_response_code: "Введите допустимый код ответа, 0 чтобы игнорировать"
+  invalid_retry_count: "Недопустимое число повторов. Целое, min=0"
+  invalid_script_empty: Скрипт не должен быть пустым
+  invalid_server_url: Недопустимый URL сервера
+  invalid_source_id: "Недопустимый ID источника. Символы, min=1 и max=100"
+  invalid_text: "Недопустимый текст. Символы, min=1 и max=100"
+  invalid_time: Недопустимое время
+  invalid_title: Недопустимый заголовок
+  invalid_token: Недопустимый токен
+  invalid_topic: Недопустимый топик
+  invalid_type: Недопустимый тип
+  invalid_url: Недопустимый URL
+  invalid_username: Недопустимое имя пользователя
+  invalid_password: Недопустимый пароль
+  password_leave_empty: "Оставьте пустым, чтобы сохранить текущий пароль"
+  service_account_user: "Оставьте пустым, чтобы создать для себя. Выберите пользователя, чтобы создать учётную запись для него."
+  invalid_value: Недопустимое значение
+  invalid_width: Недопустимая ширина
+hide_border: Скрыть рамку
+hide_header: Скрыть заголовок
+hide_status_column: Скрыть столбец статуса
+hide_value_column: Скрыть столбец значения
+host: Хост
+host_id: ID хоста
+host_ids: ID хостов
+html: HTML
+hue: Оттенок
+icon_or_image_location: Расположение значка или изображения
+id: ID
+ignore_duplicate: Игнорировать дубликаты
+image_source: Источник изображения
+image_type: Тип изображения
+in_progress: Выполняется
+inactive_duration: Длительность простоя
+include_configuration: Включить конфигурацию
+include_global_configuration: Включить глобальную конфигурацию
+include_insecure_share: Включить незащищённый доступ
+include_secure_share: Включить защищённый доступ
+insecure: Незащищённый
+internal_message_ack: Подтверждение внутреннего сообщения
+interpolation: Интерполяция
+interval: Интервал
+interval_0h0m0s: Интервал (0h0m0s)
+invalid_file: Недопустимый файл
+is_sleep_node: Спящий узел
+is_static: Статический
+javascript: Javascript
+json: JSON
+jwt_secret: JWT Secret
+keep_me_logged_in_30_days: Оставить меня в системе на 30 дней.
+key: Ключ
+key_path: Путь к ключу
+label: Метка
+labels: Метки
+language: Язык
+last_evaluation: Последняя оценка
+last_modified: Последнее изменение
+last_run: Последний запуск
+last_seen: Последняя активность
+last_status: Последний статус
+last_success: Последний успех
+latitude: Широта
+legend_orientation: Ориентация легенды
+legend_position: Положение легенды
+library_version: Версия библиотеки
+light: Свет
+limit: Лимит
+loading: Загрузка
+location: Расположение
+location_name: Название расположения
+locations: Расположения
+log_in: Войти
+log_rotate_interval: Интервал ротации журнала
+login: Вход
+login_page: Страница входа
+login_to_your_account: Войдите в свою учётную запись
+logout: Выйти
+longitude: Долгота
+mapping: Сопоставление
+mark_all_read: Отметить все как прочитанные
+markdown: Markdown
+markdown_v2: Markdown v2
+match_all: Совпадение всех
+max_y_axis: Макс. (ось Y)
+maximum: Максимум
+maximum_age: Максимальный возраст
+maximum_backup: Максимум копий
+maximum_size: Максимальный размер
+maximum_value: Максимальное значение
+memory: Память
+memory_disabled: Память отключена
+message: Сообщение
+message_logger: Журнал сообщений
+method: Метод
+metric_configuration: Настройка метрик
+metric_function: Функция метрики
+metric_interval: Интервал метрики
+metric_type: Тип метрики
+metrics: Метрики
+metrics_database_disabled: "ПРЕДУПРЕЖДЕНИЕ: база метрик отключена"
+min_y_axis: Мин. (ось Y)
+minimum: Минимум
+minimum_value: Минимальное значение
+minimum_width: Минимальная ширина
+mixed_resources: Смешанные ресурсы
+modified_on: Изменено
+name: Имя
+name_key: Ключ имени
+never_expire: Никогда не истекает
+new: Новый
+new_password: Новый пароль
+no_change_since: Без изменений с
+a_few_seconds_ago: несколько секунд назад
+in_a_few_seconds: через несколько секунд
+no_dashboard_message: Нет дашборда для загрузки.
+no_dashboard_title: Нет доступных дашбордов
+no_data: Нет данных
+no_labels: Нет меток
+no_login_message: Сообщение для входа не задано
+node: Узел
+node_configuration: Конфигурация узла
+node_details: Сведения об узле
+node_endpoints: Конечные точки узла
+node_id: ID узла
+node_state_updater: Обновление состояния узла
+nodes: Узлы
+none: Нет
+notifications: Уведомления
+number_of_axis: Число осей
+occurrences: Вхождения
+'off': 'OFF'
+off_text: Текст OFF
+offset_0h0m0s: Смещение (0h0m0s)
+offset_y_%: Смещение Y (%)
+'on': 'ON'
+on_button: Кнопка ON
+on_receive: При получении
+on_send: При отправке
+on_text: Текст ON
+operations: Операции
+operator: Оператор
+options: Параметры
+opts:
+  backup_provider:
+    desc_disk: Сохранить резервную копию на диск
+    label_disk: Диск
+  button_type:
+    label_danger: Опасность (красный)
+    label_primary: Основной (синий)
+    label_secondary: Дополнительный (синий)
+    label_warning: Предупреждение (жёлтый)
+  chart_group_type:
+    desc_group_chart: Одна ось с несколькими ресурсами
+    desc_mixed_chart: Несколько осей с несколькими ресурсами
+    desc_pie_chart: Одна круговая диаграмма
+    label_group_chart: Групповая диаграмма
+    label_mixed_chart: Смешанная диаграмма
+    label_pie_chart: Круговая диаграмма
+  chart_interpolation:
+    label_basis: Basis
+    label_cardinal: Cardinal
+    label_catmull_rom: CatmullRom
+    label_linear: Линейная
+    label_monotone_x: MonotoneX
+    label_monotone_y: MonotoneY
+    label_natural: Натуральная
+    label_step: Шаг
+    label_step_after: Шаг после
+    label_step_before: Шаг до
+  chart_type:
+    desc_area_chart: Диаграмма с областями
+    desc_bar_chart: Столбчатая диаграмма
+    desc_line_chart: Линейная диаграмма
+    desc_pie_chart: Круговая диаграмма
+    desc_scatter_chart: Точечная диаграмма
+    label_area_chart: Диаграмма с областями
+    label_bar_chart: Столбчатая диаграмма
+    label_line_chart: Линейная диаграмма
+    label_pie_chart: Круговая диаграмма
+    label_scatter_chart: Точечная диаграмма
+  code_editor_language:
+    label_html: HTML
+    label_javascript: Javascript
+    label_json: JSON
+    label_plaintext: Простой текст
+    label_xml: XML
+    label_yaml: YAML
+  control_type:
+    label_mixed_control: Смешанное управление
+    label_switch_button: Кнопка-переключатель
+    label_switch_toggle: Переключатель
+  control_type_mixed:
+    label_button_push: Кнопка нажатия
+    label_input: Ввод
+    label_options_select: Выбор вариантов
+    label_options_tab: Варианты вкладок
+    label_slider: Ползунок
+    label_switch_button: Кнопка-переключатель
+    label_switch_toggle: Переключатель
+  dampening:
+    desc_active_duration: Длительность активности задачи
+    desc_consecutive: Число последовательных вхождений
+    desc_evaluation: Число вхождений в N оценках
+    desc_none: Отключить функцию демпфирования
+    label_active_duration: Длительность активности
+    label_consecutive: Последовательные
+    label_evaluation: Оценка
+    label_none: Нет
+  data_unit:
+    label_bytes: Байты
+    label_eib: Эксбибайты (EiB)
+    label_gib: Гибибайты (GiB)
+    label_kib: Кибибайты (KiB)
+    label_mib: Мебибайты (MiB)
+    label_pib: Пебибайты (PiB)
+    label_tib: Тебибайты (TiB)
+  event_type:
+    label_created: Создано
+    label_deleted: Удалено
+    label_requested: Запрошено
+    label_updated: Обновлено
+  gw_msg_logger:
+    desc_file_logger: Сообщения будут записываться в файл
+    desc_none: Сообщения не будут записываться
+    label_file_logger: Файловый журнал
+    label_none: Нет
+  gw_protocol:
+    desc_ethernet: Протокол Ethernet
+    desc_http: Протокол HTTP
+    desc_mqtt: Протокол MQTT
+    desc_serial: Последовательный протокол
+    label_ethernet: Ethernet
+    label_http: HTTP
+    label_mqtt: MQTT
+    label_serial: Последовательный
+  gw_provider:
+    desc_esphome: esphome.io
+    desc_generic: Универсальный поставщик
+    desc_mysensors_v2: MySensors.org версии 2.x
+    desc_philips_hue: developers.meethue.com
+    desc_system_monitoring: Сбор системных ресурсов и отчётов
+    desc_tasmota: tasmota.github.io
+    label_esphome: ESPHome
+    label_generic: Универсальный
+    label_mysensors_v2: MySensors V2
+    label_philips_hue: PhilipsHue
+    label_system_monitoring: Мониторинг системы
+    label_tasmota: Tasmota
+  handler_type:
+    desc_backup: Создать резервную копию сервера
+    desc_email: Отправляет эл. письмо
+    desc_noop: Обработчик без операции
+    desc_resource: Внутренние действия с ресурсами
+    desc_telegram: Отправляет текст в Telegram
+    desc_webhook: Вызывает URL webhook
+    label_backup: Резервная копия
+    label_email: Эл. почта
+    label_noop: Noop
+    label_resource: Ресурс
+    label_telegram: Telegram
+    label_webhook: Webhook
+  http_method:
+    label_delete: DELETE
+    label_get: GET
+    label_post: POST
+    label_put: PUT
+  image_load_type:
+    desc_custom_mapping: Показать сопоставленное изображение из значения поля
+    desc_image: Изображение в кодировке Base64 из значения поля
+    label_custom_mapping: Пользовательское сопоставление
+    label_image: Исходное изображение
+  image_rotation:
+    desc_rotate_180: Повернуть на 180°
+    desc_rotate_left_90: Повернуть влево на 90°
+    desc_rotate_none: Без поворота
+    desc_rotate_right_90: Повернуть вправо на 90°
+    label_rotate_180: Поворот 180°
+    label_rotate_left_90: Поворот влево 90°
+    label_rotate_none: Нет
+    label_rotate_right_90: Поворот вправо 90°
+  image_source:
+    desc_disk: Изображение с локального диска
+    desc_field: Данные изображения из ресурса поля
+    desc_url: Изображение по URL
+    label_disk: Диск
+    label_field: Поле
+    label_url: URL
+  interval:
+    label_day_01: 1 день
+    label_hour_01: 1 час
+    label_hour_03: 3 часа
+    label_hour_06: 6 часов
+    label_minute_01: 1 минута
+    label_minute_02: 2 минуты
+    label_minute_03: 3 минуты
+    label_minute_05: 5 минут
+    label_minute_10: 10 минут
+    label_minute_15: 15 минут
+    label_minute_30: 30 минут
+    label_never: Никогда
+    label_second_01: 1 секунда
+    label_second_05: 5 секунд
+    label_second_10: 10 секунд
+    label_second_15: 15 секунд
+    label_second_30: 30 секунд
+    label_second_45: 45 секунд
+  legend_orientation:
+    desc_horizontal: Размещает горизонтально
+    desc_vertical: Размещает вертикально
+    label_horizontal: Горизонтально
+    label_vertical: Вертикально
+  legend_position:
+    desc_bottom_center: Внизу по центру
+    desc_bottom_left: Внизу слева
+    desc_right: Справа
+    desc_top_left: Вверху слева
+    label_bottom_center: Внизу по центру
+    label_bottom_left: Внизу слева
+    label_right: Справа
+    label_top_left: Вверху слева
+  light_type:
+    desc_cw_ww: Холодный белый и тёплый белый
+    desc_rgb: Свет RGB
+    desc_rgb_cw: RGB с холодным белым
+    desc_rgb_cw_ww: RGB с холодным и тёплым белым
+    desc_single: "Одиночный, холодный белый или тёплый белый"
+    label_cw_ww: CW WW
+    label_rgb: RGB
+    label_rgb_cw: RGB CW
+    label_rgb_cw_ww: RGB CW WW
+    label_single: Одиночный
+  metric_duration:
+    label_day_002: Последние 2 дня
+    label_day_007: Последние 7 дней
+    label_day_030: Последние 30 дней
+    label_day_060: Последние 60 дней
+    label_day_090: Последние 90 дней
+    label_day_180: Последние 180 дней
+    label_day_365: Последние 365 дней
+    label_hour_01: Последний 1 час
+    label_hour_02: Последние 2 часа
+    label_hour_03: Последние 3 часа
+    label_hour_06: Последние 6 часов
+    label_hour_12: Последние 12 часов
+    label_hour_24: Последние 24 часа
+    label_minute_30: Последние 30 минут
+  metric_function:
+    label_count: Количество
+    label_maximum: Максимум
+    label_mean: Среднее
+    label_median: Медиана
+    label_minimum: Минимум
+    label_percentile_50: 50-й процентиль
+    label_percentile_75: 75-й процентиль
+    label_percentile_95: 95-й процентиль
+    label_percentile_99: 99-й процентиль
+    label_sum: Сумма
+  metric_type:
+    label_binary: Двоичный
+    label_counter: Счётчик
+    label_gauge: Измеритель
+    label_gauge_float: Измеритель (с плавающей точкой)
+    label_geo: GEO
+    label_none: Нет
+    label_string: Строка
+  rgb_component:
+    desc_color_picker: Предустановленные цвета
+    desc_hue_slider: Ползунок оттенка
+    label_color_picker: Быстрый выбор цвета
+    label_hue_slider: Ползунок оттенка
+  schedule_frequency:
+    desc_daily: Запускается каждый день
+    desc_monthly: Запускается раз в месяц
+    desc_on_date: Запускается один раз в указанную дату и время
+    desc_weekly: Запускается раз в неделю
+    label_daily: Ежедневно
+    label_monthly: Ежемесячно
+    label_on_date: В дату
+    label_weekly: Еженедельно
+  schedule_type:
+    desc_cron: Выражение cron
+    desc_repeat: Повторяется с заданным интервалом
+    desc_simple: "Ежедневное, еженедельное, ежемесячное расписание"
+    desc_sunrise: На основе времени восхода
+    desc_sunset: На основе времени заката
+    label_cron: Cron
+    label_repeat: Повтор
+    label_simple: Простой
+    label_sunrise: Восход
+    label_sunset: Закат
+  theme_color:
+    label_blue: Синий
+    label_cyan: Голубой
+    label_gold: Золотой
+    label_green: Зелёный
+    label_multiple_ordered: Несколько упорядоченных
+    label_multiple_unordered: Несколько неупорядоченных
+    label_orange: Оранжевый
+    label_purple: Фиолетовый
+  trait_type:
+    label_app_selector: Выбор приложения
+    label_arm_disarm: Постановка / снятие
+    label_brightness: Яркость
+    label_camera_stream: Поток камеры
+    label_channel: Канал
+    label_color_setting: Настройка цвета
+    label_cook: Приготовление
+    label_dispense: Выдача
+    label_dock: Стыковка
+    label_energy_storage: Накопитель энергии
+    label_fan_speed: Скорость вентилятора
+    label_fill: Наполнение
+    label_humidity_setting: Настройка влажности
+    label_input_selector: Выбор входа
+    label_light_effects: Световые эффекты
+    label_locator: Локатор
+    label_lock_unlock: Блокировка / разблокировка
+    label_media_state: Состояние медиа
+    label_modes: Режимы
+    label_network_control: Управление сетью
+    label_object_detection: Обнаружение объектов
+    label_on_off: Вкл / выкл
+    label_open_close: Открыть / закрыть
+    label_reboot: Перезагрузка
+    label_rotation: Поворот
+    label_run_cycle: Цикл работы
+    label_scene: Сцена
+    label_sensor_state: Состояние датчика
+    label_software_update: Обновление ПО
+    label_start_stop: Старт / стоп
+    label_status_report: Отчёт о состоянии
+    label_temperature_control: Регулировка температуры
+    label_temperature_setting: Настройка температуры
+    label_timer: Таймер
+    label_toggles: Переключатели
+    label_transport_control: Управление воспроизведением
+    label_volume: Громкость
+  utilization_chart:
+    label_circle_050: Полукруг
+    label_circle_075: 3/4 круга
+    label_circle_100: Полный круг
+    label_spark_area: Мини-область
+    label_spark_bar: Мини-столбец
+    label_spark_line: Мини-линия
+    label_table: Таблица
+  va_provider:
+    desc_alexa: Amazon Alexa
+    desc_google_assistant: Google Assistant
+    label_alexa: Alexa
+    label_google_assistant: Google Assistant
+  vd_type:
+    label_air_conditioner: Кондиционер
+    label_air_cooler: Охладитель воздуха
+    label_air_freshener: Освежитель воздуха
+    label_air_purifier: Очиститель воздуха
+    label_audio_video_receiver: AV-ресивер
+    label_awning: Маркиза
+    label_bathtub: Ванна
+    label_bed: Кровать
+    label_blender: Блендер
+    label_blinds: Жалюзи
+    label_boiler: Котёл
+    label_camera: Камера
+    label_carbon_monoxide_detector: Датчик угарного газа
+    label_charger: Зарядное устройство
+    label_closet: Шкаф
+    label_coffee_maker: Кофеварка
+    label_cooktop: Варочная панель
+    label_curtain: Штора
+    label_dehumidifier: Осушитель
+    label_dehydrator: Сушилка для продуктов
+    label_dishwasher: Посудомоечная машина
+    label_door: Дверь
+    label_door_bell: Дверной звонок
+    label_drawer: Ящик
+    label_dryer: Сушилка
+    label_fan: Вентилятор
+    label_faucet: Кран
+    label_fireplace: Камин
+    label_freezer: Морозильник
+    label_fryer: Фритюрница
+    label_garage_door: Гаражные ворота
+    label_gate: Ворота
+    label_grill: Гриль
+    label_heater: Обогреватель
+    label_hood: Вытяжка
+    label_humidifier: Увлажнитель
+    label_kettle: Чайник
+    label_light: Свет
+    label_lock: Замок
+    label_media_remote: Пульт медиа
+    label_microwave: Микроволновая печь
+    label_mop: Швабра
+    label_mower: Газонокосилка
+    label_multicooker: Мультиварка
+    label_network: Сеть
+    label_outlet: Розетка
+    label_oven: Духовой шкаф
+    label_pergola: Пергола
+    label_pet_feeder: Кормушка для животных
+    label_pressure_cooker: Скороварка
+    label_radiator: Радиатор
+    label_refrigerator: Холодильник
+    label_router: Маршрутизатор
+    label_scene: Сцена
+    label_security_system: Система безопасности
+    label_sensor: Датчик
+    label_set_top_box: ТВ-приставка
+    label_shower: Душ
+    label_shutter: Рольставни
+    label_smoke_detector: Датчик дыма
+    label_soundbar: Саундбар
+    label_sous_vide: Су-вид
+    label_speaker: Колонка
+    label_sprinkler: Ороситель
+    label_stand_mixer: Стационарный миксер
+    label_streaming_box: Стриминговая приставка
+    label_streaming_soundbar: Стриминговый саундбар
+    label_streaming_stick: Стриминговый адаптер
+    label_switch: Выключатель
+    label_tank: Бак
+    label_television: Телевизор
+    label_thermostat: Термостат
+    label_vacuum: Пылесос
+    label_valve: Клапан
+    label_washer: Стиральная машина
+    label_water_heater: Водонагреватель
+    label_water_purifier: Фильтр для воды
+    label_water_softener: Умягчитель воды
+    label_weather_station: Метеостанция
+    label_window: Окно
+    label_yogurt_maker: Йогуртница
+  week_day:
+    label_friday: Пятница
+    label_monday: Понедельник
+    label_saturday: Суббота
+    label_sunday: Воскресенье
+    label_thursday: Четверг
+    label_tuesday: Вторник
+    label_wednesday: Среда
+  widget_type:
+    desc_chart_panel: Отображение данных на диаграммах
+    desc_control_panel: Выполняет управляющие действия над ресурсами
+    desc_empty_panel: Пустая панель
+    desc_image_panel: Отображение изображения из разных источников
+    desc_light_panel: Управляет светом
+    desc_utilization_panel: Отображение состояния использования
+    label_chart_panel: Панель диаграмм
+    label_control_panel: Панель управления
+    label_empty_panel: Пустая панель
+    label_image_panel: Панель изображения
+    label_light_panel: Панель света
+    label_utilization_panel: Панель использования
+others: Прочее
+padding_bottom_px: Отступ снизу (px)
+padding_left_px: Отступ слева (px)
+padding_right_px: Отступ справа (px)
+padding_top_px: Отступ сверху (px)
+panel_title: Заголовок панели
+parameters_to_handler: Параметры обработчику
+parse_mode: Режим разбора
+password: Пароль
+path: Путь
+payload: Payload
+send: Отправить
+payload_off: Payload OFF
+payload_on: Payload ON
+payloads: Payloads
+per_cpu_disabled: По CPU отключено
+port: Порт
+port_name: Имя порта
+post_run: После выполнения
+power: Мощность
+pre_delay: Предварительная задержка
+pre_run: Перед выполнением
+prefix: Префикс
+previous_value: Предыдущее значение
+process: Процесс
+processes: Процессы
+profile: Профиль
+protocol: Протокол
+provider: Поставщик
+provider_type: Тип поставщика
+publish: Опубликовать
+qos: QoS
+query_parameters: Параметры запроса
+queue_failed_messages: Ставить в очередь неудачные сообщения
+quick_id: Быстрый ID
+re_enable: Включить снова
+re_enable_duration: Длительность повторного включения
+react_version: Версия React
+read_only: Только чтение
+reboot: Перезагрузить
+reconnect_delay: Задержка переподключения
+refresh_interval: Интервал обновления
+refresh_node_info: Обновить сведения об узле
+reload: Обновить
+repeat_count: Число повторов
+request_heartbeat: Запросить heartbeat
+reset: Сбросить
+resetting: Сброс...
+resource: Ресурс
+resource_by_labels: Ресурс по меткам
+resource_by_quick_id: Ресурс по быстрому ID
+resource_configuration: Конфигурация ресурса
+resource_filters: Фильтры ресурсов
+resource_name: Имя ресурса
+resource_type: Тип ресурса
+resources: Ресурсы
+response_code: Код ответа
+restore: Восстановить
+retention_count: Число хранимых копий
+retry_count: Число повторных попыток
+rgb: RGB
+rgb_component: Компонент RGB
+rotation: Поворот
+round_decimal: Округление десятичных
+rule: Правило
+run_a_backup: Создать резервную копию
+run_backup: Создать резервную копию
+s_no: '#'
+saturation: Насыщенность
+save: Сохранить
+schedule: Расписание
+schedule_details: Сведения о расписании
+schedule_type: Тип расписания
+schedules: Расписания
+script: Скрипт
+select_an_option: Выберите вариант
+server: Сервер
+service_account_not_generated: Токен служебной учётной записи не создан
+service_account_copy_title: Копировать токен служебной учётной записи
+service_account_copy_warning_msg: Этот токен будет показан только один раз. Он не сохраняется и не может быть получен повторно. Сохраните его сейчас.
+service_account_barcode_help: "Отсканируйте этот код, чтобы войти с токеном."
+show_barcode: "Показать штрихкод"
+hide_barcode: "Скрыть штрихкод"
+regenerate_token: "Создать токен заново"
+service_account_details: Сведения о служебной учётной записи
+service_accounts: Служебные учётные записи
+policies: Политики
+policy_details: Сведения о политике
+settings: Настройки
+show_grid_x: Показать сетку X
+show_grid_y: Показать сетку Y
+show_title: Показать заголовок
+since: С
+size: Размер
+sleeping_queue: Очередь сна
+sort_order_priority: Приоритет сортировки
+source: Источник
+source_code: Исходный код
+source_details: Сведения об источнике
+source_field: Исходное поле
+source_id: ID источника
+sources: Источники
+spec: Спецификация
+stack_charts: Накладывать диаграммы
+state: Состояние
+status: Статус
+status_at: Статус на
+status_configuration: Настройка статуса
+step: Шаг
+storage_export_type: Тип экспорта хранилища
+stream_message_ack: Подтверждение сообщения потока
+string: Строка
+stroke_width_px: Толщина линии (px)
+sub_type: Подтип
+subject: Тема
+subscribe: Подписаться
+swap_disabled: Swap отключён
+sync_interval: Интервал синхронизации
+system: Система
+system_message: Системное сообщение
+table_configuration: Настройка таблицы
+table_view: Табличный вид
+target_directory: Целевой каталог
+target_location: Целевое расположение
+task: Задача
+task_details: Сведения о задаче
+tasks: Задачи
+telegram: Telegram
+temperature: Температура
+text: Текст
+the_open_source_controller: The Open Source Controller
+theme: Тема
+theme_color: Цвет темы
+theme_dark: Тёмная
+theme_light: Светлая
+theme_system: Система
+thickness: Толщина
+threshold_mode: Режим порога
+thresholds: Пороги
+thresholds_color: Цвет порогов
+time_hh_mm_ss: "Время (чч:мм:сс)"
+timeout: Тайм-аут
+timestamp: Метка времени
+timestamp_key: Ключ метки времени
+title: Заголовок
+to: Кому
+to_emails: Эл. почта получателей
+token: Токен
+topology: Топология
+topic: Топик
+trait: Свойство
+traits: Свойства
+transmit_pre_delay: Задержка перед передачей
+trigger_on_event: Запускать по событию
+'true': 'True'
+type: Тип
+unit: Единица
+up: Вверх
+update: Обновить
+update_body: Обновить содержимое
+update_data: Обновить данные
+update_endpoint: Обновить конечную точку
+update_firmware: Обновить прошивку
+update_node: Обновить узел
+update_post_run: Обновить после выполнения
+update_pre_run: Обновить перед выполнением
+update_query_parameters: Обновить параметры запроса
+update_resource: Обновить ресурс
+update_script: Обновить скрипт
+update_trait: Обновить свойство
+update_value: Обновить значение
+update_y_axis: Обновить ось Y
+upload: Загрузить
+upload_firmware: Загрузить прошивку
+url: URL
+use_global: Использовать глобальные
+use_global_encryption_key: Использовать глобальный ключ шифрования
+use_global_password: Использовать глобальный пароль
+use_global_style: Использовать глобальный стиль
+user_id: ID пользователя
+username: Имя пользователя
+validate_time_everyday: Проверять время ежедневно
+validity: Срок действия
+value: Значение
+value_formatter: Формат значения
+value_key: Ключ значения
+variable: Переменная
+variable_name: Имя переменной
+variables: Переменные
+version: Версия
+virtual_assistant: Виртуальный помощник
+virtual_assistant_details: Сведения о виртуальном помощнике
+virtual_assistants: Виртуальные помощники
+virtual_device_details: Сведения о виртуальном устройстве
+virtual_devices: Виртуальные устройства
+web_console: Веб-консоль
+webhook: Webhook
+websocket_disconnected: Websocket отключён
+welcome_to_mycontroller: Добро пожаловать в MyController
+width_px: Ширина (px)
+y_axis: Ось Y
+y_axis_configuration: Настройка оси Y
+yaml: YAML
+yaml_view: Вид YAML
+statement: Инструкция
+statements: Инструкции
+user_details: Сведения о пользователе
+users: Пользователи
+layout: Макет
+layout_tree: Дерево
+layout_force: Силовой
+refresh: Обновить
+include_child_nodes: Включить дочерние узлы
+child_nodes: Дочерние узлы

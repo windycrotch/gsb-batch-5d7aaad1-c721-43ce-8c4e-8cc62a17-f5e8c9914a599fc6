@@ -1,0 +1,1037 @@
+---
+about: 关于
+actions: 操作
+active_duration: 活动时长
+add: 添加
+add_a_field: 添加字段
+add_a_firmware: 添加固件
+add_a_forward_payload: 添加转发载荷
+add_a_gateway: 添加网关
+add_a_handler: 添加处理器
+add_a_node: 添加节点
+add_a_schedule: 添加计划
+add_a_policy: 添加策略
+add_a_service_account: 添加服务账号
+add_a_source: 添加来源
+add_a_task: 添加任务
+add_a_user: 添加用户
+add_a_virtual_assistant: 添加虚拟助手
+add_a_virtual_device: 添加虚拟设备
+add_an_item: 添加项目
+add_widget: 添加小组件
+address: 地址
+agent_user_id: 代理用户 ID
+alerts_empty_message: 当前没有告警。
+alerts_empty_title: 未找到告警
+alive_check_interval: 存活检查间隔
+all_rights_reserved: 保留所有权利
+allow_overwrite: 允许覆盖
+apache_license_2: Apache License 2.0
+api: API
+ask_confirmation: 请求确认
+assigned_firmware: 已分配固件
+assigned_nodes: 已分配节点
+auto_disable: 自动禁用
+auto_update: 自动更新
+axis: 坐标轴
+backup: 备份
+backup_and_restore: 备份与恢复
+backup_locations: 备份位置
+battery: 电池
+baud_rate: 波特率
+body: 正文
+bridge: 桥接
+brightness: 亮度
+broker: 消息代理
+browse: 浏览
+build_date: 构建日期
+button: 按钮
+button_text: 按钮文本
+cancel: 取消
+chart_configuration: 图表配置
+chart_type: 图表类型
+chat_ids: 聊天 ID
+clear: 清除
+clear_all: 全部清除
+color: 颜色
+color_temperature: 色温
+column_display: 列显示
+conditions: 条件
+configuration: 配置
+configure_via: 配置方式
+confirm_password: 确认密码
+confirmation_message: 确认消息
+connection_timeout: 连接超时
+control_configuration: 控制配置
+control_type: 控制类型
+copied: 已复制
+copy: 复制
+corner_smoothing: 圆角平滑
+cpu: CPU
+cpu_disabled: CPU 已禁用
+create_new: 新建
+created_on: 创建于
+cron_expression: Cron 表达式
+current_password: 当前密码
+cursor_tooltip: 光标提示
+custom_data: 自定义数据
+custom_mapping: 自定义映射
+custom_variables: 自定义变量
+dampening: 抑制
+dashboard: 仪表盘
+data: 数据
+data_repository: 数据存储库
+data_repository_add_an_entry: 数据存储库：添加条目
+data_repository_modify_an_entry: 数据存储库：修改条目
+data_retrieved_from_server: 已从服务器获取数据
+data_type: 数据类型
+date_yyyy_mm_dd: 日期 (yyyy-mm-dd)
+day_of_month: 每月日期
+day_of_week: 星期几
+delete: 删除
+description: 描述
+destination_field: 目标字段
+detailed_filter: 详细筛选
+details: 详情
+device_filter: 设备筛选
+device_type: 设备类型
+dialog:
+  clear_sleeping_queue_heading: 要清空队列吗？
+  clear_sleeping_queue_msg: 休眠队列中的所有消息都将被丢弃
+  delete_resource_msg: 确定要删除所选项目吗？
+  delete_title_backup: 删除备份文件？
+  delete_title_dashboard: 删除仪表盘？
+  delete_title_data_repository: 删除数据存储库？
+  delete_title_field: 删除字段？
+  delete_title_firmware: 删除固件？
+  delete_title_forward_payload: 删除转发载荷？
+  delete_title_gateway: 删除网关？
+  delete_title_handler: 删除处理器？
+  delete_title_node: 删除节点？
+  delete_title_schedule: 删除计划？
+  delete_title_service_account: 删除服务账号？
+  regenerate_token_heading: "重新生成服务账号令牌？"
+  regenerate_token_msg: "这将销毁当前令牌。正在使用它的对象将停止工作。新令牌只显示一次。"
+  delete_title_user: 删除用户？
+  delete_title_policy: 删除策略？
+  delete_title_source: 删除来源？
+  delete_title_task: 删除任务？
+  delete_title_virtual_assistant: 删除虚拟助手？
+  delete_title_virtual_device: 删除虚拟设备？
+  node_reset_heading: 重置节点？
+  node_reset_msg: "确定要重置所选节点吗？<br/>此操作之后：<3><0>配置将恢复为出厂设置。</0><1>您可能会失去从 MyController 访问所选节点的权限！</1></3>"
+  reboot_nodes_heading: 重启节点？
+  reboot_nodes_msg: 确定要重启所选节点吗？
+  reset_msg_jwt_secret: 确定要重置 JWT 密钥吗？此操作之后，该服务器上的所有登录会话都将失效，您将被退出登录。
+  reset_title_jwt_secret: 重置 JWT 密钥
+  restore_heading: 确认执行恢复操作？
+  restore_msg: "确定要从所选备份文件恢复吗？<br/>此操作之后：<3><0>服务器数据将恢复到 <1>{{fileName}}</1></0><1>此操作无法回滚</1><2>执行恢复前请务必先备份</2><3>您可能需要手动启动服务器</3></3>"
+disable: 禁用
+disable_scrollbar: 禁用滚动条
+disabled: 已禁用
+disabled_all: 全部禁用
+discover_nodes: 发现节点
+disk: 磁盘
+disks: 磁盘
+display_name: 显示名称
+display_percentage: 显示百分比
+display_text: 显示文本
+display_value: 显示值
+do_update: 执行更新
+documentation: 文档
+down: 向下
+download: 下载
+drop_down_position: 下拉位置
+duration: 时长
+edit: 编辑
+edit_dashboard_settings: 编辑仪表盘设置
+share_with: "共享给"
+share_with_help: "手动输入用户名，不提供用户列表。勾选可写后，对方可以修改仪表板。不勾选则只能查看。"
+share_with_invalid: "每个用户名只输入一次，不能有空格。不要填写自己的用户名。"
+share_write: "可写"
+edit_widget_settings: 编辑小组件设置
+email: 电子邮件
+edit_statement: 编辑语句
+effect: 效果
+enable: 启用
+enabled: 已启用
+encryption_key: 加密密钥
+endpoint: 端点
+endpoints: 端点
+entities: 实体
+error:
+  console:
+    invalid_login_credentials: 登录凭据无效。
+    login_msg_loading_failed: 获取登录消息时出错
+evaluation: 评估
+evaluations: 评估
+event_filters: 事件筛选
+events: 事件
+executed_count: 执行次数
+execution_interval: 执行间隔
+execution_interval_0h0m0s: 执行间隔 (0h0m0s)
+execution_mode: 执行模式
+experimental: 实验性
+expires_on: 过期于
+export_type: 导出类型
+'false': 'False'
+favorite: 收藏
+fetch_info: 获取信息
+fetching: 正在获取
+field: 字段
+field_details: 字段详情
+field_id: 字段 ID
+fields: 字段
+file_details: 文件详情
+file_uploaded_successfully: 文件上传成功
+filename: 文件名
+filename_placeholder: 将文件拖到此处或浏览以上传
+fill_opacity_%: 填充不透明度 (%)
+filter: 筛选
+filter_type: 筛选类型
+filters: 筛选器
+firmware_details: 固件详情
+firmware_file: 固件文件
+firmware_update: 固件更新
+firmwares: 固件
+flush_interval: 刷写间隔
+forgot_username_or_password: 忘记用户名或密码？
+form_generic_error_message: 请检查错误项和必填 (*) 字段
+form_view: 表单视图
+forum: 论坛
+forward_payload: 转发载荷
+forward_payload_details: 转发载荷详情
+frequency: 频率
+from: 发件人
+from_email: 发件邮箱
+full_name: 全名
+function: 函数
+gateway: 网关
+gateway_details: 网关详情
+gateway_id: 网关 ID
+gateways: 网关
+all_gateways: 全部网关
+all_nodes: 全部节点
+show_sources: 显示来源
+show_fields: 显示字段
+select_gateway: 网关
+no_topology_nodes: 没有可显示的节点
+no_topology_nodes_for_gateway: 此网关没有节点
+geo_location: 地理位置
+git_commit: Git 提交
+global_configuration: 全局配置
+golang_version: GoLang 版本
+handler: 处理器
+handler_details: 处理器详情
+handler_parameters: 处理器参数
+handler_type: 处理器类型
+handlers: 处理器
+header_name: 标头名称
+headers: 标头
+heartbeat_request: 心跳请求
+height_px: 高度 (px)
+helper_text:
+  invalid_address_esphome: "地址无效，例如：node1.local:6053"
+  invalid_api: 无效的 API
+  invalid_backup_retention_count: 保留数量无效，0 表示不限制
+  invalid_baud_rate: 波特率无效
+  invalid_broker_url: 消息代理 URL 无效
+  invalid_current_password: 请输入当前密码
+  invalid_data: 数据无效
+  invalid_date: 日期无效
+  invalid_day_of_month: 每月日期无效
+  invalid_directory: 目录无效
+  invalid_duration: 时长无效
+  invalid_email: 电子邮件无效
+  invalid_execution_interval_empty: 执行间隔不能为空
+  invalid_field_id: 字段 ID 无效。长度须为 1 至 100 个字符
+  invalid_filters: 筛选器无效
+  invalid_height: 高度无效
+  invalid_host: 主机无效
+  invalid_id: ID 无效。长度须为 4 至 100 个字符，且不能包含空格
+  invalid_interval: 间隔无效
+  invalid_key: 键无效。长度须为 1 至 100 个字符
+  invalid_key_path: 键路径不能为空
+  invalid_latitude: 纬度无效
+  invalid_limit: 限制无效
+  invalid_location: 位置无效
+  invalid_longitude: 经度无效
+  invalid_maximum_backup: 最大备份数无效。须为大于或等于 0 的整数
+  invalid_name: 名称无效。长度须为 2 至 100 个字符
+  invalid_node_id: 节点 ID 无效。长度须为 1 至 100 个字符
+  invalid_offset: 偏移无效
+  invalid_path: 路径无效
+  invalid_payload: 载荷无效
+  invalid_port: 端口无效
+  invalid_prefix: 前缀无效
+  invalid_profile_confirm_password: 确认密码无效
+  invalid_profile_password: 密码无效。长度须为 3 至 100 个字符
+  invalid_profile_username: 用户名无效。长度须为 3 至 100 个字符，且不能包含空格
+  invalid_repeat_count: 重复次数无效
+  invalid_response_code: 请输入有效的响应码，输入 0 表示忽略
+  invalid_retry_count: 重试次数无效。须为大于或等于 0 的整数
+  invalid_script_empty: 脚本不能为空
+  invalid_server_url: 服务器 URL 无效
+  invalid_source_id: 来源 ID 无效。长度须为 1 至 100 个字符
+  invalid_text: 文本无效。长度须为 1 至 100 个字符
+  invalid_time: 时间无效
+  invalid_title: 标题无效
+  invalid_token: 令牌无效
+  invalid_topic: 主题无效
+  invalid_type: 类型无效
+  invalid_url: URL 无效
+  invalid_username: 用户名无效
+  invalid_password: 密码无效
+  password_leave_empty: 留空则保留当前密码
+  service_account_user: 留空即为自己创建。选择用户可为对方创建账号。
+  invalid_value: 值无效
+  invalid_width: 宽度无效
+hide_border: 隐藏边框
+hide_header: 隐藏标题
+hide_status_column: 隐藏状态列
+hide_value_column: 隐藏值列
+host: 主机
+host_id: 主机 ID
+host_ids: 主机 ID
+html: HTML
+hue: 色相
+icon_or_image_location: 图标或图片位置
+id: ID
+ignore_duplicate: 忽略重复
+image_source: 图片来源
+image_type: 图片类型
+in_progress: 进行中
+inactive_duration: 非活动时长
+include_configuration: 包含配置
+include_global_configuration: 包含全局配置
+include_insecure_share: 包含不安全共享
+include_secure_share: 包含安全共享
+insecure: 不安全
+internal_message_ack: 内部消息确认
+interpolation: 插值
+interval: 间隔
+interval_0h0m0s: 间隔 (0h0m0s)
+invalid_file: 无效文件
+is_sleep_node: 休眠节点
+is_static: 静态
+javascript: Javascript
+json: JSON
+jwt_secret: JWT Secret
+keep_me_logged_in_30_days: 保持登录 30 天。
+key: 键
+key_path: 键路径
+label: 标签
+labels: 标签
+language: 语言
+last_evaluation: 上次评估
+last_modified: 上次修改
+last_run: 上次运行
+last_seen: 上次在线
+last_status: 上次状态
+last_success: 上次成功
+latitude: 纬度
+legend_orientation: 图例方向
+legend_position: 图例位置
+library_version: 库版本
+light: 灯光
+limit: 限制
+loading: 正在加载
+location: 位置
+location_name: 位置名称
+locations: 位置
+log_in: 登录
+log_rotate_interval: 日志轮转间隔
+login: 登录
+login_page: 登录页
+login_to_your_account: 登录您的账号
+logout: 退出
+longitude: 经度
+mapping: 映射
+mark_all_read: 全部标为已读
+markdown: Markdown
+markdown_v2: Markdown v2
+match_all: 全部匹配
+max_y_axis: 最大值 (Y 轴)
+maximum: 最大值
+maximum_age: 最长保留时间
+maximum_backup: 最大备份数
+maximum_size: 最大大小
+maximum_value: 最大值
+memory: 内存
+memory_disabled: 内存已禁用
+message: 消息
+message_logger: 消息记录器
+method: 方法
+metric_configuration: 指标配置
+metric_function: 指标函数
+metric_interval: 指标间隔
+metric_type: 指标类型
+metrics: 指标
+metrics_database_disabled: 警告：指标数据库已禁用
+min_y_axis: 最小值 (Y 轴)
+minimum: 最小值
+minimum_value: 最小值
+minimum_width: 最小宽度
+mixed_resources: 混合资源
+modified_on: 修改于
+name: 名称
+name_key: 名称键
+never_expire: 永不过期
+new: 新建
+new_password: 新密码
+no_change_since: 此后无变化
+a_few_seconds_ago: 几秒前
+in_a_few_seconds: 几秒后
+no_dashboard_message: 没有可加载的仪表盘。
+no_dashboard_title: 没有可用的仪表盘
+no_data: 无数据
+no_labels: 无标签
+no_login_message: 未设置登录消息
+node: 节点
+node_configuration: 节点配置
+node_details: 节点详情
+node_endpoints: 节点端点
+node_id: 节点 ID
+node_state_updater: 节点状态更新器
+nodes: 节点
+none: 无
+notifications: 通知
+number_of_axis: 坐标轴数量
+occurrences: 出现次数
+'off': 'OFF'
+off_text: OFF 文本
+offset_0h0m0s: 偏移 (0h0m0s)
+offset_y_%: Y 轴偏移 (%)
+'on': 'ON'
+on_button: ON 按钮
+on_receive: 接收时
+on_send: 发送时
+on_text: ON 文本
+operations: 操作
+operator: 运算符
+options: 选项
+opts:
+  backup_provider:
+    desc_disk: 将数据备份到磁盘
+    label_disk: 磁盘
+  button_type:
+    label_danger: 危险（红）
+    label_primary: 主要（蓝）
+    label_secondary: 次要（蓝）
+    label_warning: 警告（黄）
+  chart_group_type:
+    desc_group_chart: 单轴多资源
+    desc_mixed_chart: 多轴多资源
+    desc_pie_chart: 单个饼图
+    label_group_chart: 分组图
+    label_mixed_chart: 混合图
+    label_pie_chart: 饼图
+  chart_interpolation:
+    label_basis: Basis
+    label_cardinal: Cardinal
+    label_catmull_rom: CatmullRom
+    label_linear: 线性
+    label_monotone_x: MonotoneX
+    label_monotone_y: MonotoneY
+    label_natural: 自然
+    label_step: 阶梯
+    label_step_after: 后阶梯
+    label_step_before: 前阶梯
+  chart_type:
+    desc_area_chart: 面积图
+    desc_bar_chart: 柱状图
+    desc_line_chart: 折线图
+    desc_pie_chart: 饼图
+    desc_scatter_chart: 散点图
+    label_area_chart: 面积图
+    label_bar_chart: 柱状图
+    label_line_chart: 折线图
+    label_pie_chart: 饼图
+    label_scatter_chart: 散点图
+  code_editor_language:
+    label_html: HTML
+    label_javascript: Javascript
+    label_json: JSON
+    label_plaintext: 纯文本
+    label_xml: XML
+    label_yaml: YAML
+  control_type:
+    label_mixed_control: 混合控制
+    label_switch_button: 按钮开关
+    label_switch_toggle: 拨动开关
+  control_type_mixed:
+    label_button_push: 轻触按钮
+    label_input: 输入
+    label_options_select: 下拉选项
+    label_options_tab: 选项卡
+    label_slider: 滑块
+    label_switch_button: 按钮开关
+    label_switch_toggle: 拨动开关
+  dampening:
+    desc_active_duration: 任务的活动时长
+    desc_consecutive: 连续出现次数
+    desc_evaluation: N 次评估中的出现次数
+    desc_none: 禁用抑制功能
+    label_active_duration: 活动时长
+    label_consecutive: 连续
+    label_evaluation: 评估
+    label_none: 无
+  data_unit:
+    label_bytes: 字节
+    label_eib: 艾字节 (EiB)
+    label_gib: 吉字节 (GiB)
+    label_kib: 千字节 (KiB)
+    label_mib: 兆字节 (MiB)
+    label_pib: 拍字节 (PiB)
+    label_tib: 太字节 (TiB)
+  event_type:
+    label_created: 已创建
+    label_deleted: 已删除
+    label_requested: 已请求
+    label_updated: 已更新
+  gw_msg_logger:
+    desc_file_logger: 消息将记录到文件中
+    desc_none: 消息将不会被记录
+    label_file_logger: 文件记录器
+    label_none: 无
+  gw_protocol:
+    desc_ethernet: Ethernet 协议
+    desc_http: HTTP 协议
+    desc_mqtt: MQTT 协议
+    desc_serial: 串口协议
+    label_ethernet: Ethernet
+    label_http: HTTP
+    label_mqtt: MQTT
+    label_serial: 串口
+  gw_provider:
+    desc_esphome: esphome.io
+    desc_generic: 通用提供方
+    desc_mysensors_v2: MySensors.org 版本 2.x
+    desc_philips_hue: developers.meethue.com
+    desc_system_monitoring: 采集系统资源并报告
+    desc_tasmota: tasmota.github.io
+    label_esphome: ESPHome
+    label_generic: 通用
+    label_mysensors_v2: MySensors V2
+    label_philips_hue: PhilipsHue
+    label_system_monitoring: 系统监控
+    label_tasmota: Tasmota
+  handler_type:
+    desc_backup: 执行服务器备份
+    desc_email: 发送电子邮件
+    desc_noop: 无操作处理器
+    desc_resource: 内部资源相关操作
+    desc_telegram: 向 Telegram 发送文本
+    desc_webhook: 调用 webhook URL
+    label_backup: 备份
+    label_email: 电子邮件
+    label_noop: Noop
+    label_resource: 资源
+    label_telegram: Telegram
+    label_webhook: Webhook
+  http_method:
+    label_delete: DELETE
+    label_get: GET
+    label_post: POST
+    label_put: PUT
+  image_load_type:
+    desc_custom_mapping: 根据字段值显示映射图片
+    desc_image: 来自字段值的 Base64 编码图片
+    label_custom_mapping: 自定义映射
+    label_image: 原始图片
+  image_rotation:
+    desc_rotate_180: 旋转 180°
+    desc_rotate_left_90: 向左旋转 90°
+    desc_rotate_none: 不旋转
+    desc_rotate_right_90: 向右旋转 90°
+    label_rotate_180: 旋转 180°
+    label_rotate_left_90: 向左旋转 90°
+    label_rotate_none: 无
+    label_rotate_right_90: 向右旋转 90°
+  image_source:
+    desc_disk: 来自本地磁盘路径的图片
+    desc_field: 来自字段资源的图片数据
+    desc_url: 来自 URL 的图片
+    label_disk: 磁盘
+    label_field: 字段
+    label_url: URL
+  interval:
+    label_day_01: 1 天
+    label_hour_01: 1 小时
+    label_hour_03: 3 小时
+    label_hour_06: 6 小时
+    label_minute_01: 1 分钟
+    label_minute_02: 2 分钟
+    label_minute_03: 3 分钟
+    label_minute_05: 5 分钟
+    label_minute_10: 10 分钟
+    label_minute_15: 15 分钟
+    label_minute_30: 30 分钟
+    label_never: 从不
+    label_second_01: 1 秒
+    label_second_05: 5 秒
+    label_second_10: 10 秒
+    label_second_15: 15 秒
+    label_second_30: 30 秒
+    label_second_45: 45 秒
+  legend_orientation:
+    desc_horizontal: 水平排列
+    desc_vertical: 垂直排列
+    label_horizontal: 水平
+    label_vertical: 垂直
+  legend_position:
+    desc_bottom_center: 底部居中
+    desc_bottom_left: 左下
+    desc_right: 右侧
+    desc_top_left: 左上
+    label_bottom_center: 底部居中
+    label_bottom_left: 左下
+    label_right: 右
+    label_top_left: 左上
+  light_type:
+    desc_cw_ww: 冷白与暖白
+    desc_rgb: RGB 灯光
+    desc_rgb_cw: RGB 加冷白
+    desc_rgb_cw_ww: RGB 加冷白与暖白
+    desc_single: 单色，冷白或暖白
+    label_cw_ww: CW WW
+    label_rgb: RGB
+    label_rgb_cw: RGB CW
+    label_rgb_cw_ww: RGB CW WW
+    label_single: 单色
+  metric_duration:
+    label_day_002: 最近 2 天
+    label_day_007: 最近 7 天
+    label_day_030: 最近 30 天
+    label_day_060: 最近 60 天
+    label_day_090: 最近 90 天
+    label_day_180: 最近 180 天
+    label_day_365: 最近 365 天
+    label_hour_01: 最近 1 小时
+    label_hour_02: 最近 2 小时
+    label_hour_03: 最近 3 小时
+    label_hour_06: 最近 6 小时
+    label_hour_12: 最近 12 小时
+    label_hour_24: 最近 24 小时
+    label_minute_30: 最近 30 分钟
+  metric_function:
+    label_count: 计数
+    label_maximum: 最大值
+    label_mean: 平均值
+    label_median: 中位数
+    label_minimum: 最小值
+    label_percentile_50: 第 50 百分位
+    label_percentile_75: 第 75 百分位
+    label_percentile_95: 第 95 百分位
+    label_percentile_99: 第 99 百分位
+    label_sum: 总和
+  metric_type:
+    label_binary: 二值
+    label_counter: 计数器
+    label_gauge: 仪表
+    label_gauge_float: 仪表（浮点）
+    label_geo: GEO
+    label_none: 无
+    label_string: 字符串
+  rgb_component:
+    desc_color_picker: 预定义颜色
+    desc_hue_slider: 色相滑块
+    label_color_picker: 快速取色器
+    label_hue_slider: 色相滑块
+  schedule_frequency:
+    desc_daily: 每天运行
+    desc_monthly: 每月运行一次
+    desc_on_date: 仅在指定日期和时间运行一次
+    desc_weekly: 每周运行一次
+    label_daily: 每天
+    label_monthly: 每月
+    label_on_date: 指定日期
+    label_weekly: 每周
+  schedule_type:
+    desc_cron: Cron 表达式
+    desc_repeat: 按指定间隔重复
+    desc_simple: 每日、每周、每月计划
+    desc_sunrise: 基于日出时间
+    desc_sunset: 基于日落时间
+    label_cron: Cron
+    label_repeat: 重复
+    label_simple: 简单
+    label_sunrise: 日出
+    label_sunset: 日落
+  theme_color:
+    label_blue: 蓝色
+    label_cyan: 青色
+    label_gold: 金色
+    label_green: 绿色
+    label_multiple_ordered: 有序多项
+    label_multiple_unordered: 无序多项
+    label_orange: 橙色
+    label_purple: 紫色
+  trait_type:
+    label_app_selector: 应用选择器
+    label_arm_disarm: 布防/撤防
+    label_brightness: 亮度
+    label_camera_stream: 摄像头串流
+    label_channel: 频道
+    label_color_setting: 颜色设置
+    label_cook: 烹饪
+    label_dispense: 出料
+    label_dock: 停靠
+    label_energy_storage: 储能
+    label_fan_speed: 风扇转速
+    label_fill: 加注
+    label_humidity_setting: 湿度设置
+    label_input_selector: 输入选择器
+    label_light_effects: 灯光效果
+    label_locator: 定位器
+    label_lock_unlock: 锁定/解锁
+    label_media_state: 媒体状态
+    label_modes: 模式
+    label_network_control: 网络控制
+    label_object_detection: 物体检测
+    label_on_off: 开/关
+    label_open_close: 打开/关闭
+    label_reboot: 重启
+    label_rotation: 旋转
+    label_run_cycle: 运行周期
+    label_scene: 场景
+    label_sensor_state: 传感器状态
+    label_software_update: 软件更新
+    label_start_stop: 开始/停止
+    label_status_report: 状态报告
+    label_temperature_control: 温度控制
+    label_temperature_setting: 温度设置
+    label_timer: 定时器
+    label_toggles: 开关
+    label_transport_control: 播放控制
+    label_volume: 音量
+  utilization_chart:
+    label_circle_050: 半圆
+    label_circle_075: 3/4 圆
+    label_circle_100: 整圆
+    label_spark_area: 迷你面积图
+    label_spark_bar: 迷你柱状图
+    label_spark_line: 迷你折线图
+    label_table: 表格
+  va_provider:
+    desc_alexa: Amazon Alexa
+    desc_google_assistant: Google Assistant
+    label_alexa: Alexa
+    label_google_assistant: Google Assistant
+  vd_type:
+    label_air_conditioner: 空调
+    label_air_cooler: 冷风机
+    label_air_freshener: 空气清新器
+    label_air_purifier: 空气净化器
+    label_audio_video_receiver: AV 功放
+    label_awning: 遮阳篷
+    label_bathtub: 浴缸
+    label_bed: 床
+    label_blender: 搅拌机
+    label_blinds: 百叶窗
+    label_boiler: 锅炉
+    label_camera: 摄像头
+    label_carbon_monoxide_detector: 一氧化碳探测器
+    label_charger: 充电器
+    label_closet: 衣柜
+    label_coffee_maker: 咖啡机
+    label_cooktop: 灶台
+    label_curtain: 窗帘
+    label_dehumidifier: 除湿机
+    label_dehydrator: 食物干燥机
+    label_dishwasher: 洗碗机
+    label_door: 门
+    label_door_bell: 门铃
+    label_drawer: 抽屉
+    label_dryer: 干衣机
+    label_fan: 风扇
+    label_faucet: 水龙头
+    label_fireplace: 壁炉
+    label_freezer: 冰柜
+    label_fryer: 炸锅
+    label_garage_door: 车库门
+    label_gate: 大门
+    label_grill: 烤架
+    label_heater: 取暖器
+    label_hood: 油烟机
+    label_humidifier: 加湿器
+    label_kettle: 电水壶
+    label_light: 灯
+    label_lock: 锁
+    label_media_remote: 媒体遥控器
+    label_microwave: 微波炉
+    label_mop: 拖把
+    label_mower: 割草机
+    label_multicooker: 多功能锅
+    label_network: 网络
+    label_outlet: 插座
+    label_oven: 烤箱
+    label_pergola: 凉棚
+    label_pet_feeder: 宠物喂食器
+    label_pressure_cooker: 高压锅
+    label_radiator: 暖气片
+    label_refrigerator: 冰箱
+    label_router: 路由器
+    label_scene: 场景
+    label_security_system: 安防系统
+    label_sensor: 传感器
+    label_set_top_box: 机顶盒
+    label_shower: 淋浴
+    label_shutter: 卷帘
+    label_smoke_detector: 烟雾探测器
+    label_soundbar: 回音壁
+    label_sous_vide: 低温慢煮
+    label_speaker: 扬声器
+    label_sprinkler: 喷淋器
+    label_stand_mixer: 台式搅拌机
+    label_streaming_box: 流媒体盒子
+    label_streaming_soundbar: 流媒体回音壁
+    label_streaming_stick: 流媒体棒
+    label_switch: 开关
+    label_tank: 水箱
+    label_television: 电视
+    label_thermostat: 温控器
+    label_vacuum: 吸尘器
+    label_valve: 阀门
+    label_washer: 洗衣机
+    label_water_heater: 热水器
+    label_water_purifier: 净水器
+    label_water_softener: 软水机
+    label_weather_station: 气象站
+    label_window: 窗户
+    label_yogurt_maker: 酸奶机
+  week_day:
+    label_friday: 星期五
+    label_monday: 星期一
+    label_saturday: 星期六
+    label_sunday: 星期日
+    label_thursday: 星期四
+    label_tuesday: 星期二
+    label_wednesday: 星期三
+  widget_type:
+    desc_chart_panel: 以图表显示数据
+    desc_control_panel: 对资源执行控制操作
+    desc_empty_panel: 空白面板
+    desc_image_panel: 从不同来源显示图片
+    desc_light_panel: 控制灯光
+    desc_utilization_panel: 显示利用率状态
+    label_chart_panel: 图表面板
+    label_control_panel: 控制面板
+    label_empty_panel: 空白面板
+    label_image_panel: 图片面板
+    label_light_panel: 灯控面板
+    label_utilization_panel: 利用率面板
+others: 其他
+padding_bottom_px: 下内边距 (px)
+padding_left_px: 左内边距 (px)
+padding_right_px: 右内边距 (px)
+padding_top_px: 上内边距 (px)
+panel_title: 面板标题
+parameters_to_handler: 传给处理器的参数
+parse_mode: 解析模式
+password: 密码
+path: 路径
+payload: 载荷
+send: 发送
+payload_off: 载荷 OFF
+payload_on: 载荷 ON
+payloads: 载荷
+per_cpu_disabled: 每 CPU 已禁用
+port: 端口
+port_name: 端口名称
+post_run: 运行后
+power: 电源
+pre_delay: 前置延迟
+pre_run: 运行前
+prefix: 前缀
+previous_value: 上一个值
+process: 进程
+processes: 进程
+profile: 个人资料
+protocol: 协议
+provider: 提供方
+provider_type: 提供方类型
+publish: 发布
+qos: QoS
+query_parameters: 查询参数
+queue_failed_messages: 将失败消息加入队列
+quick_id: 快捷 ID
+re_enable: 重新启用
+re_enable_duration: 重新启用时长
+react_version: React 版本
+read_only: 只读
+reboot: 重启
+reconnect_delay: 重连延迟
+refresh_interval: 刷新间隔
+refresh_node_info: 刷新节点信息
+reload: 重新加载
+repeat_count: 重复次数
+request_heartbeat: 请求心跳
+reset: 重置
+resetting: 正在重置...
+resource: 资源
+resource_by_labels: 按标签指定资源
+resource_by_quick_id: 按快捷 ID 指定资源
+resource_configuration: 资源配置
+resource_filters: 资源筛选
+resource_name: 资源名称
+resource_type: 资源类型
+resources: 资源
+response_code: 响应码
+restore: 恢复
+retention_count: 保留数量
+retry_count: 重试次数
+rgb: RGB
+rgb_component: RGB 分量
+rotation: 旋转
+round_decimal: 小数位数
+rule: 规则
+run_a_backup: 执行备份
+run_backup: 执行备份
+s_no: '#'
+saturation: 饱和度
+save: 保存
+schedule: 计划
+schedule_details: 计划详情
+schedule_type: 计划类型
+schedules: 计划
+script: 脚本
+select_an_option: 请选择
+server: 服务器
+service_account_not_generated: 尚未生成服务账号令牌
+service_account_copy_title: 复制服务账号令牌
+service_account_copy_warning_msg: 此令牌仅显示一次。系统不会保存该令牌，之后也无法再次查看。请立即妥善保存。
+service_account_barcode_help: 扫描此条码即可使用令牌登录。
+show_barcode: "显示条码"
+hide_barcode: "隐藏条码"
+regenerate_token: "重新生成令牌"
+service_account_details: 服务账号详情
+service_accounts: 服务账号
+policies: 策略
+policy_details: 策略详情
+settings: 设置
+show_grid_x: 显示 X 网格
+show_grid_y: 显示 Y 网格
+show_title: 显示标题
+since: 自
+size: 大小
+sleeping_queue: 休眠队列
+sort_order_priority: 排序优先级
+source: 来源
+source_code: 源代码
+source_details: 来源详情
+source_field: 来源字段
+source_id: 来源 ID
+sources: 来源
+spec: 规格
+stack_charts: 堆叠图表
+state: 状态
+status: 状态
+status_at: 状态时间
+status_configuration: 状态配置
+step: 步进
+storage_export_type: 存储导出类型
+stream_message_ack: 流消息确认
+string: 字符串
+stroke_width_px: 描边宽度 (px)
+sub_type: 子类型
+subject: 主题
+subscribe: 订阅
+swap_disabled: 交换分区已禁用
+sync_interval: 同步间隔
+system: 系统
+system_message: 系统消息
+table_configuration: 表格配置
+table_view: 表格视图
+target_directory: 目标目录
+target_location: 目标位置
+task: 任务
+task_details: 任务详情
+tasks: 任务
+telegram: Telegram
+temperature: 温度
+text: 文本
+the_open_source_controller: The Open Source Controller
+theme: 主题
+theme_color: 主题颜色
+theme_dark: 深色
+theme_light: 浅色
+theme_system: 系统
+thickness: 厚度
+threshold_mode: 阈值模式
+thresholds: 阈值
+thresholds_color: 阈值颜色
+time_hh_mm_ss: "时间 (hh:mm:ss)"
+timeout: 超时
+timestamp: 时间戳
+timestamp_key: 时间戳键
+title: 标题
+to: 收件人
+to_emails: 收件邮箱
+token: 令牌
+topology: 拓扑
+topic: 主题
+trait: 特性
+traits: 特性
+transmit_pre_delay: 发送前置延迟
+trigger_on_event: 按事件触发
+'true': 'True'
+type: 类型
+unit: 单位
+up: 向上
+update: 更新
+update_body: 更新正文
+update_data: 更新数据
+update_endpoint: 更新端点
+update_firmware: 更新固件
+update_node: 更新节点
+update_post_run: 更新运行后
+update_pre_run: 更新运行前
+update_query_parameters: 更新查询参数
+update_resource: 更新资源
+update_script: 更新脚本
+update_trait: 更新特性
+update_value: 更新值
+update_y_axis: 更新 Y 轴
+upload: 上传
+upload_firmware: 上传固件
+url: URL
+use_global: 使用全局
+use_global_encryption_key: 使用全局加密密钥
+use_global_password: 使用全局密码
+use_global_style: 使用全局样式
+user_id: 用户 ID
+username: 用户名
+validate_time_everyday: 每天校验时间
+validity: 有效期
+value: 值
+value_formatter: 值格式化器
+value_key: 值键
+variable: 变量
+variable_name: 变量名
+variables: 变量
+version: 版本
+virtual_assistant: 虚拟助手
+virtual_assistant_details: 虚拟助手详情
+virtual_assistants: 虚拟助手
+virtual_device_details: 虚拟设备详情
+virtual_devices: 虚拟设备
+web_console: Web 控制台
+webhook: Webhook
+websocket_disconnected: Websocket 已断开
+welcome_to_mycontroller: 欢迎使用 MyController
+width_px: 宽度 (px)
+y_axis: Y 轴
+y_axis_configuration: Y 轴配置
+yaml: YAML
+yaml_view: YAML 视图
+statement: 语句
+statements: 语句
+user_details: 用户详情
+users: 用户
+layout: 布局
+layout_tree: 树状
+layout_force: 力导向
+refresh: 刷新
+include_child_nodes: 包含子节点
+child_nodes: 子节点

@@ -1,0 +1,1037 @@
+---
+about: O programie
+actions: Akcje
+active_duration: Czas aktywności
+add: Dodaj
+add_a_field: Dodaj pole
+add_a_firmware: Dodaj firmware
+add_a_forward_payload: Dodaj przekazywanie payloadu
+add_a_gateway: Dodaj bramę
+add_a_handler: Dodaj handler
+add_a_node: Dodaj węzeł
+add_a_schedule: Dodaj harmonogram
+add_a_policy: Dodaj politykę
+add_a_service_account: Dodaj konto usługi
+add_a_source: Dodaj źródło
+add_a_task: Dodaj zadanie
+add_a_user: Dodaj użytkownika
+add_a_virtual_assistant: Dodaj asystenta wirtualnego
+add_a_virtual_device: Dodaj urządzenie wirtualne
+add_an_item: Dodaj element
+add_widget: Dodaj widżet
+address: Adres
+agent_user_id: ID użytkownika agenta
+alerts_empty_message: Obecnie nie ma żadnych alertów.
+alerts_empty_title: Nie znaleziono alertów
+alive_check_interval: Interwał sprawdzania aktywności
+all_rights_reserved: Wszelkie prawa zastrzeżone
+allow_overwrite: Zezwól na nadpisanie
+apache_license_2: Apache License 2.0
+api: API
+ask_confirmation: Poproś o potwierdzenie
+assigned_firmware: Przypisany firmware
+assigned_nodes: Przypisane węzły
+auto_disable: Automatyczne wyłączanie
+auto_update: Automatyczna aktualizacja
+axis: Oś
+backup: Kopia zapasowa
+backup_and_restore: Kopia zapasowa i przywracanie
+backup_locations: Lokalizacje kopii zapasowych
+battery: Bateria
+baud_rate: Prędkość transmisji
+body: Treść
+bridge: Most
+brightness: Jasność
+broker: Broker
+browse: Przeglądaj
+build_date: Data kompilacji
+button: Przycisk
+button_text: Tekst przycisku
+cancel: Anuluj
+chart_configuration: Konfiguracja wykresu
+chart_type: Typ wykresu
+chat_ids: ID czatów
+clear: Wyczyść
+clear_all: Wyczyść wszystko
+color: Kolor
+color_temperature: Temperatura barwowa
+column_display: Wyświetlanie kolumn
+conditions: Warunki
+configuration: Konfiguracja
+configure_via: Konfiguruj przez
+confirm_password: Potwierdź hasło
+confirmation_message: Komunikat potwierdzenia
+connection_timeout: Limit czasu połączenia
+control_configuration: Konfiguracja sterowania
+control_type: Typ sterowania
+copied: Skopiowano
+copy: Kopiuj
+corner_smoothing: Wygładzanie narożników
+cpu: CPU
+cpu_disabled: CPU wyłączone
+create_new: Utwórz nowy
+created_on: Utworzono
+cron_expression: Wyrażenie cron
+current_password: Aktualne hasło
+cursor_tooltip: Etykieta kursora
+custom_data: Dane niestandardowe
+custom_mapping: Mapowanie niestandardowe
+custom_variables: Zmienne niestandardowe
+dampening: Tłumienie
+dashboard: Pulpit
+data: Dane
+data_repository: Repozytorium danych
+data_repository_add_an_entry: "Repozytorium danych: dodaj wpis"
+data_repository_modify_an_entry: "Repozytorium danych: zmień wpis"
+data_retrieved_from_server: Dane pobrane z serwera
+data_type: Typ danych
+date_yyyy_mm_dd: Data (rrrr-mm-dd)
+day_of_month: Dzień miesiąca
+day_of_week: Dni tygodnia
+delete: Usuń
+description: Opis
+destination_field: Pole docelowe
+detailed_filter: Filtr szczegółowy
+details: Szczegóły
+device_filter: Filtr urządzeń
+device_type: Typ urządzenia
+dialog:
+  clear_sleeping_queue_heading: Wyczyścić kolejkę?
+  clear_sleeping_queue_msg: Wszystkie komunikaty w kolejce uśpienia zostaną odrzucone
+  delete_resource_msg: Czy na pewno chcesz usunąć wybrane elementy?
+  delete_title_backup: Usunąć pliki kopii zapasowych?
+  delete_title_dashboard: Usunąć pulpit?
+  delete_title_data_repository: Usunąć repozytoria danych?
+  delete_title_field: Usunąć pola?
+  delete_title_firmware: Usunąć firmware?
+  delete_title_forward_payload: Usunąć przekazywania payloadów?
+  delete_title_gateway: Usunąć bramy?
+  delete_title_handler: Usunąć handlery?
+  delete_title_node: Usunąć węzły?
+  delete_title_schedule: Usunąć harmonogramy?
+  delete_title_service_account: Usunąć konto usługi?
+  regenerate_token_heading: "Wygenerować ponownie token konta usługi?"
+  regenerate_token_msg: "To unieważnia bieżący token. Wszystko, co go używa, przestanie działać. Nowy token zostanie pokazany tylko raz."
+  delete_title_user: Usunąć użytkownika?
+  delete_title_policy: Usunąć politykę?
+  delete_title_source: Usunąć źródła?
+  delete_title_task: Usunąć zadania?
+  delete_title_virtual_assistant: Usunąć asystenta wirtualnego?
+  delete_title_virtual_device: Usunąć urządzenie wirtualne?
+  node_reset_heading: Zresetować węzeł?
+  node_reset_msg: "Czy na pewno chcesz zresetować wybrane węzły?<br/>Po tej operacji:<3><0>Konfiguracja zostanie przywrócona do ustawień fabrycznych.</0><1>Możesz utracić dostęp do wybranych węzłów z MyController!</1></3>"
+  reboot_nodes_heading: Uruchomić węzeł ponownie?
+  reboot_nodes_msg: Czy na pewno chcesz ponownie uruchomić wybrane węzły?
+  reset_msg_jwt_secret: "Czy na pewno chcesz zresetować sekret JWT? Po tej operacji wszystkie istniejące sesje na tym serwerze staną się nieważne, a Ty zostaniesz wylogowany!"
+  reset_title_jwt_secret: Resetuj sekret JWT
+  restore_heading: Potwierdzić przywracanie?
+  restore_msg: "Czy na pewno chcesz przywrócić dane z wybranego pliku kopii zapasowej?<br/>Po tej operacji:<3><0>Dane serwera zostaną przywrócone do <1>{{fileName}}</1></0><1>Tej operacji nie można cofnąć</1><2>Zawsze wykonuj kopię zapasową przed przywracaniem</2><3>Może być konieczne ręczne uruchomienie serwera</3></3>"
+disable: Wyłącz
+disable_scrollbar: Wyłącz pasek przewijania
+disabled: Wyłączone
+disabled_all: Wszystko wyłączone
+discover_nodes: Wykryj węzły
+disk: Dysk
+disks: Dyski
+display_name: Nazwa wyświetlana
+display_percentage: Wyświetl procent
+display_text: Tekst wyświetlany
+display_value: Wyświetl wartość
+do_update: Aktualizuj
+documentation: Dokumentacja
+down: W dół
+download: Pobierz
+drop_down_position: Pozycja listy rozwijanej
+duration: Czas trwania
+edit: Edytuj
+edit_dashboard_settings: Edytuj ustawienia pulpitu
+share_with: "Udostępnij"
+share_with_help: "Wpisz nazwę użytkownika. Bez listy. Zapis pozwala zmieniać pulpit. Bez zaznaczenia można tylko oglądać."
+share_with_invalid: "Wpisz każdą nazwę użytkownika raz, bez spacji. Nie podawaj własnej."
+share_write: "Zapis"
+edit_widget_settings: Edytuj ustawienia widżetu
+email: E-mail
+edit_statement: Edytuj instrukcję
+effect: Efekt
+enable: Włącz
+enabled: Włączone
+encryption_key: Klucz szyfrowania
+endpoint: Punkt końcowy
+endpoints: Punkty końcowe
+entities: Encje
+error:
+  console:
+    invalid_login_credentials: Nieprawidłowe dane logowania.
+    login_msg_loading_failed: Błąd podczas pobierania komunikatu logowania
+evaluation: Ocena
+evaluations: Oceny
+event_filters: Filtry zdarzeń
+events: Zdarzenia
+executed_count: Liczba wykonań
+execution_interval: Interwał wykonania
+execution_interval_0h0m0s: Interwał wykonania (0h0m0s)
+execution_mode: Tryb wykonania
+experimental: Eksperymentalne
+expires_on: Wygasa
+export_type: Typ eksportu
+'false': 'False'
+favorite: Ulubione
+fetch_info: Pobierz informacje
+fetching: Pobieranie
+field: Pole
+field_details: Szczegóły pola
+field_id: ID pola
+fields: Pola
+file_details: Szczegóły pliku
+file_uploaded_successfully: Plik został przesłany pomyślnie
+filename: Nazwa pliku
+filename_placeholder: "Przeciągnij plik tutaj lub przeglądaj, aby przesłać"
+fill_opacity_%: Nieprzezroczystość wypełnienia (%)
+filter: Filtr
+filter_type: Typ filtra
+filters: Filtry
+firmware_details: Szczegóły firmware
+firmware_file: Plik firmware
+firmware_update: Aktualizacja firmware
+firmwares: Firmware
+flush_interval: Interwał opróżniania
+forgot_username_or_password: Nie pamiętasz nazwy użytkownika lub hasła?
+form_generic_error_message: "Sprawdź błędy i/lub pola obowiązkowe (*)"
+form_view: Widok formularza
+forum: Forum
+forward_payload: Przekazywanie payloadu
+forward_payload_details: Szczegóły przekazywania payloadu
+frequency: Częstotliwość
+from: Od
+from_email: E-mail nadawcy
+full_name: Imię i nazwisko
+function: Funkcja
+gateway: Brama
+gateway_details: Szczegóły bramy
+gateway_id: ID bramy
+gateways: Bramy
+all_gateways: Wszystkie bramy
+all_nodes: Wszystkie węzły
+show_sources: Pokaż źródła
+show_fields: Pokaż pola
+select_gateway: Brama
+no_topology_nodes: Brak węzłów do wyświetlenia
+no_topology_nodes_for_gateway: Nie znaleziono węzłów dla tej bramy
+geo_location: Lokalizacja GEO
+git_commit: Commit Git
+global_configuration: Konfiguracja globalna
+golang_version: Wersja GoLang
+handler: Handler
+handler_details: Szczegóły handlera
+handler_parameters: Parametry handlera
+handler_type: Typ handlera
+handlers: Handlery
+header_name: Nazwa nagłówka
+headers: Nagłówki
+heartbeat_request: Żądanie heartbeat
+height_px: Wysokość (px)
+helper_text:
+  invalid_address_esphome: "Nieprawidłowy adres, przykład: node1.local:6053"
+  invalid_api: Nieprawidłowe API
+  invalid_backup_retention_count: "Nieprawidłowa liczba przechowywanych kopii, 0 oznacza brak limitu"
+  invalid_baud_rate: Nieprawidłowa prędkość transmisji
+  invalid_broker_url: Nieprawidłowy URL brokera
+  invalid_current_password: Wprowadź aktualne hasło
+  invalid_data: Nieprawidłowe dane
+  invalid_date: Nieprawidłowa data
+  invalid_day_of_month: Nieprawidłowy dzień miesiąca
+  invalid_directory: Nieprawidłowy katalog
+  invalid_duration: Nieprawidłowy czas trwania
+  invalid_email: Nieprawidłowy e-mail
+  invalid_execution_interval_empty: Interwał wykonania nie może być pusty
+  invalid_field_id: "Nieprawidłowe ID pola. Znaki, min=1, max=100"
+  invalid_filters: Nieprawidłowe filtry
+  invalid_height: Nieprawidłowa wysokość
+  invalid_host: Nieprawidłowy host
+  invalid_id: "Nieprawidłowe ID. Znaki, min=4, max=100, spacje niedozwolone"
+  invalid_interval: Nieprawidłowy interwał
+  invalid_key: "Nieprawidłowy klucz. Znaki, min=1 i max=100"
+  invalid_key_path: Ścieżka klucza nie może być pusta
+  invalid_latitude: Nieprawidłowa szerokość geograficzna
+  invalid_limit: Nieprawidłowy limit
+  invalid_location: Nieprawidłowa lokalizacja
+  invalid_longitude: Nieprawidłowa długość geograficzna
+  invalid_maximum_backup: "Nieprawidłowa maksymalna liczba kopii. Liczba całkowita, min=0"
+  invalid_name: "Nieprawidłowa nazwa. Znaki, min=2, max=100"
+  invalid_node_id: "Nieprawidłowe ID węzła. Znaki, min=1 i max=100"
+  invalid_offset: Nieprawidłowe przesunięcie
+  invalid_path: Nieprawidłowa ścieżka
+  invalid_payload: Nieprawidłowy payload
+  invalid_port: Nieprawidłowy port
+  invalid_prefix: Nieprawidłowy prefiks
+  invalid_profile_confirm_password: Nieprawidłowe potwierdzenie hasła
+  invalid_profile_password: "Nieprawidłowe hasło. Znaki, min=3, max=100"
+  invalid_profile_username: "Nieprawidłowa nazwa użytkownika. Znaki, min=3, max=100, spacje niedozwolone"
+  invalid_repeat_count: Nieprawidłowa liczba powtórzeń
+  invalid_response_code: "Wprowadź prawidłowy kod odpowiedzi, 0 aby zignorować"
+  invalid_retry_count: "Nieprawidłowa liczba ponowień. Liczba całkowita, min=0"
+  invalid_script_empty: Skrypt nie może być pusty
+  invalid_server_url: Nieprawidłowy URL serwera
+  invalid_source_id: "Nieprawidłowe ID źródła. Znaki, min=1 i max=100"
+  invalid_text: "Nieprawidłowy tekst. Znaki, min=1 i max=100"
+  invalid_time: Nieprawidłowy czas
+  invalid_title: Nieprawidłowy tytuł
+  invalid_token: Nieprawidłowy token
+  invalid_topic: Nieprawidłowy temat
+  invalid_type: Nieprawidłowy typ
+  invalid_url: Nieprawidłowy URL
+  invalid_username: Nieprawidłowa nazwa użytkownika
+  invalid_password: Nieprawidłowe hasło
+  password_leave_empty: "Pozostaw puste, aby zachować aktualne hasło"
+  service_account_user: "Pozostaw puste, aby utworzyć dla siebie. Wybierz użytkownika, aby utworzyć konto dla niego."
+  invalid_value: Nieprawidłowa wartość
+  invalid_width: Nieprawidłowa szerokość
+hide_border: Ukryj obramowanie
+hide_header: Ukryj nagłówek
+hide_status_column: Ukryj kolumnę statusu
+hide_value_column: Ukryj kolumnę wartości
+host: Host
+host_id: ID hosta
+host_ids: ID hostów
+html: HTML
+hue: Odcień
+icon_or_image_location: Lokalizacja ikony lub obrazu
+id: ID
+ignore_duplicate: Ignoruj duplikaty
+image_source: Źródło obrazu
+image_type: Typ obrazu
+in_progress: W toku
+inactive_duration: Czas nieaktywności
+include_configuration: Dołącz konfigurację
+include_global_configuration: Dołącz konfigurację globalną
+include_insecure_share: Dołącz udział niezabezpieczony
+include_secure_share: Dołącz udział zabezpieczony
+insecure: Niezabezpieczone
+internal_message_ack: Potwierdzenie komunikatu wewnętrznego
+interpolation: Interpolacja
+interval: Interwał
+interval_0h0m0s: Interwał (0h0m0s)
+invalid_file: Nieprawidłowy plik
+is_sleep_node: Węzeł uśpiony
+is_static: Statyczny
+javascript: Javascript
+json: JSON
+jwt_secret: JWT Secret
+keep_me_logged_in_30_days: Pozostań zalogowany przez 30 dni.
+key: Klucz
+key_path: Ścieżka klucza
+label: Etykieta
+labels: Etykiety
+language: Język
+last_evaluation: Ostatnia ocena
+last_modified: Ostatnia zmiana
+last_run: Ostatnie uruchomienie
+last_seen: Ostatnio widziany
+last_status: Ostatni status
+last_success: Ostatni sukces
+latitude: Szerokość geograficzna
+legend_orientation: Orientacja legendy
+legend_position: Pozycja legendy
+library_version: Wersja biblioteki
+light: Światło
+limit: Limit
+loading: Ładowanie
+location: Lokalizacja
+location_name: Nazwa lokalizacji
+locations: Lokalizacje
+log_in: Zaloguj się
+log_rotate_interval: Interwał rotacji dziennika
+login: Logowanie
+login_page: Strona logowania
+login_to_your_account: Zaloguj się na swoje konto
+logout: Wyloguj
+longitude: Długość geograficzna
+mapping: Mapowanie
+mark_all_read: Oznacz wszystkie jako przeczytane
+markdown: Markdown
+markdown_v2: Markdown v2
+match_all: Dopasuj wszystkie
+max_y_axis: Maks. (oś Y)
+maximum: Maksimum
+maximum_age: Maksymalny wiek
+maximum_backup: Maksymalna liczba kopii
+maximum_size: Maksymalny rozmiar
+maximum_value: Wartość maksymalna
+memory: Pamięć
+memory_disabled: Pamięć wyłączona
+message: Komunikat
+message_logger: Rejestrator komunikatów
+method: Metoda
+metric_configuration: Konfiguracja metryk
+metric_function: Funkcja metryki
+metric_interval: Interwał metryki
+metric_type: Typ metryki
+metrics: Metryki
+metrics_database_disabled: "OSTRZEŻENIE: baza metryk wyłączona"
+min_y_axis: Min. (oś Y)
+minimum: Minimum
+minimum_value: Wartość minimalna
+minimum_width: Minimalna szerokość
+mixed_resources: Zasoby mieszane
+modified_on: Zmieniono
+name: Nazwa
+name_key: Klucz nazwy
+never_expire: Nigdy nie wygasa
+new: Nowy
+new_password: Nowe hasło
+no_change_since: Bez zmian od
+a_few_seconds_ago: kilka sekund temu
+in_a_few_seconds: za kilka sekund
+no_dashboard_message: Brak pulpitu do wczytania.
+no_dashboard_title: Brak dostępnych pulpitów
+no_data: Brak danych
+no_labels: Brak etykiet
+no_login_message: Nie ustawiono komunikatu logowania
+node: Węzeł
+node_configuration: Konfiguracja węzła
+node_details: Szczegóły węzła
+node_endpoints: Punkty końcowe węzła
+node_id: ID węzła
+node_state_updater: Aktualizacja stanu węzła
+nodes: Węzły
+none: Brak
+notifications: Powiadomienia
+number_of_axis: Liczba osi
+occurrences: Wystąpienia
+'off': 'OFF'
+off_text: Tekst OFF
+offset_0h0m0s: Przesunięcie (0h0m0s)
+offset_y_%: Przesunięcie Y (%)
+'on': 'ON'
+on_button: Przycisk ON
+on_receive: Przy odbiorze
+on_send: Przy wysyłaniu
+on_text: Tekst ON
+operations: Operacje
+operator: Operator
+options: Opcje
+opts:
+  backup_provider:
+    desc_disk: Zapisz kopię zapasową na dysk
+    label_disk: Dysk
+  button_type:
+    label_danger: Niebezpieczeństwo (czerwony)
+    label_primary: Główny (niebieski)
+    label_secondary: Dodatkowy (niebieski)
+    label_warning: Ostrzeżenie (żółty)
+  chart_group_type:
+    desc_group_chart: Jedna oś z wieloma zasobami
+    desc_mixed_chart: Wiele osi z wieloma zasobami
+    desc_pie_chart: Pojedynczy wykres kołowy
+    label_group_chart: Wykres grupowy
+    label_mixed_chart: Wykres mieszany
+    label_pie_chart: Wykres kołowy
+  chart_interpolation:
+    label_basis: Basis
+    label_cardinal: Cardinal
+    label_catmull_rom: CatmullRom
+    label_linear: Liniowa
+    label_monotone_x: MonotoneX
+    label_monotone_y: MonotoneY
+    label_natural: Naturalna
+    label_step: Krok
+    label_step_after: Krok po
+    label_step_before: Krok przed
+  chart_type:
+    desc_area_chart: Wykres obszarowy
+    desc_bar_chart: Wykres słupkowy
+    desc_line_chart: Wykres liniowy
+    desc_pie_chart: Wykres kołowy
+    desc_scatter_chart: Wykres punktowy
+    label_area_chart: Wykres obszarowy
+    label_bar_chart: Wykres słupkowy
+    label_line_chart: Wykres liniowy
+    label_pie_chart: Wykres kołowy
+    label_scatter_chart: Wykres punktowy
+  code_editor_language:
+    label_html: HTML
+    label_javascript: Javascript
+    label_json: JSON
+    label_plaintext: Zwykły tekst
+    label_xml: XML
+    label_yaml: YAML
+  control_type:
+    label_mixed_control: Sterowanie mieszane
+    label_switch_button: Przycisk przełącznika
+    label_switch_toggle: Przełącznik
+  control_type_mixed:
+    label_button_push: Przycisk chwilowy
+    label_input: Pole wprowadzania
+    label_options_select: Wybór opcji
+    label_options_tab: Opcje kart
+    label_slider: Suwak
+    label_switch_button: Przycisk przełącznika
+    label_switch_toggle: Przełącznik
+  dampening:
+    desc_active_duration: Czas aktywności zadania
+    desc_consecutive: Liczba kolejnych wystąpień
+    desc_evaluation: Liczba wystąpień w N ocenach
+    desc_none: Wyłącz funkcję tłumienia
+    label_active_duration: Czas aktywności
+    label_consecutive: Kolejne
+    label_evaluation: Ocena
+    label_none: Brak
+  data_unit:
+    label_bytes: Bajty
+    label_eib: Eksbibajty (EiB)
+    label_gib: Gibibajty (GiB)
+    label_kib: Kibibajty (KiB)
+    label_mib: Mebibajty (MiB)
+    label_pib: Pebibajty (PiB)
+    label_tib: Tebibajty (TiB)
+  event_type:
+    label_created: Utworzono
+    label_deleted: Usunięto
+    label_requested: Żądano
+    label_updated: Zaktualizowano
+  gw_msg_logger:
+    desc_file_logger: Komunikaty będą zapisywane w pliku
+    desc_none: Komunikaty nie będą rejestrowane
+    label_file_logger: Rejestrator plikowy
+    label_none: Brak
+  gw_protocol:
+    desc_ethernet: Protokół Ethernet
+    desc_http: Protokół HTTP
+    desc_mqtt: Protokół MQTT
+    desc_serial: Protokół szeregowy
+    label_ethernet: Ethernet
+    label_http: HTTP
+    label_mqtt: MQTT
+    label_serial: Szeregowy
+  gw_provider:
+    desc_esphome: esphome.io
+    desc_generic: Dostawca ogólny
+    desc_mysensors_v2: MySensors.org wersja 2.x
+    desc_philips_hue: developers.meethue.com
+    desc_system_monitoring: Przechwytuje zasoby systemowe i raporty
+    desc_tasmota: tasmota.github.io
+    label_esphome: ESPHome
+    label_generic: Ogólny
+    label_mysensors_v2: MySensors V2
+    label_philips_hue: PhilipsHue
+    label_system_monitoring: Monitorowanie systemu
+    label_tasmota: Tasmota
+  handler_type:
+    desc_backup: Wykonaj kopię zapasową serwera
+    desc_email: Wysyła e-mail
+    desc_noop: Handler bez operacji
+    desc_resource: Wewnętrzne działania związane z zasobami
+    desc_telegram: Wysyła tekst do Telegrama
+    desc_webhook: Wywołuje URL webhooka
+    label_backup: Kopia zapasowa
+    label_email: E-mail
+    label_noop: Noop
+    label_resource: Zasób
+    label_telegram: Telegram
+    label_webhook: Webhook
+  http_method:
+    label_delete: DELETE
+    label_get: GET
+    label_post: POST
+    label_put: PUT
+  image_load_type:
+    desc_custom_mapping: Wyświetl zmapowany obraz z wartości pola
+    desc_image: Obraz zakodowany w Base64 z wartości pola
+    label_custom_mapping: Mapowanie niestandardowe
+    label_image: Surowy obraz
+  image_rotation:
+    desc_rotate_180: Obróć o 180°
+    desc_rotate_left_90: Obróć w lewo o 90°
+    desc_rotate_none: Bez obrotu
+    desc_rotate_right_90: Obróć w prawo o 90°
+    label_rotate_180: Obróć o 180°
+    label_rotate_left_90: Obróć w lewo o 90°
+    label_rotate_none: Brak
+    label_rotate_right_90: Obróć w prawo o 90°
+  image_source:
+    desc_disk: Obraz z lokalnej ścieżki dysku
+    desc_field: Dane obrazu z zasobu pola
+    desc_url: Obraz z URL
+    label_disk: Dysk
+    label_field: Pole
+    label_url: URL
+  interval:
+    label_day_01: 1 dzień
+    label_hour_01: 1 godzina
+    label_hour_03: 3 godziny
+    label_hour_06: 6 godzin
+    label_minute_01: 1 minuta
+    label_minute_02: 2 minuty
+    label_minute_03: 3 minuty
+    label_minute_05: 5 minut
+    label_minute_10: 10 minut
+    label_minute_15: 15 minut
+    label_minute_30: 30 minut
+    label_never: Nigdy
+    label_second_01: 1 sekunda
+    label_second_05: 5 sekund
+    label_second_10: 10 sekund
+    label_second_15: 15 sekund
+    label_second_30: 30 sekund
+    label_second_45: 45 sekund
+  legend_orientation:
+    desc_horizontal: Umieszcza w pozycji poziomej
+    desc_vertical: Umieszcza w pozycji pionowej
+    label_horizontal: Poziomo
+    label_vertical: Pionowo
+  legend_position:
+    desc_bottom_center: Na dole na środku
+    desc_bottom_left: Na dole po lewej
+    desc_right: Po prawej stronie
+    desc_top_left: Na górze po lewej
+    label_bottom_center: Dół środek
+    label_bottom_left: Dół lewo
+    label_right: Prawo
+    label_top_left: Góra lewo
+  light_type:
+    desc_cw_ww: Zimna biel i ciepła biel
+    desc_rgb: Światło RGB
+    desc_rgb_cw: RGB z zimną bielą
+    desc_rgb_cw_ww: RGB z zimną i ciepłą bielą
+    desc_single: "Pojedyncze, zimna biel lub ciepła biel"
+    label_cw_ww: CW WW
+    label_rgb: RGB
+    label_rgb_cw: RGB CW
+    label_rgb_cw_ww: RGB CW WW
+    label_single: Pojedyncze
+  metric_duration:
+    label_day_002: Ostatnie 2 dni
+    label_day_007: Ostatnie 7 dni
+    label_day_030: Ostatnie 30 dni
+    label_day_060: Ostatnie 60 dni
+    label_day_090: Ostatnie 90 dni
+    label_day_180: Ostatnie 180 dni
+    label_day_365: Ostatnie 365 dni
+    label_hour_01: Ostatnia 1 godzina
+    label_hour_02: Ostatnie 2 godziny
+    label_hour_03: Ostatnie 3 godziny
+    label_hour_06: Ostatnie 6 godzin
+    label_hour_12: Ostatnie 12 godzin
+    label_hour_24: Ostatnie 24 godziny
+    label_minute_30: Ostatnie 30 minut
+  metric_function:
+    label_count: Liczba
+    label_maximum: Maksimum
+    label_mean: Średnia
+    label_median: Mediana
+    label_minimum: Minimum
+    label_percentile_50: 50. percentyl
+    label_percentile_75: 75. percentyl
+    label_percentile_95: 95. percentyl
+    label_percentile_99: 99. percentyl
+    label_sum: Suma
+  metric_type:
+    label_binary: Binarny
+    label_counter: Licznik
+    label_gauge: Wskaźnik
+    label_gauge_float: Wskaźnik zmiennoprzecinkowy
+    label_geo: GEO
+    label_none: Brak
+    label_string: Ciąg
+  rgb_component:
+    desc_color_picker: Predefiniowane kolory
+    desc_hue_slider: Suwak odcienia
+    label_color_picker: Szybki wybór koloru
+    label_hue_slider: Suwak odcienia
+  schedule_frequency:
+    desc_daily: Uruchamia się codziennie
+    desc_monthly: Uruchamia się raz w miesiącu
+    desc_on_date: Uruchamia się tylko raz w podanej dacie i godzinie
+    desc_weekly: Uruchamia się raz w tygodniu
+    label_daily: Codziennie
+    label_monthly: Miesięcznie
+    label_on_date: W dniu
+    label_weekly: Tygodniowo
+  schedule_type:
+    desc_cron: Wyrażenie cron
+    desc_repeat: Powtarza się w określonym interwale
+    desc_simple: "Harmonogram dzienny, tygodniowy, miesięczny"
+    desc_sunrise: Na podstawie wschodu słońca
+    desc_sunset: Na podstawie zachodu słońca
+    label_cron: Cron
+    label_repeat: Powtórz
+    label_simple: Prosty
+    label_sunrise: Wschód słońca
+    label_sunset: Zachód słońca
+  theme_color:
+    label_blue: Niebieski
+    label_cyan: Cyjan
+    label_gold: Złoty
+    label_green: Zielony
+    label_multiple_ordered: Wiele uporządkowanych
+    label_multiple_unordered: Wiele nieuporządkowanych
+    label_orange: Pomarańczowy
+    label_purple: Fioletowy
+  trait_type:
+    label_app_selector: Wybór aplikacji
+    label_arm_disarm: Uzbrojenie / rozbrojenie
+    label_brightness: Jasność
+    label_camera_stream: Strumień kamery
+    label_channel: Kanał
+    label_color_setting: Ustawienie koloru
+    label_cook: Gotowanie
+    label_dispense: Wydawanie
+    label_dock: Stacja dokująca
+    label_energy_storage: Magazyn energii
+    label_fan_speed: Prędkość wentylatora
+    label_fill: Napełnianie
+    label_humidity_setting: Ustawienie wilgotności
+    label_input_selector: Wybór wejścia
+    label_light_effects: Efekty świetlne
+    label_locator: Lokalizator
+    label_lock_unlock: Blokada / odblokowanie
+    label_media_state: Stan multimediów
+    label_modes: Tryby
+    label_network_control: Sterowanie siecią
+    label_object_detection: Wykrywanie obiektów
+    label_on_off: Włącz / wyłącz
+    label_open_close: Otwórz / zamknij
+    label_reboot: Uruchom ponownie
+    label_rotation: Obrót
+    label_run_cycle: Cykl pracy
+    label_scene: Scena
+    label_sensor_state: Stan czujnika
+    label_software_update: Aktualizacja oprogramowania
+    label_start_stop: Start / stop
+    label_status_report: Raport stanu
+    label_temperature_control: Regulacja temperatury
+    label_temperature_setting: Ustawienie temperatury
+    label_timer: Minutnik
+    label_toggles: Przełączniki
+    label_transport_control: Sterowanie odtwarzaniem
+    label_volume: Głośność
+  utilization_chart:
+    label_circle_050: Półkole
+    label_circle_075: 3/4 koła
+    label_circle_100: Pełne koło
+    label_spark_area: Miniobszar
+    label_spark_bar: Minisłupek
+    label_spark_line: Minilinia
+    label_table: Tabela
+  va_provider:
+    desc_alexa: Amazon Alexa
+    desc_google_assistant: Google Assistant
+    label_alexa: Alexa
+    label_google_assistant: Google Assistant
+  vd_type:
+    label_air_conditioner: Klimatyzator
+    label_air_cooler: Chłodnica powietrza
+    label_air_freshener: Odświeżacz powietrza
+    label_air_purifier: Oczyszczacz powietrza
+    label_audio_video_receiver: Odbiornik audio-wideo
+    label_awning: Markiza
+    label_bathtub: Wanna
+    label_bed: Łóżko
+    label_blender: Blender
+    label_blinds: Żaluzje
+    label_boiler: Kocioł
+    label_camera: Kamera
+    label_carbon_monoxide_detector: Czujnik tlenku węgla
+    label_charger: Ładowarka
+    label_closet: Szafa
+    label_coffee_maker: Ekspres do kawy
+    label_cooktop: Płyta grzewcza
+    label_curtain: Zasłona
+    label_dehumidifier: Osuszacz
+    label_dehydrator: Suszarka spożywcza
+    label_dishwasher: Zmywarka
+    label_door: Drzwi
+    label_door_bell: Dzwonek do drzwi
+    label_drawer: Szuflada
+    label_dryer: Suszarka
+    label_fan: Wentylator
+    label_faucet: Kran
+    label_fireplace: Kominek
+    label_freezer: Zamrażarka
+    label_fryer: Frytkownica
+    label_garage_door: Brama garażowa
+    label_gate: Furtka
+    label_grill: Grill
+    label_heater: Grzejnik
+    label_hood: Okap
+    label_humidifier: Nawilżacz
+    label_kettle: Czajnik
+    label_light: Światło
+    label_lock: Zamek
+    label_media_remote: Pilot multimedialny
+    label_microwave: Kuchenka mikrofalowa
+    label_mop: Mop
+    label_mower: Kosiarka
+    label_multicooker: Multicooker
+    label_network: Sieć
+    label_outlet: Gniazdko
+    label_oven: Piekarnik
+    label_pergola: Pergola
+    label_pet_feeder: Karmnik dla zwierząt
+    label_pressure_cooker: Szybkowar
+    label_radiator: Kaloryfer
+    label_refrigerator: Lodówka
+    label_router: Router
+    label_scene: Scena
+    label_security_system: System alarmowy
+    label_sensor: Czujnik
+    label_set_top_box: Dekoder
+    label_shower: Prysznic
+    label_shutter: Roleta
+    label_smoke_detector: Czujnik dymu
+    label_soundbar: Soundbar
+    label_sous_vide: Sous-vide
+    label_speaker: Głośnik
+    label_sprinkler: Zraszacz
+    label_stand_mixer: Mikser stojący
+    label_streaming_box: Odtwarzacz strumieniowy
+    label_streaming_soundbar: Soundbar strumieniowy
+    label_streaming_stick: Adapter strumieniowy
+    label_switch: Przełącznik
+    label_tank: Zbiornik
+    label_television: Telewizor
+    label_thermostat: Termostat
+    label_vacuum: Odkurzacz
+    label_valve: Zawór
+    label_washer: Pralka
+    label_water_heater: Podgrzewacz wody
+    label_water_purifier: Filtr do wody
+    label_water_softener: Zmiękczacz wody
+    label_weather_station: Stacja pogodowa
+    label_window: Okno
+    label_yogurt_maker: Jogurtownica
+  week_day:
+    label_friday: Piątek
+    label_monday: Poniedziałek
+    label_saturday: Sobota
+    label_sunday: Niedziela
+    label_thursday: Czwartek
+    label_tuesday: Wtorek
+    label_wednesday: Środa
+  widget_type:
+    desc_chart_panel: Wyświetla dane na wykresach
+    desc_control_panel: Wykonuje działania sterujące na zasobach
+    desc_empty_panel: Pusty panel
+    desc_image_panel: Wyświetla obraz z różnych źródeł
+    desc_light_panel: Steruje światłem
+    desc_utilization_panel: Wyświetla stan wykorzystania
+    label_chart_panel: Panel wykresów
+    label_control_panel: Panel sterowania
+    label_empty_panel: Pusty panel
+    label_image_panel: Panel obrazu
+    label_light_panel: Panel światła
+    label_utilization_panel: Panel wykorzystania
+others: Inne
+padding_bottom_px: Odstęp dolny (px)
+padding_left_px: Odstęp lewy (px)
+padding_right_px: Odstęp prawy (px)
+padding_top_px: Odstęp górny (px)
+panel_title: Tytuł panelu
+parameters_to_handler: Parametry do handlera
+parse_mode: Tryb analizy
+password: Hasło
+path: Ścieżka
+payload: Payload
+send: Wyślij
+payload_off: Payload OFF
+payload_on: Payload ON
+payloads: Payloady
+per_cpu_disabled: Na CPU wyłączone
+port: Port
+port_name: Nazwa portu
+post_run: Po wykonaniu
+power: Moc
+pre_delay: Opóźnienie wstępne
+pre_run: Przed wykonaniem
+prefix: Prefiks
+previous_value: Poprzednia wartość
+process: Proces
+processes: Procesy
+profile: Profil
+protocol: Protokół
+provider: Dostawca
+provider_type: Typ dostawcy
+publish: Publikuj
+qos: QoS
+query_parameters: Parametry zapytania
+queue_failed_messages: Kolejkuj nieudane komunikaty
+quick_id: Szybkie ID
+re_enable: Włącz ponownie
+re_enable_duration: Czas do ponownego włączenia
+react_version: Wersja React
+read_only: Tylko do odczytu
+reboot: Uruchom ponownie
+reconnect_delay: Opóźnienie ponownego połączenia
+refresh_interval: Interwał odświeżania
+refresh_node_info: Odśwież informacje o węźle
+reload: Przeładuj
+repeat_count: Liczba powtórzeń
+request_heartbeat: Żądaj heartbeat
+reset: Resetuj
+resetting: Resetowanie...
+resource: Zasób
+resource_by_labels: Zasób według etykiet
+resource_by_quick_id: Zasób według szybkiego ID
+resource_configuration: Konfiguracja zasobu
+resource_filters: Filtry zasobów
+resource_name: Nazwa zasobu
+resource_type: Typ zasobu
+resources: Zasoby
+response_code: Kod odpowiedzi
+restore: Przywróć
+retention_count: Liczba przechowywanych
+retry_count: Liczba ponowień
+rgb: RGB
+rgb_component: Składnik RGB
+rotation: Obrót
+round_decimal: Zaokrąglenie dziesiętne
+rule: Reguła
+run_a_backup: Wykonaj kopię zapasową
+run_backup: Wykonaj kopię zapasową
+s_no: '#'
+saturation: Nasycenie
+save: Zapisz
+schedule: Harmonogram
+schedule_details: Szczegóły harmonogramu
+schedule_type: Typ harmonogramu
+schedules: Harmonogramy
+script: Skrypt
+select_an_option: Wybierz opcję
+server: Serwer
+service_account_not_generated: Token konta usługi nie został wygenerowany
+service_account_copy_title: Kopiuj token konta usługi
+service_account_copy_warning_msg: Ten token zostanie wyświetlony tylko raz. Nie będzie przechowywany i nie będzie można go ponownie pobrać. Zapisz go teraz.
+service_account_barcode_help: "Zeskanuj ten kod, aby zalogować się tokenem."
+show_barcode: "Pokaż kod kreskowy"
+hide_barcode: "Ukryj kod kreskowy"
+regenerate_token: "Wygeneruj token ponownie"
+service_account_details: Szczegóły konta usługi
+service_accounts: Konta usług
+policies: Polityki
+policy_details: Szczegóły polityki
+settings: Ustawienia
+show_grid_x: Pokaż siatkę X
+show_grid_y: Pokaż siatkę Y
+show_title: Pokaż tytuł
+since: Od
+size: Rozmiar
+sleeping_queue: Kolejka uśpienia
+sort_order_priority: Priorytet sortowania
+source: Źródło
+source_code: Kod źródłowy
+source_details: Szczegóły źródła
+source_field: Pole źródłowe
+source_id: ID źródła
+sources: Źródła
+spec: Specyfikacja
+stack_charts: Nakładaj wykresy
+state: Stan
+status: Status
+status_at: Status o
+status_configuration: Konfiguracja statusu
+step: Krok
+storage_export_type: Typ eksportu magazynu
+stream_message_ack: Potwierdzenie komunikatu strumienia
+string: Ciąg
+stroke_width_px: Grubość linii (px)
+sub_type: Podtyp
+subject: Temat
+subscribe: Subskrybuj
+swap_disabled: Swap wyłączony
+sync_interval: Interwał synchronizacji
+system: System
+system_message: Komunikat systemowy
+table_configuration: Konfiguracja tabeli
+table_view: Widok tabeli
+target_directory: Katalog docelowy
+target_location: Lokalizacja docelowa
+task: Zadanie
+task_details: Szczegóły zadania
+tasks: Zadania
+telegram: Telegram
+temperature: Temperatura
+text: Tekst
+the_open_source_controller: The Open Source Controller
+theme: Motyw
+theme_color: Kolor motywu
+theme_dark: Ciemny
+theme_light: Jasny
+theme_system: System
+thickness: Grubość
+threshold_mode: Tryb progu
+thresholds: Progi
+thresholds_color: Kolor progów
+time_hh_mm_ss: "Czas (gg:mm:ss)"
+timeout: Limit czasu
+timestamp: Znacznik czasu
+timestamp_key: Klucz znacznika czasu
+title: Tytuł
+to: Do
+to_emails: E-maile odbiorców
+token: Token
+topology: Topologia
+topic: Temat
+trait: Cecha
+traits: Cechy
+transmit_pre_delay: Opóźnienie przed transmisją
+trigger_on_event: Wyzwól przy zdarzeniu
+'true': 'True'
+type: Typ
+unit: Jednostka
+up: W górę
+update: Aktualizuj
+update_body: Aktualizuj treść
+update_data: Aktualizuj dane
+update_endpoint: Aktualizuj punkt końcowy
+update_firmware: Aktualizuj firmware
+update_node: Aktualizuj węzeł
+update_post_run: Aktualizuj po wykonaniu
+update_pre_run: Aktualizuj przed wykonaniem
+update_query_parameters: Aktualizuj parametry zapytania
+update_resource: Aktualizuj zasób
+update_script: Aktualizuj skrypt
+update_trait: Aktualizuj cechę
+update_value: Aktualizuj wartość
+update_y_axis: Aktualizuj oś Y
+upload: Prześlij
+upload_firmware: Prześlij firmware
+url: URL
+use_global: Użyj globalnego
+use_global_encryption_key: Użyj globalnego klucza szyfrowania
+use_global_password: Użyj globalnego hasła
+use_global_style: Użyj globalnego stylu
+user_id: ID użytkownika
+username: Nazwa użytkownika
+validate_time_everyday: Sprawdzaj czas codziennie
+validity: Ważność
+value: Wartość
+value_formatter: Formatowanie wartości
+value_key: Klucz wartości
+variable: Zmienna
+variable_name: Nazwa zmiennej
+variables: Zmienne
+version: Wersja
+virtual_assistant: Asystent wirtualny
+virtual_assistant_details: Szczegóły asystenta wirtualnego
+virtual_assistants: Asystenci wirtualni
+virtual_device_details: Szczegóły urządzenia wirtualnego
+virtual_devices: Urządzenia wirtualne
+web_console: Konsola internetowa
+webhook: Webhook
+websocket_disconnected: Websocket rozłączony
+welcome_to_mycontroller: Witamy w MyController
+width_px: Szerokość (px)
+y_axis: Oś Y
+y_axis_configuration: Konfiguracja osi Y
+yaml: YAML
+yaml_view: Widok YAML
+statement: Instrukcja
+statements: Instrukcje
+user_details: Szczegóły użytkownika
+users: Użytkownicy
+layout: Układ
+layout_tree: Drzewo
+layout_force: Siłowy
+refresh: Odśwież
+include_child_nodes: Dołącz węzły potomne
+child_nodes: Węzły potomne

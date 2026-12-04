@@ -1,0 +1,28 @@
+# This secret should be same as given in the server configuration file.
+secret: 5a2f6ff25b0025aeae12ae096363b51a
+
+directories:
+  data: mc_home/data
+  logs: mc_home/logs
+  tmp: mc_home/tmp
+
+logger:
+  mode: record_all
+  encoding: console
+  enable_stacktrace: false
+  level:
+    core: info
+
+bus:
+  type: natsio
+  topic_prefix: mc_server
+  server_url: nats://192.168.1.21:4222
+  insecure: false
+  connection_timeout: 10s
+
+handler:
+  disabled: false
+  types: []
+  ids: []
+  labels:
+    location: external_handler1

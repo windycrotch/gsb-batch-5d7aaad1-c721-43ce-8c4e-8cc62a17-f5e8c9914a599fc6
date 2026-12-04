@@ -1,0 +1,1037 @@
+---
+about: אודות
+actions: פעולות
+active_duration: משך פעילות
+add: הוסף
+add_a_field: הוסף שדה
+add_a_firmware: הוסף קושחה
+add_a_forward_payload: הוסף העברת Payload
+add_a_gateway: הוסף שער
+add_a_handler: הוסף Handler
+add_a_node: הוסף צומת
+add_a_schedule: הוסף לוח זמנים
+add_a_policy: הוסף מדיניות
+add_a_service_account: הוסף חשבון שירות
+add_a_source: הוסף מקור
+add_a_task: הוסף משימה
+add_a_user: הוסף משתמש
+add_a_virtual_assistant: הוסף עוזר וירטואלי
+add_a_virtual_device: הוסף התקן וירטואלי
+add_an_item: הוסף פריט
+add_widget: "הוסף ווידג'ט"
+address: כתובת
+agent_user_id: מזהה משתמש סוכן
+alerts_empty_message: אין כרגע התראות.
+alerts_empty_title: לא נמצאו התראות
+alive_check_interval: מרווח בדיקת פעילות
+all_rights_reserved: כל הזכויות שמורות
+allow_overwrite: אפשר דריסה
+apache_license_2: Apache License 2.0
+api: API
+ask_confirmation: בקש אישור
+assigned_firmware: קושחה מוקצית
+assigned_nodes: צמתים מוקצים
+auto_disable: השבתה אוטומטית
+auto_update: עדכון אוטומטי
+axis: ציר
+backup: גיבוי
+backup_and_restore: גיבוי ושחזור
+backup_locations: מיקומי גיבוי
+battery: סוללה
+baud_rate: קצב באוד
+body: גוף
+bridge: גשר
+brightness: בהירות
+broker: ברוקר
+browse: עיון
+build_date: תאריך בנייה
+button: לחצן
+button_text: טקסט לחצן
+cancel: ביטול
+chart_configuration: הגדרות תרשים
+chart_type: סוג תרשים
+chat_ids: "מזהי צ'אט"
+clear: נקה
+clear_all: נקה הכל
+color: צבע
+color_temperature: טמפרטורת צבע
+column_display: תצוגת עמודות
+conditions: תנאים
+configuration: תצורה
+configure_via: הגדר באמצעות
+confirm_password: אישור סיסמה
+confirmation_message: הודעת אישור
+connection_timeout: זמן קצוב לחיבור
+control_configuration: הגדרות בקרה
+control_type: סוג בקרה
+copied: הועתק
+copy: העתק
+corner_smoothing: החלקת פינות
+cpu: CPU
+cpu_disabled: CPU מושבת
+create_new: צור חדש
+created_on: נוצר ב
+cron_expression: ביטוי Cron
+current_password: סיסמה נוכחית
+cursor_tooltip: תיאור סמן
+custom_data: נתונים מותאמים
+custom_mapping: מיפוי מותאם
+custom_variables: משתנים מותאמים
+dampening: ריסון
+dashboard: לוח מחוונים
+data: נתונים
+data_repository: מאגר נתונים
+data_repository_add_an_entry: "מאגר נתונים: הוסף רשומה"
+data_repository_modify_an_entry: "מאגר נתונים: ערוך רשומה"
+data_retrieved_from_server: הנתונים נשלפו מהשרת
+data_type: סוג נתונים
+date_yyyy_mm_dd: תאריך (yyyy-mm-dd)
+day_of_month: יום בחודש
+day_of_week: ימי השבוע
+delete: מחק
+description: תיאור
+destination_field: שדה יעד
+detailed_filter: מסנן מפורט
+details: פרטים
+device_filter: מסנן התקנים
+device_type: סוג התקן
+dialog:
+  clear_sleeping_queue_heading: לנקות את התור?
+  clear_sleeping_queue_msg: כל ההודעות בתור השינה יימחקו
+  delete_resource_msg: האם למחוק את הפריטים שנבחרו?
+  delete_title_backup: למחוק קובצי גיבוי?
+  delete_title_dashboard: למחוק לוח מחוונים?
+  delete_title_data_repository: למחוק מאגרי נתונים?
+  delete_title_field: למחוק שדות?
+  delete_title_firmware: למחוק קושחה?
+  delete_title_forward_payload: למחוק העברות Payload?
+  delete_title_gateway: למחוק שערים?
+  delete_title_handler: למחוק Handlers?
+  delete_title_node: למחוק צמתים?
+  delete_title_schedule: למחוק לוחות זמנים?
+  delete_title_service_account: למחוק חשבון שירות?
+  regenerate_token_heading: "ליצור מחדש את אסימון חשבון השירות?"
+  regenerate_token_msg: "פעולה זו משמידה את האסימון הנוכחי. כל מה שמשתמש בו יפסיק לעבוד. האסימון החדש מוצג פעם אחת."
+  delete_title_user: למחוק משתמש?
+  delete_title_policy: למחוק מדיניות?
+  delete_title_source: למחוק מקורות?
+  delete_title_task: למחוק משימות?
+  delete_title_virtual_assistant: למחוק עוזר וירטואלי?
+  delete_title_virtual_device: למחוק התקן וירטואלי?
+  node_reset_heading: לאפס צומת?
+  node_reset_msg: "האם לאפס את הצמתים שנבחרו?<br/>לאחר פעולה זו:<3><0>התצורה תשוחזר להגדרות היצרן.</0><1>ייתכן שתאבד גישה לצמתים שנבחרו מ-MyController!</1></3>"
+  reboot_nodes_heading: להפעיל מחדש צומת?
+  reboot_nodes_msg: האם להפעיל מחדש את הצמתים שנבחרו?
+  reset_msg_jwt_secret: "האם לאפס את סוד ה-JWT? לאחר פעולה זו כל ההפעלות הקיימות בשרת זה יתבטלו וגם אתה תנותק!"
+  reset_title_jwt_secret: איפוס סוד JWT
+  restore_heading: לאשר פעולת שחזור?
+  restore_msg: "האם לשחזר מקובץ הגיבוי שנבחר?<br/>לאחר פעולה זו:<3><0>נתוני השרת ישוחזרו אל <1>{{fileName}}</1></0><1>לא ניתן לבטל פעולה זו</1><2>יש תמיד לגבות לפני שחזור</2><3>ייתכן שיהיה צורך להפעיל את השרת ידנית</3></3>"
+disable: השבת
+disable_scrollbar: השבת פס גלילה
+disabled: מושבת
+disabled_all: הכל מושבת
+discover_nodes: גלה צמתים
+disk: דיסק
+disks: דיסקים
+display_name: שם תצוגה
+display_percentage: הצג אחוזים
+display_text: טקסט תצוגה
+display_value: הצג ערך
+do_update: בצע עדכון
+documentation: תיעוד
+down: למטה
+download: הורד
+drop_down_position: מיקום תפריט נפתח
+duration: משך
+edit: ערוך
+edit_dashboard_settings: ערוך הגדרות לוח מחוונים
+share_with: "שיתוף עם"
+share_with_help: "הקלידו שם משתמש. אין רשימה. כתיבה מאפשרת לשנות את לוח המחוונים. בלי סימון אפשר רק לצפות."
+share_with_invalid: "הקלידו כל שם משתמש פעם אחת, בלי רווחים. אל תשתמשו בשם שלכם."
+share_write: "כתיבה"
+edit_widget_settings: "ערוך הגדרות ווידג'ט"
+email: דוא״ל
+edit_statement: ערוך הצהרה
+effect: אפקט
+enable: הפעל
+enabled: מופעל
+encryption_key: מפתח הצפנה
+endpoint: נקודת קצה
+endpoints: נקודות קצה
+entities: ישויות
+error:
+  console:
+    invalid_login_credentials: פרטי התחברות שגויים.
+    login_msg_loading_failed: שגיאה בטעינת הודעת ההתחברות
+evaluation: הערכה
+evaluations: הערכות
+event_filters: מסנני אירועים
+events: אירועים
+executed_count: מספר ביצועים
+execution_interval: מרווח ביצוע
+execution_interval_0h0m0s: מרווח ביצוע (0h0m0s)
+execution_mode: מצב ביצוע
+experimental: ניסיוני
+expires_on: פג ב
+export_type: סוג ייצוא
+'false': 'False'
+favorite: מועדף
+fetch_info: שלוף מידע
+fetching: טוען
+field: שדה
+field_details: פרטי שדה
+field_id: מזהה שדה
+fields: שדות
+file_details: פרטי קובץ
+file_uploaded_successfully: הקובץ הועלה בהצלחה
+filename: שם קובץ
+filename_placeholder: גרור קובץ לכאן או עיין להעלאה
+fill_opacity_%: אטימות מילוי (%)
+filter: מסנן
+filter_type: סוג מסנן
+filters: מסננים
+firmware_details: פרטי קושחה
+firmware_file: קובץ קושחה
+firmware_update: עדכון קושחה
+firmwares: קושחות
+flush_interval: מרווח ריקון
+forgot_username_or_password: שכחת שם משתמש או סיסמה?
+form_generic_error_message: "בדוק את השגיאות ו/או השדות החובה (*)"
+form_view: תצוגת טופס
+forum: פורום
+forward_payload: העברת Payload
+forward_payload_details: פרטי העברת Payload
+frequency: תדירות
+from: מאת
+from_email: דוא״ל שולח
+full_name: שם מלא
+function: פונקציה
+gateway: שער
+gateway_details: פרטי שער
+gateway_id: מזהה שער
+gateways: שערים
+all_gateways: כל השערים
+all_nodes: כל הצמתים
+show_sources: הצג מקורות
+show_fields: הצג שדות
+select_gateway: שער
+no_topology_nodes: אין צמתים להצגה
+no_topology_nodes_for_gateway: לא נמצאו צמתים לשער זה
+geo_location: מיקום גיאוגרפי
+git_commit: קומיט Git
+global_configuration: תצורה כללית
+golang_version: גרסת GoLang
+handler: Handler
+handler_details: פרטי Handler
+handler_parameters: פרמטרי Handler
+handler_type: סוג Handler
+handlers: Handlers
+header_name: שם כותרת
+headers: כותרות
+heartbeat_request: בקשת Heartbeat
+height_px: גובה (px)
+helper_text:
+  invalid_address_esphome: "כתובת לא תקינה, לדוגמה: node1.local:6053"
+  invalid_api: API לא תקין
+  invalid_backup_retention_count: "מספר שמירה לא תקין, 0 ללא הגבלה"
+  invalid_baud_rate: קצב באוד לא תקין
+  invalid_broker_url: כתובת URL של ברוקר לא תקינה
+  invalid_current_password: הזן את הסיסמה הנוכחית
+  invalid_data: נתונים לא תקינים
+  invalid_date: תאריך לא תקין
+  invalid_day_of_month: יום בחודש לא תקין
+  invalid_directory: תיקייה לא תקינה
+  invalid_duration: משך לא תקין
+  invalid_email: דוא״ל לא תקין
+  invalid_execution_interval_empty: מרווח הביצוע לא יכול להיות ריק
+  invalid_field_id: "מזהה שדה לא תקין. תווים, min=1, max=100"
+  invalid_filters: מסננים לא תקינים
+  invalid_height: גובה לא תקין
+  invalid_host: מארח לא תקין
+  invalid_id: "מזהה לא תקין. תווים, min=4, max=100, ללא רווחים"
+  invalid_interval: מרווח לא תקין
+  invalid_key: "מפתח לא תקין. תווים, min=1 ו-max=100"
+  invalid_key_path: נתיב המפתח לא יכול להיות ריק
+  invalid_latitude: קו רוחב לא תקין
+  invalid_limit: מגבלה לא תקינה
+  invalid_location: מיקום לא תקין
+  invalid_longitude: קו אורך לא תקין
+  invalid_maximum_backup: "מספר גיבויים מקסימלי לא תקין. מספר שלם, min=0"
+  invalid_name: "שם לא תקין. תווים, min=2, max=100"
+  invalid_node_id: "מזהה צומת לא תקין. תווים, min=1 ו-max=100"
+  invalid_offset: היסט לא תקין
+  invalid_path: נתיב לא תקין
+  invalid_payload: Payload לא תקין
+  invalid_port: פורט לא תקין
+  invalid_prefix: קידומת לא תקינה
+  invalid_profile_confirm_password: אישור סיסמה לא תקין
+  invalid_profile_password: "סיסמה לא תקינה. תווים, min=3, max=100"
+  invalid_profile_username: "שם משתמש לא תקין. תווים, min=3, max=100, ללא רווחים"
+  invalid_repeat_count: מספר חזרות לא תקין
+  invalid_response_code: "הזן קוד תגובה תקין, 0 להתעלמות"
+  invalid_retry_count: "מספר ניסיונות חוזרים לא תקין. מספר שלם, min=0"
+  invalid_script_empty: הסקריפט לא יכול להיות ריק
+  invalid_server_url: כתובת URL של שרת לא תקינה
+  invalid_source_id: "מזהה מקור לא תקין. תווים, min=1 ו-max=100"
+  invalid_text: "טקסט לא תקין. תווים, min=1 ו-max=100"
+  invalid_time: שעה לא תקינה
+  invalid_title: כותרת לא תקינה
+  invalid_token: אסימון לא תקין
+  invalid_topic: נושא לא תקין
+  invalid_type: סוג לא תקין
+  invalid_url: כתובת URL לא תקינה
+  invalid_username: שם משתמש לא תקין
+  invalid_password: סיסמה לא תקינה
+  password_leave_empty: השאר ריק כדי לשמור את הסיסמה הנוכחית
+  service_account_user: השאר ריק כדי ליצור עבור עצמך. בחר משתמש כדי ליצור את החשבון עבורו.
+  invalid_value: ערך לא תקין
+  invalid_width: רוחב לא תקין
+hide_border: הסתר מסגרת
+hide_header: הסתר כותרת
+hide_status_column: הסתר עמודת מצב
+hide_value_column: הסתר עמודת ערך
+host: מארח
+host_id: מזהה מארח
+host_ids: מזהי מארח
+html: HTML
+hue: גוון
+icon_or_image_location: מיקום סמל או תמונה
+id: ID
+ignore_duplicate: התעלם מכפילויות
+image_source: מקור תמונה
+image_type: סוג תמונה
+in_progress: בתהליך
+inactive_duration: משך חוסר פעילות
+include_configuration: כלול תצורה
+include_global_configuration: כלול תצורה כללית
+include_insecure_share: כלול שיתוף לא מאובטח
+include_secure_share: כלול שיתוף מאובטח
+insecure: לא מאובטח
+internal_message_ack: אישור הודעה פנימית
+interpolation: אינטרפולציה
+interval: מרווח
+interval_0h0m0s: מרווח (0h0m0s)
+invalid_file: קובץ לא תקין
+is_sleep_node: צומת שינה
+is_static: סטטי
+javascript: Javascript
+json: JSON
+jwt_secret: JWT Secret
+keep_me_logged_in_30_days: השאר אותי מחובר ל-30 יום.
+key: מפתח
+key_path: נתיב מפתח
+label: תווית
+labels: תוויות
+language: שפה
+last_evaluation: הערכה אחרונה
+last_modified: שונה לאחרונה
+last_run: הרצה אחרונה
+last_seen: נראה לאחרונה
+last_status: מצב אחרון
+last_success: הצלחה אחרונה
+latitude: קו רוחב
+legend_orientation: כיוון מקרא
+legend_position: מיקום מקרא
+library_version: גרסת ספרייה
+light: תאורה
+limit: מגבלה
+loading: טוען
+location: מיקום
+location_name: שם מיקום
+locations: מיקומים
+log_in: התחבר
+log_rotate_interval: מרווח רוטציית יומן
+login: התחברות
+login_page: דף התחברות
+login_to_your_account: התחבר לחשבונך
+logout: התנתק
+longitude: קו אורך
+mapping: מיפוי
+mark_all_read: סמן הכל כנקרא
+markdown: Markdown
+markdown_v2: Markdown v2
+match_all: התאם הכל
+max_y_axis: מקסימום (ציר Y)
+maximum: מקסימום
+maximum_age: גיל מקסימלי
+maximum_backup: מספר גיבויים מקסימלי
+maximum_size: גודל מקסימלי
+maximum_value: ערך מקסימלי
+memory: זיכרון
+memory_disabled: זיכרון מושבת
+message: הודעה
+message_logger: יומן הודעות
+method: שיטה
+metric_configuration: הגדרות מדד
+metric_function: פונקציית מדד
+metric_interval: מרווח מדד
+metric_type: סוג מדד
+metrics: מדדים
+metrics_database_disabled: "אזהרה: מסד נתוני המדדים מושבת"
+min_y_axis: מינימום (ציר Y)
+minimum: מינימום
+minimum_value: ערך מינימלי
+minimum_width: רוחב מינימלי
+mixed_resources: משאבים מעורבים
+modified_on: שונה ב
+name: שם
+name_key: מפתח שם
+never_expire: ללא תפוגה
+new: חדש
+new_password: סיסמה חדשה
+no_change_since: ללא שינוי מאז
+a_few_seconds_ago: לפני כמה שניות
+in_a_few_seconds: בעוד כמה שניות
+no_dashboard_message: אין לוח מחוונים לטעינה.
+no_dashboard_title: אין לוחות מחוונים זמינים
+no_data: אין נתונים
+no_labels: אין תוויות
+no_login_message: לא הוגדרה הודעת התחברות
+node: צומת
+node_configuration: תצורת צומת
+node_details: פרטי צומת
+node_endpoints: נקודות קצה של צומת
+node_id: מזהה צומת
+node_state_updater: מעדכן מצב צומת
+nodes: צמתים
+none: ללא
+notifications: התראות
+number_of_axis: מספר צירים
+occurrences: הופעות
+'off': 'OFF'
+off_text: טקסט OFF
+offset_0h0m0s: היסט (0h0m0s)
+offset_y_%: היסט Y (%)
+'on': 'ON'
+on_button: לחצן ON
+on_receive: בקבלה
+on_send: בשליחה
+on_text: טקסט ON
+operations: פעולות
+operator: אופרטור
+options: אפשרויות
+opts:
+  backup_provider:
+    desc_disk: גבה נתונים לדיסק
+    label_disk: דיסק
+  button_type:
+    label_danger: סכנה (אדום)
+    label_primary: ראשי (כחול)
+    label_secondary: משני (כחול)
+    label_warning: אזהרה (צהוב)
+  chart_group_type:
+    desc_group_chart: ציר יחיד עם מספר משאבים
+    desc_mixed_chart: מספר צירים עם מספר משאבים
+    desc_pie_chart: תרשים עוגה יחיד
+    label_group_chart: תרשים קבוצתי
+    label_mixed_chart: תרשים מעורב
+    label_pie_chart: תרשים עוגה
+  chart_interpolation:
+    label_basis: Basis
+    label_cardinal: Cardinal
+    label_catmull_rom: CatmullRom
+    label_linear: ליניארי
+    label_monotone_x: MonotoneX
+    label_monotone_y: MonotoneY
+    label_natural: טבעי
+    label_step: צעד
+    label_step_after: צעד אחרי
+    label_step_before: צעד לפני
+  chart_type:
+    desc_area_chart: תרשים שטח
+    desc_bar_chart: תרשים עמודות
+    desc_line_chart: תרשים קו
+    desc_pie_chart: תרשים עוגה
+    desc_scatter_chart: תרשים פיזור
+    label_area_chart: תרשים שטח
+    label_bar_chart: תרשים עמודות
+    label_line_chart: תרשים קו
+    label_pie_chart: תרשים עוגה
+    label_scatter_chart: תרשים פיזור
+  code_editor_language:
+    label_html: HTML
+    label_javascript: Javascript
+    label_json: JSON
+    label_plaintext: טקסט רגיל
+    label_xml: XML
+    label_yaml: YAML
+  control_type:
+    label_mixed_control: בקרה מעורבת
+    label_switch_button: לחצן מתג
+    label_switch_toggle: מתג החלפה
+  control_type_mixed:
+    label_button_push: לחצן לחיצה
+    label_input: קלט
+    label_options_select: אפשרויות בחירה
+    label_options_tab: אפשרויות לשונית
+    label_slider: מחוון
+    label_switch_button: לחצן מתג
+    label_switch_toggle: מתג החלפה
+  dampening:
+    desc_active_duration: משך הפעילות של המשימה
+    desc_consecutive: מספר הופעות רצופות
+    desc_evaluation: מספר הופעות ב-N הערכות
+    desc_none: השבת תכונת ריסון
+    label_active_duration: משך פעילות
+    label_consecutive: רצוף
+    label_evaluation: הערכה
+    label_none: ללא
+  data_unit:
+    label_bytes: בתים
+    label_eib: אקסביבתים (EiB)
+    label_gib: גיביבתים (GiB)
+    label_kib: קיביבתים (KiB)
+    label_mib: מביבתים (MiB)
+    label_pib: פביבתים (PiB)
+    label_tib: טביבתים (TiB)
+  event_type:
+    label_created: נוצר
+    label_deleted: נמחק
+    label_requested: מבוקש
+    label_updated: עודכן
+  gw_msg_logger:
+    desc_file_logger: ההודעות ייכתבו לקובץ
+    desc_none: ההודעות לא יירשמו ביומן
+    label_file_logger: יומן קבצים
+    label_none: ללא
+  gw_protocol:
+    desc_ethernet: פרוטוקול Ethernet
+    desc_http: פרוטוקול HTTP
+    desc_mqtt: פרוטוקול MQTT
+    desc_serial: פרוטוקול טורי
+    label_ethernet: Ethernet
+    label_http: HTTP
+    label_mqtt: MQTT
+    label_serial: טורי
+  gw_provider:
+    desc_esphome: esphome.io
+    desc_generic: ספק כללי
+    desc_mysensors_v2: MySensors.org גרסה 2.x
+    desc_philips_hue: developers.meethue.com
+    desc_system_monitoring: אוסף משאבי מערכת ומדווח
+    desc_tasmota: tasmota.github.io
+    label_esphome: ESPHome
+    label_generic: כללי
+    label_mysensors_v2: MySensors V2
+    label_philips_hue: PhilipsHue
+    label_system_monitoring: ניטור מערכת
+    label_tasmota: Tasmota
+  handler_type:
+    desc_backup: בצע גיבוי של השרת
+    desc_email: שולח דוא״ל
+    desc_noop: Handler ללא פעולה
+    desc_resource: פעולות פנימיות הקשורות למשאבים
+    desc_telegram: שולח טקסט ל-Telegram
+    desc_webhook: קורא לכתובת webhook
+    label_backup: גיבוי
+    label_email: דוא״ל
+    label_noop: Noop
+    label_resource: משאב
+    label_telegram: Telegram
+    label_webhook: Webhook
+  http_method:
+    label_delete: DELETE
+    label_get: GET
+    label_post: POST
+    label_put: PUT
+  image_load_type:
+    desc_custom_mapping: הצג תמונה ממופה מערך השדה
+    desc_image: תמונה מקודדת Base64 מערך השדה
+    label_custom_mapping: מיפוי מותאם
+    label_image: תמונה גולמית
+  image_rotation:
+    desc_rotate_180: סובב 180°
+    desc_rotate_left_90: סובב שמאלה 90°
+    desc_rotate_none: ללא סיבוב
+    desc_rotate_right_90: סובב ימינה 90°
+    label_rotate_180: סובב 180°
+    label_rotate_left_90: סובב שמאלה 90°
+    label_rotate_none: ללא
+    label_rotate_right_90: סובב ימינה 90°
+  image_source:
+    desc_disk: תמונה מנתיב דיסק מקומי
+    desc_field: נתוני תמונה ממשאב שדה
+    desc_url: תמונה מכתובת URL
+    label_disk: דיסק
+    label_field: שדה
+    label_url: URL
+  interval:
+    label_day_01: יום 1
+    label_hour_01: שעה 1
+    label_hour_03: 3 שעות
+    label_hour_06: 6 שעות
+    label_minute_01: דקה 1
+    label_minute_02: 2 דקות
+    label_minute_03: 3 דקות
+    label_minute_05: 5 דקות
+    label_minute_10: 10 דקות
+    label_minute_15: 15 דקות
+    label_minute_30: 30 דקות
+    label_never: לעולם לא
+    label_second_01: שנייה 1
+    label_second_05: 5 שניות
+    label_second_10: 10 שניות
+    label_second_15: 15 שניות
+    label_second_30: 30 שניות
+    label_second_45: 45 שניות
+  legend_orientation:
+    desc_horizontal: מציב במצב אופקי
+    desc_vertical: מציב במצב אנכי
+    label_horizontal: אופקי
+    label_vertical: אנכי
+  legend_position:
+    desc_bottom_center: מרכז תחתון
+    desc_bottom_left: שמאל תחתון
+    desc_right: צד ימין
+    desc_top_left: שמאל עליון
+    label_bottom_center: מרכז תחתון
+    label_bottom_left: שמאל תחתון
+    label_right: ימין
+    label_top_left: שמאל עליון
+  light_type:
+    desc_cw_ww: לבן קר ולבן חם
+    desc_rgb: תאורת RGB
+    desc_rgb_cw: RGB עם לבן קר
+    desc_rgb_cw_ww: RGB עם לבן קר ולבן חם
+    desc_single: "יחיד, לבן קר או לבן חם"
+    label_cw_ww: CW WW
+    label_rgb: RGB
+    label_rgb_cw: RGB CW
+    label_rgb_cw_ww: RGB CW WW
+    label_single: יחיד
+  metric_duration:
+    label_day_002: יומיים אחרונים
+    label_day_007: 7 ימים אחרונים
+    label_day_030: 30 ימים אחרונים
+    label_day_060: 60 ימים אחרונים
+    label_day_090: 90 ימים אחרונים
+    label_day_180: 180 ימים אחרונים
+    label_day_365: 365 ימים אחרונים
+    label_hour_01: שעה אחרונה
+    label_hour_02: שעתיים אחרונות
+    label_hour_03: 3 שעות אחרונות
+    label_hour_06: 6 שעות אחרונות
+    label_hour_12: 12 שעות אחרונות
+    label_hour_24: 24 שעות אחרונות
+    label_minute_30: 30 דקות אחרונות
+  metric_function:
+    label_count: ספירה
+    label_maximum: מקסימום
+    label_mean: ממוצע
+    label_median: חציון
+    label_minimum: מינימום
+    label_percentile_50: אחוזון 50
+    label_percentile_75: אחוזון 75
+    label_percentile_95: אחוזון 95
+    label_percentile_99: אחוזון 99
+    label_sum: סכום
+  metric_type:
+    label_binary: בינארי
+    label_counter: מונה
+    label_gauge: מד
+    label_gauge_float: מד (נקודה צפה)
+    label_geo: GEO
+    label_none: ללא
+    label_string: מחרוזת
+  rgb_component:
+    desc_color_picker: צבעים מוגדרים מראש
+    desc_hue_slider: מחוון גוון
+    label_color_picker: בחירת צבע מהירה
+    label_hue_slider: מחוון גוון
+  schedule_frequency:
+    desc_daily: מופעל מדי יום
+    desc_monthly: מופעל פעם בחודש
+    desc_on_date: מופעל פעם אחת בתאריך ובשעה שצוינו
+    desc_weekly: מופעל פעם בשבוע
+    label_daily: יומי
+    label_monthly: חודשי
+    label_on_date: בתאריך
+    label_weekly: שבועי
+  schedule_type:
+    desc_cron: ביטוי Cron
+    desc_repeat: חוזר במרווח שנקבע
+    desc_simple: "לוח זמנים יומי, שבועי, חודשי"
+    desc_sunrise: לפי שעת הזריחה
+    desc_sunset: לפי שעת השקיעה
+    label_cron: Cron
+    label_repeat: חזרה
+    label_simple: פשוט
+    label_sunrise: זריחה
+    label_sunset: שקיעה
+  theme_color:
+    label_blue: כחול
+    label_cyan: ציאן
+    label_gold: זהב
+    label_green: ירוק
+    label_multiple_ordered: מרובה מסודר
+    label_multiple_unordered: מרובה לא מסודר
+    label_orange: כתום
+    label_purple: סגול
+  trait_type:
+    label_app_selector: בורר יישומים
+    label_arm_disarm: דריכה/נטרול
+    label_brightness: בהירות
+    label_camera_stream: זרם מצלמה
+    label_channel: ערוץ
+    label_color_setting: הגדרת צבע
+    label_cook: בישול
+    label_dispense: חלוקה
+    label_dock: עגינה
+    label_energy_storage: אחסון אנרגיה
+    label_fan_speed: מהירות מאוורר
+    label_fill: מילוי
+    label_humidity_setting: הגדרת לחות
+    label_input_selector: בורר קלט
+    label_light_effects: אפקטי תאורה
+    label_locator: איתור
+    label_lock_unlock: נעילה/פתיחה
+    label_media_state: מצב מדיה
+    label_modes: מצבים
+    label_network_control: בקרת רשת
+    label_object_detection: זיהוי עצמים
+    label_on_off: הפעלה/כיבוי
+    label_open_close: פתיחה/סגירה
+    label_reboot: הפעלה מחדש
+    label_rotation: סיבוב
+    label_run_cycle: מחזור הרצה
+    label_scene: סצנה
+    label_sensor_state: מצב חיישן
+    label_software_update: עדכון תוכנה
+    label_start_stop: התחלה/עצירה
+    label_status_report: דוח מצב
+    label_temperature_control: בקרת טמפרטורה
+    label_temperature_setting: הגדרת טמפרטורה
+    label_timer: טיימר
+    label_toggles: מתגים
+    label_transport_control: בקרת ניגון
+    label_volume: עוצמת קול
+  utilization_chart:
+    label_circle_050: חצי עיגול
+    label_circle_075: 3/4 עיגול
+    label_circle_100: עיגול מלא
+    label_spark_area: מיני-שטח
+    label_spark_bar: מיני-עמודה
+    label_spark_line: מיני-קו
+    label_table: טבלה
+  va_provider:
+    desc_alexa: Amazon Alexa
+    desc_google_assistant: Google Assistant
+    label_alexa: Alexa
+    label_google_assistant: Google Assistant
+  vd_type:
+    label_air_conditioner: מזגן
+    label_air_cooler: מצנן אוויר
+    label_air_freshener: מבשם אוויר
+    label_air_purifier: מטהר אוויר
+    label_audio_video_receiver: מקלט אודיו-וידאו
+    label_awning: סוכך
+    label_bathtub: אמבטיה
+    label_bed: מיטה
+    label_blender: בלנדר
+    label_blinds: תריסים
+    label_boiler: דוד
+    label_camera: מצלמה
+    label_carbon_monoxide_detector: גלאי פחמן חד-חמצני
+    label_charger: מטען
+    label_closet: ארון
+    label_coffee_maker: מכונת קפה
+    label_cooktop: כיריים
+    label_curtain: וילון
+    label_dehumidifier: מסיר לחות
+    label_dehydrator: מייבש מזון
+    label_dishwasher: מדיח כלים
+    label_door: דלת
+    label_door_bell: פעמון דלת
+    label_drawer: מגירה
+    label_dryer: מייבש כביסה
+    label_fan: מאוורר
+    label_faucet: ברז
+    label_fireplace: אח
+    label_freezer: מקפיא
+    label_fryer: מכשיר טיגון
+    label_garage_door: דלת מוסך
+    label_gate: שער כניסה
+    label_grill: גריל
+    label_heater: תנור חימום
+    label_hood: קולט אדים
+    label_humidifier: מכשיר אדים
+    label_kettle: קומקום
+    label_light: תאורה
+    label_lock: מנעול
+    label_media_remote: שלט מדיה
+    label_microwave: מיקרוגל
+    label_mop: מגב
+    label_mower: מכסחת
+    label_multicooker: סיר רב-תכליתי
+    label_network: רשת
+    label_outlet: שקע
+    label_oven: תנור
+    label_pergola: פרגולה
+    label_pet_feeder: מזין חיות מחמד
+    label_pressure_cooker: סיר לחץ
+    label_radiator: רדיאטור
+    label_refrigerator: מקרר
+    label_router: נתב
+    label_scene: סצנה
+    label_security_system: מערכת אבטחה
+    label_sensor: חיישן
+    label_set_top_box: ממיר
+    label_shower: מקלחת
+    label_shutter: תריס
+    label_smoke_detector: גלאי עשן
+    label_soundbar: סאונדבר
+    label_sous_vide: סו-ויד
+    label_speaker: רמקול
+    label_sprinkler: ממטרה
+    label_stand_mixer: מיקסר עומד
+    label_streaming_box: קופסת סטרימינג
+    label_streaming_soundbar: סאונדבר סטרימינג
+    label_streaming_stick: סטיק סטרימינג
+    label_switch: מתג
+    label_tank: מיכל
+    label_television: טלוויזיה
+    label_thermostat: תרמוסטט
+    label_vacuum: שואב אבק
+    label_valve: שסתום
+    label_washer: מכונת כביסה
+    label_water_heater: דוד מים
+    label_water_purifier: מטהר מים
+    label_water_softener: מרכך מים
+    label_weather_station: תחנת מזג אוויר
+    label_window: חלון
+    label_yogurt_maker: מכשיר יוגורט
+  week_day:
+    label_friday: שישי
+    label_monday: שני
+    label_saturday: שבת
+    label_sunday: ראשון
+    label_thursday: חמישי
+    label_tuesday: שלישי
+    label_wednesday: רביעי
+  widget_type:
+    desc_chart_panel: הצג נתונים בתרשימים
+    desc_control_panel: בצע פעולות בקרה על משאבים
+    desc_empty_panel: לוח ריק
+    desc_image_panel: הצג תמונה ממקורות שונים
+    desc_light_panel: שולט בתאורה
+    desc_utilization_panel: הצג מצב ניצול
+    label_chart_panel: לוח תרשימים
+    label_control_panel: לוח בקרה
+    label_empty_panel: לוח ריק
+    label_image_panel: לוח תמונה
+    label_light_panel: לוח תאורה
+    label_utilization_panel: לוח ניצול
+others: אחרים
+padding_bottom_px: ריפוד תחתון (px)
+padding_left_px: ריפוד שמאלי (px)
+padding_right_px: ריפוד ימני (px)
+padding_top_px: ריפוד עליון (px)
+panel_title: כותרת לוח
+parameters_to_handler: פרמטרים ל-Handler
+parse_mode: מצב ניתוח
+password: סיסמה
+path: נתיב
+payload: Payload
+send: שלח
+payload_off: Payload OFF
+payload_on: Payload ON
+payloads: Payloads
+per_cpu_disabled: לכל CPU מושבת
+port: פורט
+port_name: שם פורט
+post_run: לאחר הרצה
+power: הספק
+pre_delay: השהיה מקדימה
+pre_run: לפני הרצה
+prefix: קידומת
+previous_value: ערך קודם
+process: תהליך
+processes: תהליכים
+profile: פרופיל
+protocol: פרוטוקול
+provider: ספק
+provider_type: סוג ספק
+publish: פרסם
+qos: QoS
+query_parameters: פרמטרי שאילתה
+queue_failed_messages: תור הודעות שנכשלו
+quick_id: מזהה מהיר
+re_enable: הפעל מחדש
+re_enable_duration: משך הפעלה מחדש
+react_version: גרסת React
+read_only: קריאה בלבד
+reboot: הפעלה מחדש
+reconnect_delay: השהיית חיבור מחדש
+refresh_interval: מרווח רענון
+refresh_node_info: רענן מידע צומת
+reload: טען מחדש
+repeat_count: מספר חזרות
+request_heartbeat: בקש Heartbeat
+reset: איפוס
+resetting: מאפס...
+resource: משאב
+resource_by_labels: משאב לפי תוויות
+resource_by_quick_id: משאב לפי מזהה מהיר
+resource_configuration: תצורת משאב
+resource_filters: מסנני משאבים
+resource_name: שם משאב
+resource_type: סוג משאב
+resources: משאבים
+response_code: קוד תגובה
+restore: שחזר
+retention_count: מספר שמירה
+retry_count: מספר ניסיונות חוזרים
+rgb: RGB
+rgb_component: רכיב RGB
+rotation: סיבוב
+round_decimal: עיגול עשרוני
+rule: כלל
+run_a_backup: בצע גיבוי
+run_backup: בצע גיבוי
+s_no: '#'
+saturation: רוויה
+save: שמור
+schedule: לוח זמנים
+schedule_details: פרטי לוח זמנים
+schedule_type: סוג לוח זמנים
+schedules: לוחות זמנים
+script: סקריפט
+select_an_option: בחר אפשרות
+server: שרת
+service_account_not_generated: אסימון חשבון השירות לא נוצר
+service_account_copy_title: העתק אסימון חשבון שירות
+service_account_copy_warning_msg: אסימון זה יוצג פעם אחת בלבד. הוא לא יישמר ולא ניתן לאחזר אותו. שמור אותו עכשיו.
+service_account_barcode_help: סרוק ברקוד זה כדי להתחבר עם האסימון.
+show_barcode: "הצג ברקוד"
+hide_barcode: "הסתר ברקוד"
+regenerate_token: "יצירת אסימון מחדש"
+service_account_details: פרטי חשבון שירות
+service_accounts: חשבונות שירות
+policies: מדיניות
+policy_details: פרטי מדיניות
+settings: הגדרות
+show_grid_x: הצג רשת X
+show_grid_y: הצג רשת Y
+show_title: הצג כותרת
+since: מאז
+size: גודל
+sleeping_queue: תור שינה
+sort_order_priority: עדיפות מיון
+source: מקור
+source_code: קוד מקור
+source_details: פרטי מקור
+source_field: שדה מקור
+source_id: מזהה מקור
+sources: מקורות
+spec: מפרט
+stack_charts: ערם תרשימים
+state: מצב
+status: סטטוס
+status_at: סטטוס ב
+status_configuration: הגדרות סטטוס
+step: צעד
+storage_export_type: סוג ייצוא אחסון
+stream_message_ack: אישור הודעת זרם
+string: מחרוזת
+stroke_width_px: עובי קו (px)
+sub_type: תת-סוג
+subject: נושא
+subscribe: הירשם
+swap_disabled: Swap מושבת
+sync_interval: מרווח סנכרון
+system: מערכת
+system_message: הודעת מערכת
+table_configuration: הגדרות טבלה
+table_view: תצוגת טבלה
+target_directory: תיקיית יעד
+target_location: מיקום יעד
+task: משימה
+task_details: פרטי משימה
+tasks: משימות
+telegram: Telegram
+temperature: טמפרטורה
+text: טקסט
+the_open_source_controller: The Open Source Controller
+theme: ערכת נושא
+theme_color: צבע ערכת נושא
+theme_dark: כהה
+theme_light: בהיר
+theme_system: מערכת
+thickness: עובי
+threshold_mode: מצב סף
+thresholds: ספים
+thresholds_color: צבע ספים
+time_hh_mm_ss: "שעה (hh:mm:ss)"
+timeout: זמן קצוב
+timestamp: חותמת זמן
+timestamp_key: מפתח חותמת זמן
+title: כותרת
+to: אל
+to_emails: אל דוא״ל
+token: אסימון
+topology: Topology
+topic: נושא
+trait: תכונה
+traits: תכונות
+transmit_pre_delay: השהיה לפני שידור
+trigger_on_event: הפעל באירוע
+'true': 'True'
+type: סוג
+unit: יחידה
+up: למעלה
+update: עדכן
+update_body: עדכן גוף
+update_data: עדכן נתונים
+update_endpoint: עדכן נקודת קצה
+update_firmware: עדכן קושחה
+update_node: עדכן צומת
+update_post_run: עדכן לאחר הרצה
+update_pre_run: עדכן לפני הרצה
+update_query_parameters: עדכן פרמטרי שאילתה
+update_resource: עדכן משאב
+update_script: עדכן סקריפט
+update_trait: עדכן תכונה
+update_value: עדכן ערך
+update_y_axis: עדכן ציר Y
+upload: העלה
+upload_firmware: העלה קושחה
+url: URL
+use_global: השתמש בכללי
+use_global_encryption_key: השתמש במפתח הצפנה כללי
+use_global_password: השתמש בסיסמה כללית
+use_global_style: השתמש בסגנון כללי
+user_id: מזהה משתמש
+username: שם משתמש
+validate_time_everyday: אמת שעה מדי יום
+validity: תוקף
+value: ערך
+value_formatter: מעצב ערך
+value_key: מפתח ערך
+variable: משתנה
+variable_name: שם משתנה
+variables: משתנים
+version: גרסה
+virtual_assistant: עוזר וירטואלי
+virtual_assistant_details: פרטי עוזר וירטואלי
+virtual_assistants: עוזרים וירטואליים
+virtual_device_details: פרטי התקן וירטואלי
+virtual_devices: התקנים וירטואליים
+web_console: קונסולת אינטרנט
+webhook: Webhook
+websocket_disconnected: Websocket מנותק
+welcome_to_mycontroller: ברוכים הבאים ל-MyController
+width_px: רוחב (px)
+y_axis: ציר Y
+y_axis_configuration: הגדרות ציר Y
+yaml: YAML
+yaml_view: תצוגת YAML
+statement: הצהרה
+statements: הצהרות
+user_details: פרטי משתמש
+users: משתמשים
+layout: פריסה
+layout_tree: עץ
+layout_force: כוחות
+refresh: רענן
+include_child_nodes: כלול צמתי משנה
+child_nodes: צמתי משנה

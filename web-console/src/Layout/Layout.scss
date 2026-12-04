@@ -1,0 +1,245 @@
+/*
+.pf-c-page__sidebar .pf-c-nav .pf-c-nav__simple-list .pf-c-nav__link {
+  font-size: 14px;
+}
+*/
+
+/* 
+--pf-c-page__header--MinHeight: 4.75rem
+--pf-c-page__sidebar-body--PaddingTop: var(--pf-global--spacer--sm);
+*/
+
+/*
+Limits the height of the header
+*/
+.pf-c-page__header {
+  max-height: 50px !important;
+  min-height: 50px !important;
+}
+
+.mc-header-logo {
+  max-height: 38px !important;
+  min-height: 38px !important;
+  margin-top: 1px;
+  margin-right: 4px;
+}
+
+.rb-logo-text {
+  margin-top: -3px;
+}
+.rb-logo-text,
+a:hover {
+  text-decoration: none;
+}
+
+.pf-c-page__header-brand-toggle {
+  margin-right: -10px;
+}
+
+/*
+Removes the top padding on left side menu
+*/
+.pf-c-page__sidebar-body {
+  padding-top: 0px !important;
+}
+
+/*
+page section padding fixed
+*/
+.pf-c-page__main-section {
+  padding-top: 10px !important;
+  padding-bottom: 5px !important;
+}
+
+/*
+Removes the gray color of bottom page
+*/
+.pf-c-page {
+  --pf-c-page--BackgroundColor: var(--mc-background-color);
+  background-color: var(--mc-background-color);
+}
+
+.pf-c-page__main {
+  background-color: var(--mc-background-color);
+}
+
+// keep skip-to-content out of auto-placement
+.pf-c-page > .pf-c-skip-to-content {
+  position: absolute;
+  grid-area: header;
+}
+
+// Notification drawer wraps main; it must fill the "main" grid cell or the page
+// chrome shows through under the content.
+.pf-c-page__drawer,
+.pf-c-page__drawer > .pf-c-drawer,
+.pf-c-page__drawer .pf-c-drawer__main,
+.pf-c-page__drawer .pf-c-drawer__content,
+.pf-c-page__drawer .pf-c-drawer__body {
+  height: 100%;
+  min-height: 0;
+}
+
+/* hides some of the elements on mobile view */
+@media only screen and (max-width: 768px) {
+  .mc-mobile-view {
+    display: none;
+  }
+}
+
+.pf-c-select__toggle-clear {
+  margin-top: 3px;
+}
+
+.mc-header-tools {
+  align-items: center;
+  gap: 10px;
+}
+
+.mc-header-tools .pf-c-page__header-tools-item {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+
+.mc-header-tools .pf-c-dropdown__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  line-height: 1;
+  color: #fff;
+}
+
+.header_icon_toggle {
+  padding: 4px 6px;
+}
+
+.header_icon_toggle .pf-c-dropdown__toggle-icon,
+.header_icon_toggle .pf-c-dropdown__toggle-image {
+  margin: 0;
+}
+
+.language_toggle {
+  padding: 0 6px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.language_toggle_current {
+  white-space: nowrap;
+}
+
+.language_dropdown .pf-c-dropdown__menu {
+  min-width: 0;
+  width: max-content;
+  max-width: 14rem;
+  background-color: #fff;
+}
+
+.language_item {
+  padding-left: 10px;
+  padding-right: 10px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.language_item.pf-c-dropdown__menu-item {
+  color: #151515;
+}
+
+.language_item_row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.language_item .language_flag {
+  margin-right: 8px;
+}
+
+.language_item .language_title {
+  flex: 1 1 auto;
+  color: #151515;
+}
+
+.language_item .language_code {
+  margin-left: 12px;
+  color: #6a6e73;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.language_selected,
+.language_selected.pf-c-dropdown__menu-item {
+  background-color: #06c;
+  color: #fff;
+}
+
+.language_selected .language_title {
+  color: #fff;
+}
+
+.language_selected .language_code {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+:root:where(.pf-theme-dark) {
+  .language_dropdown .pf-c-dropdown__menu {
+    background-color: #1b1d21;
+  }
+
+  .language_item.pf-c-dropdown__menu-item {
+    color: #e0e0e0;
+  }
+
+  .language_item .language_title {
+    color: #e0e0e0;
+  }
+
+  .language_item .language_code {
+    color: #aaabac;
+  }
+
+  .language_selected,
+  .language_selected.pf-c-dropdown__menu-item {
+    background-color: #06c;
+    color: #fff;
+  }
+}
+
+.theme-toggle {
+  margin-right: 0;
+  --pf-c-toggle-group__button--PaddingTop: 0.25rem;
+  --pf-c-toggle-group__button--PaddingBottom: 0.25rem;
+  --pf-c-toggle-group__button--PaddingLeft: 0.4rem;
+  --pf-c-toggle-group__button--PaddingRight: 0.4rem;
+  --pf-c-toggle-group__button--Color: #fff;
+  --pf-c-toggle-group__button--BackgroundColor: transparent;
+  --pf-c-toggle-group__button--before--BorderColor: rgba(255, 255, 255, 0.35);
+  --pf-c-toggle-group__button--hover--BackgroundColor: rgba(255, 255, 255, 0.12);
+  --pf-c-toggle-group__button--hover--before--BorderColor: rgba(255, 255, 255, 0.5);
+  --pf-c-toggle-group__button--focus--BackgroundColor: rgba(255, 255, 255, 0.12);
+  --pf-c-toggle-group__button--focus--before--BorderColor: rgba(255, 255, 255, 0.5);
+  --pf-c-toggle-group__button--m-selected--BackgroundColor: #06c;
+  --pf-c-toggle-group__button--m-selected--before--BorderColor: #06c;
+}
+
+.theme-toggle .pf-c-toggle-group__button {
+  color: #fff;
+}
+
+.theme-toggle .pf-c-toggle-group__button.pf-m-selected {
+  color: #fff;
+  background-color: #06c;
+}
+
+.mc-badge-experimental {
+  padding-left: 5px;
+  .pf-c-badge {
+    background-color: var(--pf-global--warning-color--100);
+    color: var(--pf-global--palette--black-900);
+  }
+}

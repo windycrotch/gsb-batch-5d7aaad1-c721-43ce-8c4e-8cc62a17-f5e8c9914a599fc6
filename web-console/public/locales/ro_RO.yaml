@@ -1,0 +1,1037 @@
+---
+about: Despre
+actions: Acțiuni
+active_duration: Durată activă
+add: Adaugă
+add_a_field: Adaugă un câmp
+add_a_firmware: Adaugă un firmware
+add_a_forward_payload: Adaugă un Forward Payload
+add_a_gateway: Adaugă un Gateway
+add_a_handler: Adaugă un Handler
+add_a_node: Adaugă un nod
+add_a_schedule: Adaugă o programare
+add_a_policy: Adaugă o politică
+add_a_service_account: Adaugă un cont de serviciu
+add_a_user: Adaugă un utilizator
+add_a_source: Adaugă o sursă
+add_a_task: Adaugă o sarcină
+add_a_virtual_assistant: Adaugă un asistent virtual
+add_a_virtual_device: Adaugă un dispozitiv virtual
+add_an_item: Adaugă un element
+add_widget: Adaugă un widget
+address: Adresă
+agent_user_id: ID utilizator agent
+alerts_empty_message: Momentan nu există alerte.
+alerts_empty_title: Nu s-au găsit alerte
+alive_check_interval: Interval de verificare a prezenței
+all_rights_reserved: Toate drepturile rezervate
+allow_overwrite: Permite suprascrierea
+apache_license_2: Apache License 2.0
+api: API
+ask_confirmation: Solicită confirmare
+assigned_firmware: Firmware atribuit
+assigned_nodes: Noduri atribuite
+auto_disable: Dezactivare automată
+auto_update: Actualizare automată
+axis: Axă
+backup: Copie de rezervă
+backup_and_restore: Copie de rezervă și restaurare
+backup_locations: Locații copie de rezervă
+battery: Baterie
+baud_rate: Rată de baud
+body: Corp
+bridge: Punte
+brightness: Luminozitate
+broker: Broker
+browse: Răsfoiește
+build_date: Data compilării
+button: Buton
+button_text: Text buton
+cancel: Anulează
+chart_configuration: Configurare diagramă
+chart_type: Tip diagramă
+chat_ids: ID-uri chat
+clear: Golește
+clear_all: Golește tot
+color: Culoare
+color_temperature: Temperatură de culoare
+column_display: Afișare coloane
+conditions: Condiții
+configuration: Configurare
+configure_via: Configurează prin
+confirm_password: Confirmă parola
+confirmation_message: Mesaj de confirmare
+connection_timeout: Timeout conexiune
+control_configuration: Configurare control
+control_type: Tip control
+copied: Copiat
+copy: Copiază
+corner_smoothing: Rotunjire colțuri
+cpu: CPU
+cpu_disabled: CPU dezactivat
+create_new: Creează
+created_on: Creat la
+cron_expression: Expresie cron
+current_password: Parola actuală
+cursor_tooltip: Indiciu cursor
+custom_data: Date personalizate
+custom_mapping: Mapare personalizată
+custom_variables: Variabile personalizate
+dampening: Amortizare
+dashboard: Dashboard
+data: Date
+data_repository: Depozit de date
+data_repository_add_an_entry: "Depozit de date: adaugă o înregistrare"
+data_repository_modify_an_entry: "Depozit de date: modifică o înregistrare"
+data_retrieved_from_server: Date preluate de pe server
+data_type: Tip de date
+date_yyyy_mm_dd: Dată (yyyy-mm-dd)
+day_of_month: Ziua lunii
+day_of_week: Zilele săptămânii
+delete: Șterge
+description: Descriere
+destination_field: Câmp destinație
+detailed_filter: Filtru detaliat
+details: Detalii
+device_filter: Filtru dispozitive
+device_type: Tip dispozitiv
+dialog:
+  clear_sleeping_queue_heading: "Doriți să goliți coada?"
+  clear_sleeping_queue_msg: Toate mesajele din coada nodurilor în somn vor fi eliminate
+  delete_resource_msg: "Sigur doriți să ștergeți elementele selectate?"
+  delete_title_backup: "Ștergeți fișierele de rezervă?"
+  delete_title_dashboard: "Ștergeți dashboardul?"
+  delete_title_data_repository: "Ștergeți depozitele de date?"
+  delete_title_field: "Ștergeți câmpurile?"
+  delete_title_firmware: "Ștergeți firmware-ul?"
+  delete_title_forward_payload: "Ștergeți Forward Payload-urile?"
+  delete_title_gateway: "Ștergeți Gateway-urile?"
+  delete_title_handler: "Ștergeți Handler-ele?"
+  delete_title_node: "Ștergeți nodurile?"
+  delete_title_schedule: "Ștergeți programările?"
+  delete_title_service_account: "Ștergeți contul de serviciu?"
+  regenerate_token_heading: "Regenerați tokenul contului de serviciu?"
+  regenerate_token_msg: "Aceasta distruge tokenul curent. Orice îl folosește nu va mai funcționa. Noul token este afișat o singură dată."
+  delete_title_user: "Ștergeți utilizatorul?"
+  delete_title_policy: "Ștergeți politica?"
+  delete_title_source: "Ștergeți sursele?"
+  delete_title_task: "Ștergeți sarcinile?"
+  delete_title_virtual_assistant: "Ștergeți asistentul virtual?"
+  delete_title_virtual_device: "Ștergeți dispozitivul virtual?"
+  node_reset_heading: "Resetați nodul?"
+  node_reset_msg: "Sigur doriți să resetați nodurile selectate?<br/>După această operație:<3><0>Configurația va fi readusă la setările din fabrică.</0><1>Este posibil să pierdeți accesul la nodurile selectate din MyController!</1></3>"
+  reboot_nodes_heading: "Reporniți nodul?"
+  reboot_nodes_msg: "Sigur doriți să reporniți nodurile selectate?"
+  reset_msg_jwt_secret: "Sigur doriți să resetați secretul JWT? După această operație, toate sesiunile existente pe acest server vor deveni invalide și veți fi deconectat."
+  reset_title_jwt_secret: Resetează secretul JWT
+  restore_heading: "Confirmați operația de restaurare?"
+  restore_msg: "Sigur doriți să restaurați din fișierul de rezervă selectat?<br/>După această operație:<3><0>Datele serverului vor fi restaurate la <1>{{fileName}}</1></0><1>Această operație nu poate fi anulată</1><2>Faceți întotdeauna o copie de rezervă înainte de restaurare</2><3>Este posibil să trebuiască să porniți serverul manual</3></3>"
+disable: Dezactivează
+disable_scrollbar: Dezactivează bara de derulare
+disabled: Dezactivat
+disabled_all: Toate dezactivate
+discover_nodes: Descoperă noduri
+disk: Disc
+disks: Discuri
+display_name: Nume afișat
+display_percentage: Afișează procentul
+display_text: Text afișat
+display_value: Afișează valoarea
+do_update: Actualizează
+documentation: Documentație
+down: Jos
+download: Descarcă
+drop_down_position: Poziție listă derulantă
+duration: Durată
+edit: Editează
+edit_dashboard_settings: Editează setările dashboardului
+share_with: "Partajează cu"
+share_with_help: "Tastați un nume de utilizator. Fără listă. Scrierea permite modificarea panoului. Fără bifă se poate doar vizualiza."
+share_with_invalid: "Introduceți fiecare nume de utilizator o singură dată, fără spații. Nu folosiți numele propriu."
+share_write: "Scriere"
+edit_widget_settings: Editează setările widgetului
+email: E-mail
+enable: Activează
+enabled: Activat
+encryption_key: Cheie de criptare
+endpoint: Endpoint
+endpoints: Endpoint-uri
+entities: Entități
+error:
+  console:
+    invalid_login_credentials: Date de autentificare nevalide.
+    login_msg_loading_failed: Eroare la preluarea mesajului de autentificare
+evaluation: Evaluare
+evaluations: Evaluări
+event_filters: Filtre de evenimente
+events: Evenimente
+executed_count: Număr de execuții
+execution_interval: Interval de execuție
+execution_interval_0h0m0s: Interval de execuție (0h0m0s)
+execution_mode: Mod de execuție
+experimental: Experimental
+expires_on: Expiră la
+export_type: Tip export
+'false': 'False'
+favorite: Favorit
+fetch_info: Preia informații
+fetching: Se preia
+field: Câmp
+field_details: Detalii câmp
+field_id: ID câmp
+fields: Câmpuri
+file_details: Detalii fișier
+file_uploaded_successfully: Fișierul a fost încărcat cu succes
+filename: Nume fișier
+filename_placeholder: Trageți un fișier aici sau răsfoiți pentru încărcare
+fill_opacity_%: Opacitate umplere (%)
+filter: Filtru
+filter_type: Tip filtru
+filters: Filtre
+firmware_details: Detalii firmware
+firmware_file: Fișier firmware
+firmware_update: Actualizare firmware
+firmwares: Firmware-uri
+flush_interval: Interval de golire
+forgot_username_or_password: "Ați uitat numele de utilizator sau parola?"
+form_generic_error_message: "Verificați erorile și/sau câmpurile obligatorii (*)"
+form_view: Vizualizare formular
+forum: Forum
+forward_payload: Forward Payload
+forward_payload_details: Detalii Forward Payload
+frequency: Frecvență
+from: De la
+from_email: E-mail expeditor
+full_name: Nume complet
+function: Funcție
+gateway: Gateway
+gateway_details: Detalii Gateway
+gateway_id: ID Gateway
+gateways: Gateway-uri
+all_gateways: Toate Gateway-urile
+all_nodes: Toate nodurile
+show_sources: Afișează sursele
+show_fields: Afișează câmpurile
+select_gateway: Gateway
+no_topology_nodes: Nu există noduri de afișat
+no_topology_nodes_for_gateway: Nu s-au găsit noduri pentru acest Gateway
+geo_location: Locație GEO
+git_commit: Commit Git
+global_configuration: Configurare globală
+golang_version: Versiune GoLang
+handler: Handler
+handler_details: Detalii Handler
+handler_parameters: Parametri Handler
+handler_type: Tip Handler
+handlers: Handlere
+header_name: Nume antet
+headers: Antete
+heartbeat_request: Cerere heartbeat
+height_px: Înălțime (px)
+helper_text:
+  invalid_address_esphome: "Adresă nevalidă, exemplu: node1.local:6053"
+  invalid_api: API nevalid
+  invalid_backup_retention_count: "Număr de păstrare nevalid, 0 pentru fără limită"
+  invalid_baud_rate: Rată de baud nevalidă
+  invalid_broker_url: URL broker nevalid
+  invalid_current_password: Introduceți parola actuală
+  invalid_data: Date nevalide
+  invalid_date: Dată nevalidă
+  invalid_day_of_month: Zi a lunii nevalidă
+  invalid_directory: Director nevalid
+  invalid_duration: Durată nevalidă
+  invalid_email: E-mail nevalid
+  invalid_execution_interval_empty: Intervalul de execuție nu trebuie să fie gol
+  invalid_field_id: "ID câmp nevalid. caractere, min=1, max=100"
+  invalid_filters: Filtre nevalide
+  invalid_height: Înălțime nevalidă
+  invalid_host: Host nevalid
+  invalid_id: "ID nevalid. caractere, min=4, max=100, spațiile nu sunt permise"
+  invalid_interval: Interval nevalid
+  invalid_key: "Cheie nevalidă. caractere, min=1 și max=100"
+  invalid_key_path: Calea cheii nu poate fi goală
+  invalid_latitude: Latitudine nevalidă
+  invalid_limit: Limită nevalidă
+  invalid_location: Locație nevalidă
+  invalid_longitude: Longitudine nevalidă
+  invalid_maximum_backup: "Număr maxim de copii de rezervă nevalid. întreg, min=0"
+  invalid_name: "Nume nevalid. caractere, min=2, max=100"
+  invalid_node_id: "ID nod nevalid. caractere, min=1 și max=100"
+  invalid_offset: Decalaj nevalid
+  invalid_path: Cale nevalidă
+  invalid_payload: Payload nevalid
+  invalid_port: Port nevalid
+  invalid_prefix: Prefix nevalid
+  invalid_profile_confirm_password: Confirmare parolă nevalidă
+  invalid_profile_password: "Parolă nevalidă. caractere, min=3, max=100"
+  invalid_profile_username: "Nume de utilizator nevalid. caractere, min=3, max=100, spațiile nu sunt permise"
+  invalid_repeat_count: Număr de repetări nevalid
+  invalid_response_code: "Introduceți un cod de răspuns valid, 0 pentru a ignora"
+  invalid_retry_count: "Număr de reîncercări nevalid. întreg, min=0"
+  invalid_script_empty: Scriptul nu trebuie să fie gol
+  invalid_server_url: URL server nevalid
+  invalid_source_id: "ID sursă nevalid. caractere, min=1 și max=100"
+  invalid_text: "Text nevalid. caractere, min=1 și max=100"
+  invalid_time: Oră nevalidă
+  invalid_title: Titlu nevalid
+  invalid_token: Token nevalid
+  invalid_topic: Topic nevalid
+  invalid_type: Tip nevalid
+  invalid_url: URL nevalid
+  invalid_username: Nume de utilizator nevalid
+  invalid_password: Parolă nevalidă
+  password_leave_empty: Lăsați gol pentru a păstra parola actuală
+  service_account_user: Lăsați gol pentru a crea contul pentru dvs. Alegeți un utilizator pentru a-l crea în numele lui.
+  invalid_value: Valoare nevalidă
+  invalid_width: Lățime nevalidă
+hide_border: Ascunde chenarul
+hide_header: Ascunde antetul
+hide_status_column: Ascunde coloana de stare
+hide_value_column: Ascunde coloana de valoare
+host: Host
+host_id: ID host
+host_ids: ID-uri host
+html: HTML
+hue: Nuanță
+icon_or_image_location: Locație pictogramă sau imagine
+id: ID
+ignore_duplicate: Ignoră duplicatele
+image_source: Sursă imagine
+image_type: Tip imagine
+in_progress: În curs
+inactive_duration: Durată inactivă
+include_configuration: Include configurația
+include_global_configuration: Include configurația globală
+include_insecure_share: Include partajarea nesigură
+include_secure_share: Include partajarea sigură
+insecure: Nesigur
+internal_message_ack: Confirmare mesaj intern
+interpolation: Interpolare
+interval: Interval
+interval_0h0m0s: Interval (0h0m0s)
+invalid_file: Fișier nevalid
+is_sleep_node: Nod în somn
+is_static: Static
+javascript: Javascript
+json: JSON
+jwt_secret: Secret JWT
+keep_me_logged_in_30_days: Păstrați-mă autentificat 30 de zile.
+key: Cheie
+key_path: Cale cheie
+label: Etichetă
+labels: Etichete
+language: Limbă
+last_evaluation: Ultima evaluare
+last_modified: Ultima modificare
+last_run: Ultima rulare
+last_seen: Văzut ultima dată
+last_status: Ultima stare
+last_success: Ultimul succes
+latitude: Latitudine
+legend_orientation: Orientare legendă
+legend_position: Poziție legendă
+library_version: Versiune bibliotecă
+light: Lumină
+limit: Limită
+loading: Se încarcă
+location: Locație
+location_name: Nume locație
+locations: Locații
+log_in: Conectare
+log_rotate_interval: Interval rotație jurnal
+login: Autentificare
+login_page: Pagină de autentificare
+login_to_your_account: Conectați-vă la cont
+logout: Deconectare
+longitude: Longitudine
+mapping: Mapare
+mark_all_read: Marchează totul ca citit
+markdown: Markdown
+markdown_v2: Markdown v2
+match_all: Potrivește tot
+max_y_axis: Max (axa Y)
+maximum: Maximum
+maximum_age: Vârstă maximă
+maximum_backup: Număr maxim de copii de rezervă
+maximum_size: Dimensiune maximă
+maximum_value: Valoare maximă
+memory: Memorie
+memory_disabled: Memorie dezactivată
+message: Mesaj
+message_logger: Jurnal mesaje
+method: Metodă
+metric_configuration: Configurare metrici
+metric_function: Funcție metrică
+metric_interval: Interval metrică
+metric_type: Tip metrică
+metrics: Metrici
+metrics_database_disabled: "AVERTISMENT: baza de date a metricilor este dezactivată"
+min_y_axis: Min (axa Y)
+minimum: Minimum
+minimum_value: Valoare minimă
+minimum_width: Lățime minimă
+mixed_resources: Resurse mixte
+modified_on: Modificat la
+name: Nume
+name_key: Cheie nume
+never_expire: Nu expiră niciodată
+new: Nou
+new_password: Parolă nouă
+no_change_since: Nicio modificare de la
+a_few_seconds_ago: câteva secunde în urmă
+in_a_few_seconds: în câteva secunde
+no_dashboard_message: Nu există niciun dashboard de încărcat.
+no_dashboard_title: Nu există dashboarduri
+no_data: Fără date
+no_labels: Fără etichete
+no_login_message: Niciun mesaj setat pentru autentificare
+node: Nod
+node_configuration: Configurare nod
+node_details: Detalii nod
+node_endpoints: Endpoint-uri nod
+node_id: ID nod
+node_state_updater: Actualizare stare nod
+nodes: Noduri
+none: Niciunul
+notifications: Notificări
+number_of_axis: Număr de axe
+occurrences: Apariții
+'off': 'OFF'
+off_text: Text OFF
+offset_0h0m0s: Decalaj (0h0m0s)
+offset_y_%: Decalaj Y (%)
+'on': 'ON'
+on_button: Buton ON
+on_receive: La primire
+on_send: La trimitere
+on_text: Text ON
+operations: Operații
+operator: Operator
+options: Opțiuni
+opts:
+  backup_provider:
+    desc_disk: Salvează copia de rezervă pe disc
+    label_disk: Disc
+  button_type:
+    label_danger: Pericol (roșu)
+    label_primary: Principal (albastru)
+    label_secondary: Secundar (albastru)
+    label_warning: Avertisment (galben)
+  chart_group_type:
+    desc_group_chart: O axă cu mai multe resurse
+    desc_mixed_chart: Mai multe axe cu mai multe resurse
+    desc_pie_chart: O singură diagramă circulară
+    label_group_chart: Diagramă de grup
+    label_mixed_chart: Diagramă mixtă
+    label_pie_chart: Diagramă circulară
+  chart_interpolation:
+    label_basis: Basis
+    label_cardinal: Cardinal
+    label_catmull_rom: CatmullRom
+    label_linear: Liniar
+    label_monotone_x: MonotoneX
+    label_monotone_y: MonotoneY
+    label_natural: Natural
+    label_step: Step
+    label_step_after: StepAfter
+    label_step_before: StepBefore
+  chart_type:
+    desc_area_chart: Diagramă de arie
+    desc_bar_chart: Diagramă cu bare
+    desc_line_chart: Diagramă liniară
+    desc_pie_chart: Diagramă circulară
+    desc_scatter_chart: Diagramă de dispersie
+    label_area_chart: Diagramă de arie
+    label_bar_chart: Diagramă cu bare
+    label_line_chart: Diagramă liniară
+    label_pie_chart: Diagramă circulară
+    label_scatter_chart: Diagramă de dispersie
+  code_editor_language:
+    label_html: HTML
+    label_javascript: Javascript
+    label_json: JSON
+    label_plaintext: Text simplu
+    label_xml: XML
+    label_yaml: YAML
+  control_type:
+    label_mixed_control: Control mixt
+    label_switch_button: Buton comutator
+    label_switch_toggle: Comutator
+  control_type_mixed:
+    label_button_push: Buton de apăsare
+    label_input: Intrare
+    label_options_select: Selectare opțiuni
+    label_options_tab: Opțiuni filă
+    label_slider: Glisor
+    label_switch_button: Buton comutator
+    label_switch_toggle: Comutator
+  dampening:
+    desc_active_duration: Durata activă a sarcinii
+    desc_consecutive: Număr de apariții consecutive
+    desc_evaluation: Număr de apariții în N evaluări
+    desc_none: Dezactivează funcția de amortizare
+    label_active_duration: Durată activă
+    label_consecutive: Consecutive
+    label_evaluation: Evaluare
+    label_none: Niciunul
+  data_unit:
+    label_bytes: Octeți
+    label_eib: Exbiocteți (EiB)
+    label_gib: Gibiocteți (GiB)
+    label_kib: Kibiocteți (KiB)
+    label_mib: Mebiocteți (MiB)
+    label_pib: Pebiocteți (PiB)
+    label_tib: Tebiocteți (TiB)
+  event_type:
+    label_created: Creat
+    label_deleted: Șters
+    label_requested: Solicitat
+    label_updated: Actualizat
+  gw_msg_logger:
+    desc_file_logger: Mesajele vor fi înregistrate într-un fișier
+    desc_none: Mesajele nu vor fi înregistrate
+    label_file_logger: Jurnal de fișier
+    label_none: Niciunul
+  gw_protocol:
+    desc_ethernet: Protocol Ethernet
+    desc_http: Protocol HTTP
+    desc_mqtt: Protocol MQTT
+    desc_serial: Protocol serial
+    label_ethernet: Ethernet
+    label_http: HTTP
+    label_mqtt: MQTT
+    label_serial: Serial
+  gw_provider:
+    desc_esphome: esphome.io
+    desc_generic: Furnizor generic
+    desc_mysensors_v2: MySensors.org versiunea 2.x
+    desc_philips_hue: developers.meethue.com
+    desc_system_monitoring: Captură resurse de sistem și rapoarte
+    desc_tasmota: tasmota.github.io
+    label_esphome: ESPHome
+    label_generic: Generic
+    label_mysensors_v2: MySensors V2
+    label_philips_hue: PhilipsHue
+    label_system_monitoring: Monitorizare sistem
+    label_tasmota: Tasmota
+  handler_type:
+    desc_backup: Efectuează copia de rezervă a serverului
+    desc_email: Trimite e-mail
+    desc_noop: Handler fără operație
+    desc_resource: Acțiuni interne legate de resurse
+    desc_telegram: Trimite text către Telegram
+    desc_webhook: Apelează un URL webhook
+    label_backup: Copie de rezervă
+    label_email: E-mail
+    label_noop: Noop
+    label_resource: Resursă
+    label_telegram: Telegram
+    label_webhook: Webhook
+  http_method:
+    label_delete: DELETE
+    label_get: GET
+    label_post: POST
+    label_put: PUT
+  image_load_type:
+    desc_custom_mapping: Afișează imaginea mapată din valoarea câmpului
+    desc_image: Imagine codificată Base64 din valoarea câmpului
+    label_custom_mapping: Mapare personalizată
+    label_image: Imagine brută
+  image_rotation:
+    desc_rotate_180: Rotește 180°
+    desc_rotate_left_90: Rotește la stânga 90°
+    desc_rotate_none: Fără rotație
+    desc_rotate_right_90: Rotește la dreapta 90°
+    label_rotate_180: Rotește 180°
+    label_rotate_left_90: Rotește stânga 90°
+    label_rotate_none: Niciuna
+    label_rotate_right_90: Rotește dreapta 90°
+  image_source:
+    desc_disk: Imagine de pe un disc local
+    desc_field: Date imagine dintr-o resursă de câmp
+    desc_url: Imagine de la un URL
+    label_disk: Disc
+    label_field: Câmp
+    label_url: URL
+  interval:
+    label_day_01: 1 zi
+    label_hour_01: 1 oră
+    label_hour_03: 3 ore
+    label_hour_06: 6 ore
+    label_minute_01: 1 minut
+    label_minute_02: 2 minute
+    label_minute_03: 3 minute
+    label_minute_05: 5 minute
+    label_minute_10: 10 minute
+    label_minute_15: 15 minute
+    label_minute_30: 30 de minute
+    label_never: Niciodată
+    label_second_01: 1 secundă
+    label_second_05: 5 secunde
+    label_second_10: 10 secunde
+    label_second_15: 15 secunde
+    label_second_30: 30 de secunde
+    label_second_45: 45 de secunde
+  legend_orientation:
+    desc_horizontal: Plasează în poziție orizontală
+    desc_vertical: Plasează în poziție verticală
+    label_horizontal: Orizontal
+    label_vertical: Vertical
+  legend_position:
+    desc_bottom_center: Centru jos
+    desc_bottom_left: Stânga jos
+    desc_right: Partea dreaptă
+    desc_top_left: Stânga sus
+    label_bottom_center: Jos centru
+    label_bottom_left: Jos stânga
+    label_right: Dreapta
+    label_top_left: Sus stânga
+  light_type:
+    desc_cw_ww: Alb rece și alb cald
+    desc_rgb: Lumină RGB
+    desc_rgb_cw: RGB cu alb rece
+    desc_rgb_cw_ww: RGB cu alb rece și alb cald
+    desc_single: "Simplu, alb rece sau alb cald"
+    label_cw_ww: CW WW
+    label_rgb: RGB
+    label_rgb_cw: RGB CW
+    label_rgb_cw_ww: RGB CW WW
+    label_single: Simplu
+  metric_duration:
+    label_day_002: Ultimele 2 zile
+    label_day_007: Ultimele 7 zile
+    label_day_030: Ultimele 30 de zile
+    label_day_060: Ultimele 60 de zile
+    label_day_090: Ultimele 90 de zile
+    label_day_180: Ultimele 180 de zile
+    label_day_365: Ultimele 365 de zile
+    label_hour_01: Ultima oră
+    label_hour_02: Ultimele 2 ore
+    label_hour_03: Ultimele 3 ore
+    label_hour_06: Ultimele 6 ore
+    label_hour_12: Ultimele 12 ore
+    label_hour_24: Ultimele 24 de ore
+    label_minute_30: Ultimele 30 de minute
+  metric_function:
+    label_count: Număr
+    label_maximum: Maximum
+    label_mean: Medie
+    label_median: Mediană
+    label_minimum: Minimum
+    label_percentile_50: Percentila 50
+    label_percentile_75: Percentila 75
+    label_percentile_95: Percentila 95
+    label_percentile_99: Percentila 99
+    label_sum: Sumă
+  metric_type:
+    label_binary: Binar
+    label_counter: Contor
+    label_gauge: Indicator
+    label_gauge_float: Indicator virgulă mobilă
+    label_geo: GEO
+    label_none: Niciunul
+    label_string: Șir
+  rgb_component:
+    desc_color_picker: Culori predefinite
+    desc_hue_slider: Glisor de nuanță
+    label_color_picker: Selector rapid de culoare
+    label_hue_slider: Glisor de nuanță
+  schedule_frequency:
+    desc_daily: Rulează în fiecare zi
+    desc_monthly: Rulează o dată pe lună
+    desc_on_date: Rulează o singură dată la data și ora specificate
+    desc_weekly: Rulează o dată pe săptămână
+    label_daily: Zilnic
+    label_monthly: Lunar
+    label_on_date: La dată
+    label_weekly: Săptămânal
+  schedule_type:
+    desc_cron: Expresie cron
+    desc_repeat: Se repetă la un interval specificat
+    desc_simple: "Programare zilnică, săptămânală, lunară"
+    desc_sunrise: Pe baza orei răsăritului
+    desc_sunset: Pe baza orei apusului
+    label_cron: Cron
+    label_repeat: Repetă
+    label_simple: Simplu
+    label_sunrise: Răsărit
+    label_sunset: Apus
+  theme_color:
+    label_blue: Albastru
+    label_cyan: Cyan
+    label_gold: Auriu
+    label_green: Verde
+    label_multiple_ordered: Multiple ordonate
+    label_multiple_unordered: Multiple neordonate
+    label_orange: Portocaliu
+    label_purple: Violet
+  trait_type:
+    label_app_selector: Selector de aplicații
+    label_arm_disarm: Armare / dezarmare
+    label_brightness: Luminozitate
+    label_camera_stream: Flux cameră
+    label_channel: Canal
+    label_color_setting: Setare culoare
+    label_cook: Gătire
+    label_dispense: Distribuire
+    label_dock: Andocare
+    label_energy_storage: Stocare energie
+    label_fan_speed: Viteză ventilator
+    label_fill: Umplere
+    label_humidity_setting: Setare umiditate
+    label_input_selector: Selector de intrare
+    label_light_effects: Efecte de lumină
+    label_locator: Localizator
+    label_lock_unlock: Blocare / deblocare
+    label_media_state: Stare media
+    label_modes: Moduri
+    label_network_control: Control rețea
+    label_object_detection: Detectare obiecte
+    label_on_off: Pornit / oprit
+    label_open_close: Deschidere / închidere
+    label_reboot: Repornire
+    label_rotation: Rotație
+    label_run_cycle: Ciclu de rulare
+    label_scene: Scenă
+    label_sensor_state: Stare senzor
+    label_software_update: Actualizare software
+    label_start_stop: Start / stop
+    label_status_report: Raport de stare
+    label_temperature_control: Control temperatură
+    label_temperature_setting: Setare temperatură
+    label_timer: Temporizator
+    label_toggles: Comutatoare
+    label_transport_control: Control redare
+    label_volume: Volum
+  utilization_chart:
+    label_circle_050: Semicerc
+    label_circle_075: 3/4 cerc
+    label_circle_100: Cerc complet
+    label_spark_area: Miniarie
+    label_spark_bar: Minibară
+    label_spark_line: Minilinie
+    label_table: Tabel
+  va_provider:
+    desc_alexa: Amazon Alexa
+    desc_google_assistant: Google Assistant
+    label_alexa: Alexa
+    label_google_assistant: Google Assistant
+  vd_type:
+    label_air_conditioner: Aer condiționat
+    label_air_cooler: Răcitor de aer
+    label_air_freshener: Odorizant
+    label_air_purifier: Purificator de aer
+    label_audio_video_receiver: Receptor audio-video
+    label_awning: Copertină
+    label_bathtub: Cadă
+    label_bed: Pat
+    label_blender: Blender
+    label_blinds: Jaluzele
+    label_boiler: Cazan
+    label_camera: Cameră
+    label_carbon_monoxide_detector: Detector de monoxid de carbon
+    label_charger: Încărcător
+    label_closet: Dulap
+    label_coffee_maker: Cafetieră
+    label_cooktop: Plită
+    label_curtain: Perdea
+    label_dehumidifier: Dezumidificator
+    label_dehydrator: Deshidrator
+    label_dishwasher: Mașină de spălat vase
+    label_door: Ușă
+    label_door_bell: Sonerie
+    label_drawer: Sertar
+    label_dryer: Uscător
+    label_fan: Ventilator
+    label_faucet: Robinet
+    label_fireplace: Șemineu
+    label_freezer: Congelator
+    label_fryer: Friteuză
+    label_garage_door: Ușă de garaj
+    label_gate: Poartă
+    label_grill: Grătar
+    label_heater: Încălzitor
+    label_hood: Hotă
+    label_humidifier: Umidificator
+    label_kettle: Fierbător
+    label_light: Lumină
+    label_lock: Încuietoare
+    label_media_remote: Telecomandă media
+    label_microwave: Cuptor cu microunde
+    label_mop: Mop
+    label_mower: Mașină de tuns iarba
+    label_multicooker: Multicooker
+    label_network: Rețea
+    label_outlet: Priză
+    label_oven: Cuptor
+    label_pergola: Pergolă
+    label_pet_feeder: Hrănitor pentru animale
+    label_pressure_cooker: Oală sub presiune
+    label_radiator: Radiator
+    label_refrigerator: Frigider
+    label_router: Router
+    label_scene: Scenă
+    label_security_system: Sistem de securitate
+    label_sensor: Senzor
+    label_set_top_box: Set-top box
+    label_shower: Duș
+    label_shutter: Obloane
+    label_smoke_detector: Detector de fum
+    label_soundbar: Soundbar
+    label_sous_vide: Sous-vide
+    label_speaker: Difuzor
+    label_sprinkler: Aspersor
+    label_stand_mixer: Mixer de bucătărie
+    label_streaming_box: Receptor de streaming
+    label_streaming_soundbar: Soundbar de streaming
+    label_streaming_stick: Stick de streaming
+    label_switch: Întrerupător
+    label_tank: Rezervor
+    label_television: Televizor
+    label_thermostat: Termostat
+    label_vacuum: Aspirator
+    label_valve: Supapă
+    label_washer: Mașină de spălat
+    label_water_heater: Boiler
+    label_water_purifier: Purificator de apă
+    label_water_softener: Dedurizator de apă
+    label_weather_station: Stație meteo
+    label_window: Fereastră
+    label_yogurt_maker: Aparat de iaurt
+  week_day:
+    label_friday: Vineri
+    label_monday: Luni
+    label_saturday: Sâmbătă
+    label_sunday: Duminică
+    label_thursday: Joi
+    label_tuesday: Marți
+    label_wednesday: Miercuri
+  widget_type:
+    desc_chart_panel: Afișează datele în diagrame
+    desc_control_panel: Efectuează acțiuni de control asupra resurselor
+    desc_empty_panel: Panou gol
+    desc_image_panel: Afișează o imagine din surse diferite
+    desc_light_panel: Controlează o lumină
+    desc_utilization_panel: Afișează starea de utilizare
+    label_chart_panel: Panou diagrame
+    label_control_panel: Panou de control
+    label_empty_panel: Panou gol
+    label_image_panel: Panou imagine
+    label_light_panel: Panou lumină
+    label_utilization_panel: Panou de utilizare
+others: Altele
+padding_bottom_px: Spațiere jos (px)
+padding_left_px: Spațiere stânga (px)
+padding_right_px: Spațiere dreapta (px)
+padding_top_px: Spațiere sus (px)
+panel_title: Titlu panou
+parameters_to_handler: Parametri către Handler
+parse_mode: Mod de analiză
+password: Parolă
+path: Cale
+payload: Payload
+send: Trimite
+payload_off: Payload OFF
+payload_on: Payload ON
+payloads: Payload-uri
+per_cpu_disabled: Per CPU dezactivat
+port: Port
+port_name: Nume port
+post_run: După rulare
+power: Putere
+pre_delay: Întârziere preliminară
+pre_run: Înainte de rulare
+prefix: Prefix
+previous_value: Valoare anterioară
+process: Proces
+processes: Procese
+profile: Profil
+protocol: Protocol
+provider: Furnizor
+provider_type: Tip furnizor
+publish: Publică
+qos: QoS
+query_parameters: Parametri interogare
+queue_failed_messages: Pune în coadă mesajele eșuate
+quick_id: ID rapid
+re_enable: Reactivează
+re_enable_duration: Durată reactivare
+react_version: Versiune React
+read_only: Doar citire
+reboot: Repornește
+reconnect_delay: Întârziere reconectare
+refresh_interval: Interval de reîmprospătare
+refresh_node_info: Reîmprospătează informațiile nodului
+reload: Reîncarcă
+repeat_count: Număr de repetări
+request_heartbeat: Solicită heartbeat
+reset: Resetează
+resetting: Se resetează...
+resource: Resursă
+resource_by_labels: Resursă după etichete
+resource_by_quick_id: Resursă după ID rapid
+resource_configuration: Configurare resursă
+resource_filters: Filtre resurse
+resource_name: Nume resursă
+resource_type: Tip resursă
+resources: Resurse
+response_code: Cod de răspuns
+restore: Restaurează
+retention_count: Număr de păstrare
+retry_count: Număr de reîncercări
+rgb: RGB
+rgb_component: Componentă RGB
+rotation: Rotație
+round_decimal: Rotunjire zecimală
+rule: Regulă
+run_a_backup: Rulează o copie de rezervă
+run_backup: Rulează copia de rezervă
+s_no: '#'
+saturation: Saturație
+save: Salvează
+schedule: Programare
+schedule_details: Detalii programare
+schedule_type: Tip programare
+schedules: Programări
+script: Script
+select_an_option: Selectați o opțiune
+server: Server
+service_account_not_generated: Tokenul contului de serviciu nu a fost generat
+service_account_copy_title: Copiază tokenul contului de serviciu
+service_account_copy_warning_msg: Acest token va fi afișat o singură dată. Nu va fi stocat și nu va putea fi recuperat. Salvați-l acum.
+service_account_barcode_help: Scanați acest cod pentru a vă autentifica cu tokenul.
+show_barcode: "Afișează codul de bare"
+hide_barcode: "Ascunde codul de bare"
+regenerate_token: "Regenerare token"
+service_account_details: Detalii cont de serviciu
+service_accounts: Conturi de serviciu
+settings: Setări
+show_grid_x: Afișează grila X
+show_grid_y: Afișează grila Y
+show_title: Afișează titlul
+since: Din
+size: Dimensiune
+sleeping_queue: Coadă de somn
+sort_order_priority: Prioritate sortare
+source: Sursă
+source_code: Cod sursă
+source_details: Detalii sursă
+source_field: Câmp sursă
+source_id: ID sursă
+sources: Surse
+spec: Specificație
+stack_charts: Suprapune diagramele
+state: Stare
+status: Status
+status_at: Stare la
+status_configuration: Configurare stare
+step: Pas
+storage_export_type: Tip export stocare
+stream_message_ack: Confirmare mesaj flux
+string: Șir
+stroke_width_px: Grosime linie (px)
+sub_type: Subtip
+subject: Subiect
+subscribe: Abonare
+swap_disabled: Swap dezactivat
+sync_interval: Interval de sincronizare
+system: Sistem
+system_message: Mesaj de sistem
+table_configuration: Configurare tabel
+table_view: Vizualizare tabel
+target_directory: Director țintă
+target_location: Locație țintă
+task: Sarcină
+task_details: Detalii sarcină
+tasks: Sarcini
+telegram: Telegram
+temperature: Temperatură
+text: Text
+the_open_source_controller: The Open Source Controller
+theme: Temă
+theme_color: Culoare temă
+theme_dark: Întunecat
+theme_light: Deschis
+theme_system: Sistem
+thickness: Grosime
+threshold_mode: Mod prag
+thresholds: Praguri
+thresholds_color: Culoare praguri
+time_hh_mm_ss: "Oră (hh:mm:ss)"
+timeout: Timeout
+timestamp: Marcaj temporal
+timestamp_key: Cheie marcaj temporal
+title: Titlu
+to: Către
+to_emails: E-mailuri destinatar
+token: Token
+topology: Topologie
+topic: Topic
+trait: Trăsătură
+traits: Trăsături
+transmit_pre_delay: Întârziere înainte de transmisie
+trigger_on_event: Declanșează la eveniment
+'true': 'True'
+type: Tip
+unit: Unitate
+up: Sus
+update: Actualizează
+update_body: Actualizează conținutul
+update_data: Actualizează datele
+update_endpoint: Actualizează endpoint-ul
+update_firmware: Actualizează firmware-ul
+update_node: Actualizează nodul
+update_post_run: Actualizează după rulare
+update_pre_run: Actualizează înainte de rulare
+update_query_parameters: Actualizează parametrii interogării
+update_resource: Actualizează resursa
+update_script: Actualizează scriptul
+update_trait: Actualizează trăsătura
+update_value: Actualizează valoarea
+update_y_axis: Actualizează axa Y
+upload: Încarcă
+upload_firmware: Încarcă firmware
+url: URL
+use_global: Folosește global
+use_global_encryption_key: Folosește cheia de criptare globală
+use_global_password: Folosește parola globală
+use_global_style: Folosește stilul global
+user_id: ID utilizator
+username: Nume de utilizator
+validate_time_everyday: Validează ora zilnic
+validity: Valabilitate
+value: Valoare
+value_formatter: Formatare valoare
+value_key: Cheie valoare
+variable: Variabilă
+variable_name: Nume variabilă
+variables: Variabile
+version: Versiune
+virtual_assistant: Asistent virtual
+virtual_assistant_details: Detalii asistent virtual
+virtual_assistants: Asistenți virtuali
+virtual_device_details: Detalii dispozitiv virtual
+virtual_devices: Dispozitive virtuale
+web_console: Consolă web
+webhook: Webhook
+websocket_disconnected: Websocket deconectat
+welcome_to_mycontroller: Bine ați venit la MyController
+width_px: Lățime (px)
+y_axis: Axa Y
+y_axis_configuration: Configurare axă Y
+yaml: YAML
+yaml_view: Vizualizare YAML
+statement: Instrucțiune
+statements: Instrucțiuni
+user_details: Detalii utilizator
+users: Utilizatori
+layout: Aspect
+layout_tree: Arbore
+layout_force: Forță
+refresh: Reîmprospătează
+include_child_nodes: Include nodurile copil
+child_nodes: Noduri copil
+policies: Politici
+policy_details: Detalii politică
+edit_statement: Editează instrucțiunea
+effect: Efect
