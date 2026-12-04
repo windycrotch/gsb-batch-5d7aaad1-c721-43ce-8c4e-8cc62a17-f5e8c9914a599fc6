@@ -142,6 +142,11 @@ netease, qq, qq_wx, kugou, bilibili, soda
 | `GET` | `/api/v1/ranking/toplist?source=...&toplist_id=...` | 获取指定榜单歌曲         |
 | `GET` | `/api/v1/ranking/hot?source=...&limit=50`          | 获取平台热门单曲         |
 
+`/api/v1/ranking/toplists` 始终返回 `200`。`data.sources` 中每个平台都有独立结果：
+成功时为 `"status":"success"`、`"failed":false`，失败时为 `"status":"failed"`、`"failed":true`，并在 `error` 中给出原因；平台正常但没有榜单时仍是成功且 `toplists` 为空。`data.toplists` 只汇总成功平台的数据。
+
+一次请求开始时会固定一份 Cookie 凭据快照，请求内所有平台调用共用该快照；热更新 Cookie 只影响之后开始的请求。`/api/v1/ranking/toplist` 与 `/api/v1/ranking/hot` 保持原有语义：平台不支持返回 `400`，上游失败返回 `502`。`limit` 最大为 `500`，非法值回退默认值 `50`。
+
 ### Playlist
 
 | 方法    | 路径                                                         | 说明                 |

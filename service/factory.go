@@ -30,7 +30,48 @@ type CookieManager struct {
 	cookies map[string]string
 }
 
+// CredentialSnapshot is an immutable copy of the platform cookies captured at
+// the beginning of one request. All provider instances created for that
+// request must be built from the same snapshot, so a concurrent hot update can
+// only affect requests that start after it.
+type CredentialSnapshot struct {
+	cookies map[string]string
+}
+
 var CM = &CookieManager{cookies: make(map[string]string)}
+
+// providerBuilder is the constructor used by every factory function. It is a
+// variable so tests can substitute deterministic providers without touching
+// the network.
+var (
+	providerBuilderMu sync.RWMutex
+	providerBuilder   = sourceProvider
+)
+
+func newProvider(source, cookie string) any {
+	providerBuilderMu.RLock()
+	builder := providerBuilder
+	providerBuilderMu.RUnlock()
+	return builder(source, cookie)
+}
+
+// SetProviderBuilderForTesting replaces the provider constructor used by all
+// factories and returns a function that restores the previous constructor.
+// It is intended for tests only; production code should never call it.
+func SetProviderBuilderForTesting(builder func(source, cookie string) any) func() {
+	providerBuilderMu.Lock()
+	previous := providerBuilder
+	if builder == nil {
+		builder = sourceProvider
+	}
+	providerBuilder = builder
+	providerBuilderMu.Unlock()
+	return func() {
+		providerBuilderMu.Lock()
+		providerBuilder = previous
+		providerBuilderMu.Unlock()
+	}
+}
 
 type SearchFunc func(keyword string) ([]model.Song, error)
 type SearchPlaylistFunc func(keyword string) ([]model.Playlist, error)
@@ -89,6 +130,52 @@ func (m *CookieManager) Get(source string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.cookies[source]
+}
+
+// Snapshot returns an immutable copy of the current cookies. Callers that need
+// consistent credentials for several provider calls should capture one
+// snapshot at the start of the request and use it for every call.
+func (m *CookieManager) Snapshot() *CredentialSnapshot {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	cookies := make(map[string]string, len(m.cookies))
+	for source, cookie := range m.cookies {
+		cookies[source] = cookie
+	}
+	return &CredentialSnapshot{cookies: cookies}
+}
+
+// Get returns the cookie captured in the snapshot for the given source.
+func (s *CredentialSnapshot) Get(source string) string {
+	if s == nil {
+		return ""
+	}
+	return s.cookies[source]
+}
+
+// Snapshot returns the request-scoped credential snapshot. A handler must call
+// it exactly once per request and pass the result down to every factory call.
+func Snapshot() *CredentialSnapshot {
+	return CM.Snapshot()
+}
+
+// SetCookiesForTesting atomically replaces the cookie store and returns a
+// function restoring the previous contents. It is intended for tests only.
+func SetCookiesForTesting(cookies map[string]string) func() {
+	m := CM
+	m.mu.Lock()
+	previous := m.cookies
+	replacement := make(map[string]string, len(cookies))
+	for source, cookie := range cookies {
+		replacement[source] = cookie
+	}
+	m.cookies = replacement
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		m.cookies = previous
+		m.mu.Unlock()
+	}
 }
 
 func (m *CookieManager) SetAll(cookies map[string]string) {
@@ -316,22 +403,37 @@ func GetCategoryPlaylistsFunc(source string) CategoryPlaylistsFunc {
 	return nil
 }
 
+// GetTopListsFunc is a convenience wrapper that captures a fresh credential
+// snapshot. Request handlers must use GetTopListsFuncWithSnapshot so all
+// provider calls in one request share the same credentials.
 func GetTopListsFunc(source string) TopListsFunc {
-	if p, ok := sourceProvider(source, CM.Get(source)).(provider.TopListProvider); ok {
+	return GetTopListsFuncWithSnapshot(Snapshot(), source)
+}
+
+func GetTopListsFuncWithSnapshot(snapshot *CredentialSnapshot, source string) TopListsFunc {
+	if p, ok := newProvider(source, snapshot.Get(source)).(provider.TopListProvider); ok {
 		return p.GetTopLists
 	}
 	return nil
 }
 
 func GetTopListSongsFunc(source string) TopListSongsFunc {
-	if p, ok := sourceProvider(source, CM.Get(source)).(provider.TopListProvider); ok {
+	return GetTopListSongsFuncWithSnapshot(Snapshot(), source)
+}
+
+func GetTopListSongsFuncWithSnapshot(snapshot *CredentialSnapshot, source string) TopListSongsFunc {
+	if p, ok := newProvider(source, snapshot.Get(source)).(provider.TopListProvider); ok {
 		return p.GetTopListSongs
 	}
 	return nil
 }
 
 func GetHotSongsFunc(source string) HotSongsFunc {
-	if p, ok := sourceProvider(source, CM.Get(source)).(provider.HotSongProvider); ok {
+	return GetHotSongsFuncWithSnapshot(Snapshot(), source)
+}
+
+func GetHotSongsFuncWithSnapshot(snapshot *CredentialSnapshot, source string) HotSongsFunc {
+	if p, ok := newProvider(source, snapshot.Get(source)).(provider.HotSongProvider); ok {
 		return p.GetHotSongs
 	}
 	return nil

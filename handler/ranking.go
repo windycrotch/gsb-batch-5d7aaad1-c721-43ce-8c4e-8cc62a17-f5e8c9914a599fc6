@@ -3,19 +3,10 @@ package handler
 import (
 	"net/http"
 	"strings"
-	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/guohuiyuan/go-music-api/service"
-	"github.com/guohuiyuan/music-lib/model"
 )
-
-type rankingSourceResult struct {
-	Source   string          `json:"source"`
-	Name     string          `json:"name"`
-	TopLists []model.TopList `json:"toplists,omitempty"`
-	Error    string          `json:"error,omitempty"`
-}
 
 // GetTopLists returns the chart catalogs exposed by the requested providers.
 // @Summary List ranking charts
@@ -27,42 +18,13 @@ type rankingSourceResult struct {
 // @Router /api/v1/ranking/toplists [get]
 func GetTopLists(c *gin.Context) {
 	sources := normalizedSources(c.QueryArray("sources"), service.GetTopListSourceNames())
-	results := make([]rankingSourceResult, len(sources))
-	var wg sync.WaitGroup
+	// Capture one credential snapshot for the whole request: every provider
+	// call below uses it, so a concurrent cookie hot update cannot make the
+	// first and second half of this aggregation disagree.
+	snapshot := service.Snapshot()
+	results := service.CollectTopLists(snapshot, sources)
+	allTopLists := service.FilterTopLists(results)
 
-	for index, source := range sources {
-		results[index] = rankingSourceResult{
-			Source: source,
-			Name:   service.GetSourceDescription(source),
-		}
-		fn := service.GetTopListsFunc(source)
-		if fn == nil {
-			results[index].Error = "unsupported source"
-			continue
-		}
-
-		wg.Add(1)
-		go func(index int, source string, fn service.TopListsFunc) {
-			defer wg.Done()
-			topLists, err := fn()
-			if err != nil {
-				results[index].Error = err.Error()
-				return
-			}
-			for i := range topLists {
-				if strings.TrimSpace(topLists[i].Source) == "" {
-					topLists[i].Source = source
-				}
-			}
-			results[index].TopLists = topLists
-		}(index, source, fn)
-	}
-	wg.Wait()
-
-	allTopLists := make([]model.TopList, 0)
-	for _, result := range results {
-		allTopLists = append(allTopLists, result.TopLists...)
-	}
 	c.JSON(http.StatusOK, Response{
 		Code: http.StatusOK,
 		Msg:  "success",
@@ -84,6 +46,8 @@ func GetTopLists(c *gin.Context) {
 // @Failure 400 {object} Response
 // @Router /api/v1/ranking/toplist [get]
 func GetTopListSongs(c *gin.Context) {
+	// Freeze credentials for this request before doing any provider work.
+	snapshot := service.Snapshot()
 	source := strings.ToLower(strings.TrimSpace(c.Query("source")))
 	topListID := strings.TrimSpace(c.Query("toplist_id"))
 	if topListID == "" {
@@ -100,7 +64,7 @@ func GetTopListSongs(c *gin.Context) {
 		return
 	}
 
-	fn := service.GetTopListSongsFunc(source)
+	fn := service.GetTopListSongsFuncWithSnapshot(snapshot, source)
 	if fn == nil {
 		c.JSON(http.StatusBadRequest, Response{
 			Code: http.StatusBadRequest,
@@ -144,6 +108,8 @@ func GetTopListSongs(c *gin.Context) {
 // @Failure 400 {object} Response
 // @Router /api/v1/ranking/hot [get]
 func GetHotSongs(c *gin.Context) {
+	// Freeze credentials for this request before doing any provider work.
+	snapshot := service.Snapshot()
 	source := strings.ToLower(strings.TrimSpace(c.Query("source")))
 	if source == "" {
 		c.JSON(http.StatusBadRequest, Response{
@@ -157,7 +123,7 @@ func GetHotSongs(c *gin.Context) {
 		limit = 500
 	}
 
-	fn := service.GetHotSongsFunc(source)
+	fn := service.GetHotSongsFuncWithSnapshot(snapshot, source)
 	if fn == nil {
 		c.JSON(http.StatusBadRequest, Response{
 			Code: http.StatusBadRequest,
