@@ -1,0 +1,20 @@
+name: Gemini PR Assistant
+
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+  pull_request_review_comment:
+    types: [created]
+
+jobs:
+  gemini-review:
+    if: |
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event_name != 'pull_request_review_comment' || contains(github.event.comment.body, '@gemini'))
+    uses: praetorian-inc/public-workflows/.github/workflows/gemini-code.yml@e0d3ae21790c8003be6e9003aef41ae48ff2f66d  # v2.21.23
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read  # ENG-7654: fetch-graph downloads this repo's graphify artifact (fail-open skip if none)
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
