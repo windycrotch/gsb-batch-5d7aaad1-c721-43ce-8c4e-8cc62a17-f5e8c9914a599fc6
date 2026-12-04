@@ -48,7 +48,9 @@ func newRealController(t *testing.T) *realController {
 	if err != nil {
 		t.Fatalf("iofs source: %v", err)
 	}
-	m, err := migrate.NewWithSourceInstance("iofs", source, "sqlite://"+dsn)
+	// Forward slashes keep the Windows drive-letter path parseable as a sqlite:// URL
+	// (url.Parse would read D: as a host and the backslash path as an invalid port).
+	m, err := migrate.NewWithSourceInstance("iofs", source, "sqlite://"+filepath.ToSlash(dsn))
 	if err != nil {
 		t.Fatalf("migrate init: %v", err)
 	}

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/RealZimboGuy/gopherflow/internal/config"
@@ -37,6 +38,10 @@ type WorkflowManager struct {
 	inFlightMu  sync.Mutex
 	inFlight    map[int64]struct{} // workflows this node has claimed and not yet finished running
 	lowInFlight map[int64]struct{} // the low-priority ones among inFlight; bounded by lowPriorityCap
+
+	// claimsClosed is latched when drain starts. Once set, no poll may claim new rows, so a tick or
+	// wakeup already queued when the context is cancelled cannot start a fresh claim during shutdown.
+	claimsClosed atomic.Bool
 
 	queue chan core.Workflow // claimed workflows waiting for a worker; made in StartEngine from ENGINE_BATCH_SIZE
 
@@ -212,45 +217,57 @@ func startWorkflowRepairService(ctx context.Context, wm *WorkflowManager) {
 			slog.InfoContext(ctx, "Workflow repair service stopping due to context cancel")
 			return
 		case <-ticker.C:
-			// Find stuck workflows and attempt to wake them up
-			stuckWorkflows, err := wm.WorkflowRepo.FindStuckWorkflows(
-				config.GetSystemSettingString(config.ENGINE_STUCK_WORKFLOWS_REPAIR_AFTER_MINUTES), config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP),
-				100)
-			if err != nil {
-				slog.Error("Error finding stuck workflows", "error", err)
-				continue
-			}
-			for _, wf := range *stuckWorkflows {
-				slog.Warn("Repairing stuck workflow", "workflow_id", wf.ID, "business_key", wf.BusinessKey, "Current State", wf.State, "Status", wf.Status)
-				// Mark as scheduled and add to queue
-				previousExecutorId := wf.ExecutorID
-				exclusiveLock := wm.WorkflowRepo.LockWorkflowByModified(wf.ID, wf.Modified)
-				if exclusiveLock {
-					wm.stats.Repair()
-					_, _ = wm.WorkflowActionRepo.Save(&domain.WorkflowAction{
-						WorkflowID:     wf.ID,
-						ExecutorID:     wm.executorID,
-						ExecutionCount: 1,
-						Type:           "REPAIRED",
-						Name:           "REPAIRED",
-						Text:           "Repaired and scheduled, previous executor was: " + fmt.Sprint(previousExecutorId.String),
-						DateTime:       time.Now(),
-					})
-					//set the workflow to next execute now
-					err := wm.WorkflowRepo.UpdateNextActivationSpecific(wf.ID, time.Now())
-					if err != nil {
-						slog.ErrorContext(ctx, "Failed to repair update workflow next activation", "workflow_id", wf.ID, "error", err)
-					}
-					err = wm.WorkflowRepo.ClearExecutorId(wf.ID)
-					if err != nil {
-						slog.ErrorContext(ctx, "Failed to repair clear executor id", "workflow_id", wf.ID, "error", err)
-					}
-
-				}
-			}
+			wm.repairStuckWorkflows(ctx)
 		}
 	}
+}
 
+// repairStuckWorkflows finds workflows that look stuck (their executor has not heartbeat within the
+// repair window) and re-schedules them: an optimistic modified-guarded lock moves the row to LOCK and
+// clears its executor, after which it is made due and claimable again. LockWorkflowByModified is the
+// mutual-exclusion boundary with normal claiming and with repair runs on other nodes: a row whose
+// owner or modified stamp changed is not locked and is skipped, so repair and claim never advance the
+// same row together.
+func (wm *WorkflowManager) repairStuckWorkflows(ctx context.Context) {
+	stuckWorkflows, err := wm.WorkflowRepo.FindStuckWorkflows(
+		config.GetSystemSettingString(config.ENGINE_STUCK_WORKFLOWS_REPAIR_AFTER_MINUTES), config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP),
+		100)
+	if err != nil {
+		slog.Error("Error finding stuck workflows", "error", err)
+		return
+	}
+	if stuckWorkflows == nil {
+		return
+	}
+	for _, wf := range *stuckWorkflows {
+		slog.Warn("Repairing stuck workflow", "workflow_id", wf.ID, "business_key", wf.BusinessKey, "Current State", wf.State, "Status", wf.Status)
+		previousExecutorId := wf.ExecutorID
+		// The conditional lock is the race boundary: a false result means another repair node, a
+		// claim, or a finishing run already moved the row, so this repair must not touch it.
+		exclusiveLock := wm.WorkflowRepo.LockWorkflowByModified(wf.ID, wf.Modified)
+		if !exclusiveLock {
+			continue
+		}
+		wm.stats.Repair()
+		_, _ = wm.WorkflowActionRepo.Save(&domain.WorkflowAction{
+			WorkflowID:     wf.ID,
+			ExecutorID:     wm.executorID,
+			ExecutionCount: 1,
+			Type:           "REPAIRED",
+			Name:           "REPAIRED",
+			Text:           "Repaired and scheduled, previous executor was: " + fmt.Sprint(previousExecutorId.String),
+			DateTime:       time.Now(),
+		})
+		//set the workflow to next execute now
+		err := wm.WorkflowRepo.UpdateNextActivationSpecific(wf.ID, time.Now())
+		if err != nil {
+			slog.ErrorContext(ctx, "Failed to repair update workflow next activation", "workflow_id", wf.ID, "error", err)
+		}
+		err = wm.WorkflowRepo.ClearExecutorId(wf.ID)
+		if err != nil {
+			slog.ErrorContext(ctx, "Failed to repair clear executor id", "workflow_id", wf.ID, "error", err)
+		}
+	}
 }
 
 func registerWorkflowDefinitions(ctx context.Context, wm *WorkflowManager) {
@@ -414,6 +431,13 @@ func registerExecutorInstance(ctx context.Context, wm *WorkflowManager) bool {
 
 // pollAndRunWorkflows queries the repository for new workflows and runs them
 func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
+	// Shutdown has begun: stop accepting new claims. A select may pick a ticker or wakeup that was
+	// already ready when the context was cancelled; this check makes that poll a no-op instead of
+	// claiming rows the drain would only have to hand back.
+	if ctx.Err() != nil || wm.claimsClosed.Load() {
+		slog.Debug("Poll skipped: engine is stopping")
+		return
+	}
 
 	slog.Debug("Polling for new workflows")
 

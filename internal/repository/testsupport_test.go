@@ -40,6 +40,12 @@ func newTestDB(t *testing.T) (*sql.DB, *testClock) {
 	file := filepath.Join(t.TempDir(), "test.db")
 	dsn := file + "?_busy_timeout=10000&_pragma=journal_mode(WAL)"
 
+	// golang-migrate parses the DSN as a URL (sqlite://...). A Windows absolute
+	// path with backslashes and a drive letter (D:\...) makes url.Parse read the
+	// drive letter as a host and the rest as an invalid port. Forward slashes
+	// survive the round trip and modernc.org/sqlite accepts them on Windows too.
+	migrateDSN := "sqlite://" + filepath.ToSlash(dsn)
+
 	sub, err := fs.Sub(migrations.FS, "sqllite3")
 	if err != nil {
 		t.Fatalf("migrations sub fs: %v", err)
@@ -48,7 +54,7 @@ func newTestDB(t *testing.T) (*sql.DB, *testClock) {
 	if err != nil {
 		t.Fatalf("iofs source: %v", err)
 	}
-	m, err := migrate.NewWithSourceInstance("iofs", source, "sqlite://"+dsn)
+	m, err := migrate.NewWithSourceInstance("iofs", source, migrateDSN)
 	if err != nil {
 		t.Fatalf("migrate init: %v", err)
 	}

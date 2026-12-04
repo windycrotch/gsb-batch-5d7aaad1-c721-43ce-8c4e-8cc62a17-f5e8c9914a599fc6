@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -401,10 +402,14 @@ func setupSqlLiteDatabase() *sql.DB {
 		panic("DATABASE_SQLLITE_FILE_NAME must be set")
 	}
 	dsn := sqliteDSN(fileName)
-	dbURL := "sqlite://" + dsn
+	// golang-migrate parses the DSN as a sqlite:// URL. A Windows absolute path with a drive letter
+	// and backslashes (D:\...) makes net/url reject it ("invalid port"); normalize to forward
+	// slashes for the migration URL only. The native sql.Open below keeps the original DSN, which
+	// modernc.org/sqlite accepts on Windows. Relative and Unix paths are unchanged by ToSlash.
+	migrateURL := "sqlite://" + filepath.ToSlash(dsn)
 	slog.Info("Using SQLite database", "file", fileName)
 	slog.Info("Running migrations")
-	if err := runMigrationsFromEmbed("sqllite3", dbURL); err != nil {
+	if err := runMigrationsFromEmbed("sqllite3", migrateURL); err != nil {
 		slog.Error("DB migration failed", "error", err)
 		os.Exit(1)
 	}

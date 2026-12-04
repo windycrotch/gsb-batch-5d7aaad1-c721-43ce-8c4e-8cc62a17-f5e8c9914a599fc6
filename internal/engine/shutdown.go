@@ -64,6 +64,8 @@ func (wm *WorkflowManager) isRunning(id int64) bool {
 // heartbeat and stats loops, and closes Done(). Workflows still running after the timeout are left for the
 // repair service.
 func (wm *WorkflowManager) drain() {
+	// Latch first: every later poll (including one racing the cancelled select) refuses new claims.
+	wm.claimsClosed.Store(true)
 	defer close(wm.done)
 	timeout := durationSetting(config.ENGINE_SHUTDOWN_TIMEOUT, 30*time.Second)
 	slog.Info("Engine stopping: waiting for running workflows", "timeout", timeout.String())
