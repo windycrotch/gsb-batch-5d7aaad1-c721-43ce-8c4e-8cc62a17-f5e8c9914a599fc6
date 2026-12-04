@@ -1,0 +1,21 @@
+{{define "content"}}
+<section class="auth-card">
+  <p class="eyebrow">First run</p>
+  <h1>Set up RepoHerder</h1>
+  <p class="muted">Create the admin password. It is stored as an Argon2id hash in <code>data/state.json</code>.</p>
+
+  <form method="post" action="/setup" class="stack-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="field">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" minlength="12" autocomplete="new-password" required autofocus>
+      <span class="field-note">At least 12 characters.</span>
+    </div>
+    <div class="field">
+      <label for="confirm">Confirm password</label>
+      <input id="confirm" name="confirm" type="password" minlength="12" autocomplete="new-password" required>
+    </div>
+    <button class="button button-primary" type="submit">Create admin</button>
+  </form>
+</section>
+{{end}}

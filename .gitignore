@@ -1,0 +1,29 @@
+# Runtime data
+/data/*
+!/data/.gitkeep
+
+# Default repository checkouts
+/repos/*
+!/repos/.gitkeep
+
+# Local build toolchain and caches
+/.cache/
+
+# Go test and build output
+*.test
+*.out
+/coverage/
+/dist/
+
+# Local configuration
+.env
+.directory
+
+# Python cache for the logo build script
+__pycache__/
+*.pyc
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/

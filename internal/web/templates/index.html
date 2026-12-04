@@ -1,0 +1,382 @@
+{{define "dashboardSummary"}}{{.Stats.Total}} tracked · {{.Stats.Healthy}} up to date · last check {{if .Stats.LastChecked.IsZero}}never{{else}}{{timeAgo .Stats.LastChecked}}{{end}}{{end}}
+
+{{define "dashboardStats"}}
+<article class="stat">
+  <p class="stat-label">Tracked</p>
+  <p class="stat-value">{{.Stats.Total}}</p>
+  <p class="stat-note">{{.Stats.Hosts}} hosts</p>
+</article>
+<article class="stat">
+  <p class="stat-label">Up to date</p>
+  <p class="stat-value">{{.Stats.Healthy}}</p>
+  <p class="stat-note">{{.Stats.Healthy}} of {{.Stats.Total}} clean</p>
+</article>
+<article class="stat">
+  <p class="stat-label">Needs a look</p>
+  <p class="stat-value{{if .Stats.Attention}} warn{{end}}">{{.Stats.Attention}}</p>
+  <p class="stat-note">{{if .Stats.Attention}}Fetch or resolve these{{else}}All clear{{end}}</p>
+</article>
+<article class="stat">
+  <p class="stat-label">Paused</p>
+  <p class="stat-value">{{.Stats.Paused}}</p>
+  <p class="stat-note">{{if .Stats.Paused}}Checks are off{{else}}None paused{{end}}</p>
+</article>
+{{end}}
+
+{{define "herdHealthPanel"}}
+<div class="panel-head">
+  <div>
+    <h2>Herd health</h2>
+    <p>Status across every tracked repository</p>
+  </div>
+  <span class="panel-note">{{.Stats.Healthy}}/{{.Stats.Total}} clean</span>
+</div>
+<ul class="health-list">
+  {{range .Stats.Segments}}
+  <li>
+    <div class="health-top">
+      <span class="status-dot {{.Tone}}"></span>
+      <span class="health-label">{{.Label}}</span>
+      <span class="health-count">{{.Count}}</span>
+    </div>
+    <progress class="health-bar {{.Tone}}" value="{{.Count}}" max="{{if $.Stats.Total}}{{$.Stats.Total}}{{else}}1{{end}}">{{.Count}}</progress>
+  </li>
+  {{end}}
+</ul>
+{{end}}
+
+{{define "recentPanel"}}
+<div class="panel-head">
+  <div>
+    <h2>Recently updated</h2>
+    <p>The latest successful syncs</p>
+  </div>
+</div>
+{{if .RecentRepos}}
+<ul class="recent-list">
+  {{range .RecentRepos}}
+  <li>
+    <a href="{{.URL}}" target="_blank" rel="noreferrer noopener">{{.Owner}}/{{.Name}}</a>
+    <span class="recent-time">{{timeAgo .LastUpdatedAt}}</span>
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="side-empty">Nothing synced yet.</p>
+{{end}}
+{{end}}
+
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">Herd overview</p>
+    <h1>Repositories</h1>
+    <p class="page-sub" id="dashboard-summary">{{template "dashboardSummary" .}}</p>
+  </div>
+</div>
+
+<section class="stat-row" id="dashboard-stats" aria-label="Repository overview">
+  {{template "dashboardStats" .}}
+</section>
+
+<section class="panel add-panel" id="add-repository">
+  <div class="panel-head">
+    <div>
+      <h2>Add a repository</h2>
+      <p>Paste an HTTPS link from GitHub, GitLab or Codeberg. <a href="/hosts" title="Add or remove a self-hosted Git host.">Manage hosts</a></p>
+    </div>
+  </div>
+
+  <form method="post" action="/repos" class="add-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="add-grid">
+      <div class="field field-url">
+        <label for="repo-url">Repository URL</label>
+        <input id="repo-url" name="url" type="url" placeholder="https://github.com/owner/repo" autocomplete="url" required>
+      </div>
+      <div class="field">
+        <label for="repo-category">
+          Category <span class="optional">optional</span>
+          <span class="tooltip" title="Optional folder between the clone root and the owner. Example: Tools/owner/repo.">?</span>
+        </label>
+        <input id="repo-category" name="category" type="text" list="category-list" placeholder="Uncategorized" maxlength="64">
+        <datalist id="category-list">{{range .Categories}}<option value="{{.}}"></option>{{end}}</datalist>
+      </div>
+      <button class="button button-primary add-button" type="submit" formaction="/repos/branches">Add repository</button>
+    </div>
+
+    <details class="add-advanced">
+      <summary>More options</summary>
+      <div class="advanced-options">
+        <label class="checkbox-row add-host" title="Adds the host below the category. Use it when the same owner/repository exists on more than one host.">
+          <input type="checkbox" name="include_host" value="yes">
+          <span>Include host folder <span class="muted">(e.g. <code>repos/gitlab.com/owner/repo</code>)</span></span>
+        </label>
+        <label class="checkbox-row add-flat" title="Skips the owner folder. Two different owners cannot use the same flat name in one category.">
+          <input type="checkbox" name="flat" value="yes">
+          <span>Use repository name only <span class="muted">(skip the owner folder)</span></span>
+        </label>
+        <label class="checkbox-row add-custom" title="Store the checkout under a mounted folder or subfolder instead of the default clone root.">
+          <input type="checkbox" id="custom-dir" name="custom_dir" value="yes">
+          <span>Use a custom directory</span>
+        </label>
+      </div>
+
+      <div id="custom-dir-fields" class="custom-dir-fields">
+        <div class="field">
+          <label for="repo-root">Mounted location</label>
+          <select id="repo-root" name="root">
+            {{range .Roots}}<option value="{{.Path}}" {{if eq .Path $.DefaultRoot}}selected{{end}}>{{if .Label}}{{.Label}}{{else}}{{.Path}}{{end}}</option>{{end}}
+          </select>
+        </div>
+        <div class="field field-grow">
+          <label for="repo-subdir">Subfolder <span class="optional">optional</span></label>
+          <input id="repo-subdir" name="subdir" type="text" list="folder-list" placeholder="MyGame" maxlength="255" autocomplete="off">
+          <datalist id="folder-list"></datalist>
+          <span class="field-note">Pick an existing folder or type a relative path.</span>
+        </div>
+        <p class="hint custom-hint">
+          Only folders mounted into RepoHerder are available. Add one by setting
+          <code>REPOHERDER_HOST_PATH_1</code> (up to <code>_5</code>) in
+          <code>.env</code>, then run <code>docker compose up -d</code>.
+        </p>
+      </div>
+    </details>
+
+    <p class="hint">By default, checkouts are saved under <code>./repos</code> in this project. No configuration is needed.</p>
+  </form>
+</section>
+
+<div class="dashboard-grid">
+  <section class="panel repos-panel" id="repositories">
+    <div class="panel-head repo-panel-head">
+      <div>
+        <h2>Repositories</h2>
+        <p class="check-note">Checks every {{.CheckInterval}}</p>
+      </div>
+      <div class="panel-actions">
+        <span class="count" id="repo-count">{{len .Repos}}</span>
+        <form method="post" action="/repos/sync-all" class="inline-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button class="button button-secondary button-small" type="submit">{{template "icon-sync"}}Sync all</button>
+        </form>
+        <a class="button button-primary button-small" id="refresh-repos" href="/">{{template "icon-refresh"}}Refresh</a>
+      </div>
+    </div>
+
+    <div class="repo-toolbar">
+      <form method="get" action="/" class="sort-form">
+        <label for="sort">Sort</label>
+        <select id="sort" name="sort">
+          <option value="category" {{if eq .Sort "category"}}selected{{end}}>Category</option>
+          <option value="owner" {{if eq .Sort "owner"}}selected{{end}}>Owner</option>
+          <option value="name" {{if eq .Sort "name"}}selected{{end}}>Name</option>
+          <option value="status" {{if eq .Sort "status"}}selected{{end}}>Status</option>
+          <option value="checked" {{if eq .Sort "checked"}}selected{{end}}>Last check</option>
+          <option value="updated" {{if eq .Sort "updated"}}selected{{end}}>Last sync</option>
+          <option value="commit" {{if eq .Sort "commit"}}selected{{end}}>Last commit</option>
+        </select>
+        <button class="button button-small" type="submit">Apply</button>
+        <input id="repo-search" class="search-input" name="q" type="search" value="{{.Query}}" placeholder="Search repositories" aria-label="Search repositories" autocomplete="off">
+      </form>
+
+      <div class="view-toggle" role="group" aria-label="Repository view">
+        <a class="button button-small {{if not .Compact}}button-primary{{end}}" data-view="comfortable" href="/?sort={{.Sort}}&view=comfortable{{if .Query}}&q={{urlquery .Query}}{{end}}">Comfortable</a>
+        <a class="button button-small {{if .Compact}}button-primary{{end}}" data-view="compact" href="/?sort={{.Sort}}&view=compact{{if .Query}}&q={{urlquery .Query}}{{end}}">Compact</a>
+      </div>
+    </div>
+
+    <div id="repo-list" data-sort="{{.Sort}}" data-view="{{.View}}" data-query="{{.Query}}">{{template "repoList" .}}</div>
+  </section>
+
+  <aside class="side-stack">
+    <section class="panel" id="herd-health">{{template "herdHealthPanel" .}}</section>
+    <section class="panel" id="recent-updated">{{template "recentPanel" .}}</section>
+    <section class="panel side-note">
+      <h2>Storage</h2>
+      <p>Checkouts live under <code>./repos</code> by default. <a href="/help">How it works</a></p>
+    </section>
+  </aside>
+</div>
+
+{{if .ReplaceOpen}}
+<div class="modal-backdrop"></div>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="replace-title">
+  <div class="modal-card">
+    <p class="page-kicker">Replace existing folder</p>
+    <h2 id="replace-title">A folder already exists</h2>
+    <p class="path-line"><strong>A folder already exists at <code class="path">{{.ReplacePath}}</code></strong></p>
+
+    <p class="danger-hint"><strong>The old folder is kept as <code>{{.ReplaceBackupName}}</code> by default.</strong> If you untick the backup box, it will be permanently deleted after a successful clone. <strong>That cannot be undone!</strong></p>
+
+    <p>Only the backup keeps files that Git does not track, such as uploads and config files. The backup is a full copy and uses the same disk space as the old folder. RepoHerder does not update or delete it.</p>
+
+    <form method="post" action="/repos/replace" class="stack-form">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="url" value="{{.FormURL}}">
+      <input type="hidden" name="branch" value="{{.FormBranch}}">
+      <input type="hidden" name="folder" value="{{.FormFolder}}">
+      <input type="hidden" name="category" value="{{.FormCategory}}">
+      <input type="hidden" name="root" value="{{.FormRoot}}">
+      <input type="hidden" name="subdir" value="{{.FormSubdir}}">
+      {{if .FormFlat}}<input type="hidden" name="flat" value="yes">{{end}}
+      {{if .FormIncludeHost}}<input type="hidden" name="include_host" value="yes">{{end}}
+      {{if .FormCustom}}<input type="hidden" name="custom_dir" value="yes">{{end}}
+
+      <label class="checkbox-row">
+        <input type="checkbox" name="keep_backup" value="yes" {{if .FormKeepBackup}}checked{{end}}>
+        <span>Keep the old folder as <code>{{.ReplaceBackupName}}</code></span>
+      </label>
+
+      <div class="modal-actions">
+        <button class="button button-danger" type="submit">Replace folder and clone</button>
+        <a class="button button-quiet" href="/">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{{end}}
+
+{{if .DeleteOpen}}
+<div class="modal-backdrop"></div>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+  <div class="modal-card">
+    <p class="page-kicker">Remove repository</p>
+    <h2 id="delete-title">Remove {{.Repo.Owner}}/{{.Repo.Name}}?</h2>
+    <p>Removing it only removes it from RepoHerder. The local checkout stays at <code class="path">{{.Repo.Path}}</code> unless you tick the box below.</p>
+
+    <form method="post" action="/repos/{{.Repo.ID}}/delete" class="stack-form">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="checkbox-row">
+        <input type="checkbox" name="delete_files" value="yes">
+        <span>Also delete the local checkout</span>
+      </label>
+      <p class="danger-hint"><strong>Deleting the checkout removes Git history and uncommitted files. This cannot be undone!</strong></p>
+
+      <div class="modal-actions">
+        <button class="button button-danger" type="submit">Remove repository</button>
+        <a class="button button-quiet" href="/">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{{end}}
+
+{{if .EditOpen}}
+<div class="modal-backdrop"></div>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-title">
+  <div class="modal-card">
+    <p class="page-kicker">Edit repository</p>
+    <h2 id="edit-title">{{.Repo.Owner}}/{{.Repo.Name}}</h2>
+    <p class="path-line"><code class="path">{{.Repo.Path}}</code></p>
+
+    <form method="post" action="/repos/{{.Repo.ID}}/edit" class="stack-form">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="field">
+        <label for="edit-category">Category <span class="optional">optional</span></label>
+        <input id="edit-category" name="category" type="text" list="category-list" value="{{.Repo.Category}}" placeholder="Uncategorized" maxlength="64">
+      </div>
+      <div class="field">
+        <label for="edit-subdir">Subfolder <span class="optional">optional</span></label>
+        <input id="edit-subdir" name="subdir" type="text" value="{{.Repo.Subdir}}" placeholder="None" maxlength="255">
+        <span class="field-note">Relative to the current storage root.</span>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" name="flat" value="yes" {{if .Repo.Flat}}checked{{end}}>
+        <span>Use repository name only (skip the owner folder)</span>
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" name="include_host" value="yes" {{if .Repo.IncludeHost}}checked{{end}}>
+        <span>Include host folder</span>
+      </label>
+      <p class="hint">The checkout moves to the new location. Local changes and Git history are kept. The storage root and branch stay the same.</p>
+      <div class="modal-actions">
+        <button class="button button-primary" type="submit">Save changes</button>
+        <a class="button button-quiet" href="/">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{{end}}
+
+{{if .RepairOpen}}
+<div class="modal-backdrop"></div>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="repair-title">
+  <div class="modal-card">
+    <p class="page-kicker">Repair repository</p>
+    <h2 id="repair-title">Repair {{.Repo.Owner}}/{{.Repo.Name}}?</h2>
+    <p>This checkout has diverged from the remote. Repair moves the current folder aside and clones the branch fresh.</p>
+    <p class="path-line"><code class="path">{{.Repo.Path}}</code></p>
+
+    <form method="post" action="/repos/{{.Repo.ID}}/repair" class="stack-form">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="checkbox-row">
+        <input type="checkbox" name="keep_backup" value="yes" checked>
+        <span>Keep a timestamped backup of the old folder</span>
+      </label>
+      <p class="danger-hint"><strong>The old folder is moved aside first.</strong> If the clone fails, it is moved back. Untick the backup box to delete it after a successful clone.</p>
+      <div class="modal-actions">
+        <button class="button button-danger" type="submit">Repair and clone</button>
+        <a class="button button-quiet" href="/">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{{end}}
+
+{{if .BranchesOpen}}
+<div class="modal-backdrop"></div>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="branches-title">
+  <div class="modal-card">
+    <p class="page-kicker">Browse branches</p>
+    <h2 id="branches-title">{{.BranchRepo}}</h2>
+    <p>Select the branches to track. Each one is a full checkout. Already tracked branches are disabled.</p>
+
+    <form method="post" action="/repos/branches/add" class="stack-form">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="url" value="{{.FormURL}}">
+      <input type="hidden" name="category" value="{{.FormCategory}}">
+      <input type="hidden" name="root" value="{{.FormRoot}}">
+      <input type="hidden" name="subdir" value="{{.FormSubdir}}">
+      {{if .FormFlat}}<input type="hidden" name="flat" value="yes">{{end}}
+      {{if .FormIncludeHost}}<input type="hidden" name="include_host" value="yes">{{end}}
+      {{if .FormCustom}}<input type="hidden" name="custom_dir" value="yes">{{end}}
+
+      {{if .BranchConflicts}}
+      <div class="branch-warning">
+        <p><strong>Some folders already exist.</strong> These checkouts would need to be replaced:</p>
+        <ul class="branch-conflicts">{{range .BranchConflicts}}<li><code>{{.}}</code></li>{{end}}</ul>
+        <p class="danger-hint"><strong>Replacing moves the old folders aside.</strong> If the clone fails, they are moved back. Untick the backup box only if you want them deleted after a successful clone.</p>
+        <label class="checkbox-row">
+          <input type="checkbox" name="keep_backup" value="yes" {{if .BranchKeep}}checked{{end}}>
+          <span>Keep a timestamped backup of the old folders</span>
+        </label>
+      </div>
+      {{end}}
+
+      <div class="branch-tools">
+        <button id="select-all-branches" class="branch-select-all" type="submit" formaction="/repos/branches" name="select_all" value="yes">Select all</button>
+      </div>
+
+      <div id="branch-list" class="branch-list">
+        {{range .Branches}}
+        <label class="checkbox-row branch-row">
+          <input type="checkbox" name="branch" value="{{.Name}}" {{if .Checked}}checked{{end}} {{if .Tracked}}disabled{{end}}>
+          <span>{{.Name}}{{if .Default}} <span class="muted">(default)</span>{{end}}{{if .Tracked}} <span class="muted">(already tracked)</span>{{end}}</span>
+        </label>
+        {{end}}
+      </div>
+
+      <div class="modal-actions">
+        {{if .BranchConflicts}}
+        <button class="button button-danger" type="submit" name="replace" value="yes">Replace folders and add</button>
+        {{else}}
+        <button class="button button-primary" type="submit">Add selected branches</button>
+        {{end}}
+        <a class="button button-quiet" href="/">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{{end}}
+{{end}}

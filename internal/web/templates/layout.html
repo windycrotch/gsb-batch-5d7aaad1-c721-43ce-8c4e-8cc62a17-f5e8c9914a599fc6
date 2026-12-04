@@ -1,0 +1,138 @@
+{{define "themeToggle"}}
+<div class="theme-switch" role="group" aria-label="Theme">
+  <form method="post" action="/theme">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="return_to" value="{{.Path}}">
+    {{if eq .Theme "dark"}}
+    <input type="hidden" name="theme" value="light">
+    <button class="icon-button theme-button" type="submit" title="Switch to light theme" aria-label="Switch to light theme">{{template "icon-sun"}}</button>
+    {{else}}
+    <input type="hidden" name="theme" value="dark">
+    <button class="icon-button theme-button" type="submit" title="Switch to dark theme" aria-label="Switch to dark theme">{{template "icon-moon"}}</button>
+    {{end}}
+  </form>
+</div>
+{{end}}
+
+{{define "appFooter"}}
+<footer class="footer">
+  <span>No telemetry. Your repositories stay on this machine.</span>
+</footer>
+{{end}}
+
+{{define "authFooter"}}
+<footer class="auth-footer">
+  <span>No telemetry. Your repositories stay on this machine.</span>
+  <span class="built-with">Built with <span class="heart" role="img" aria-label="love">♥</span> by <a href="https://desynkro.com" target="_blank" rel="noreferrer noopener">DeSynkro</a> <span class="version">v{{.Version}}</span></span>
+</footer>
+{{end}}
+
+{{define "layout"}}
+<!doctype html>
+<html lang="en" data-theme="{{.Theme}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · RepoHerder</title>
+  <meta name="description" content="Keep local copies of your favorite repositories up to date.">
+  <link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body class="{{if .LoggedIn}}is-app{{else}}is-auth{{end}}{{if or .ReplaceOpen .DeleteOpen .RepairOpen .EditOpen .BranchesOpen}} modal-open{{end}}">
+{{if .LoggedIn}}
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="RepoHerder home">
+      <img class="brand-mark" src="/static/brand/icon.svg" alt="" width="38" height="38">
+      <span class="brand-name">Repo<span>Herder</span></span>
+    </a>
+    <p class="brand-tagline">Your repos, kept fresh.</p>
+
+    <nav class="side-nav" aria-label="Main">
+      <a class="side-link {{if eq .Title "Repositories"}}active{{end}}" href="/">
+        {{template "icon-repos"}}<span>Repositories</span><span class="side-count" id="side-repo-count">{{.RepoTotal}}</span>
+      </a>
+      <a class="side-link {{if eq .Title "Repository hosts"}}active{{end}}" href="/hosts">
+        {{template "icon-server"}}<span>Hosts</span>
+      </a>
+      <a class="side-link {{if eq .Title "How to use"}}active{{end}}" href="/help">
+        {{template "icon-book"}}<span>How to use</span>
+      </a>
+    </nav>
+
+    <div class="side-foot">
+      <a class="side-link {{if eq .Title "Change password"}}active{{end}}" href="/password">
+        {{template "icon-key"}}<span>Change password</span>
+      </a>
+      <form method="post" action="/logout" class="logout-form">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="side-link side-button" type="submit">{{template "icon-logout"}}<span>Log out</span></button>
+      </form>
+      <p class="side-credit">Built with <span class="heart" role="img" aria-label="love">♥</span> by <a href="https://desynkro.com" target="_blank" rel="noreferrer noopener">DeSynkro</a> <span class="version">v{{.Version}}</span></p>
+    </div>
+
+    <details class="mobile-menu">
+      <summary aria-label="Open menu">{{template "icon-menu"}}</summary>
+      <div class="mobile-menu-panel">
+        <a class="{{if eq .Title "Repositories"}}active{{end}}" href="/">{{template "icon-repos"}}Repositories</a>
+        <a class="{{if eq .Title "Repository hosts"}}active{{end}}" href="/hosts">{{template "icon-server"}}Hosts</a>
+        <a class="{{if eq .Title "How to use"}}active{{end}}" href="/help">{{template "icon-book"}}How to use</a>
+        <hr>
+        <a class="{{if eq .Title "Change password"}}active{{end}}" href="/password">{{template "icon-key"}}Change password</a>
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button type="submit">{{template "icon-logout"}}Log out</button>
+        </form>
+        <div class="mobile-menu-credit">Built with <span class="heart" role="img" aria-label="love">♥</span> by <a href="https://desynkro.com" target="_blank" rel="noreferrer noopener">DeSynkro</a> <span class="version">v{{.Version}}</span></div>
+      </div>
+    </details>
+  </aside>
+
+  <div class="app-main">
+    <header class="topbar">
+      <div class="topbar-context">
+        <span class="topbar-dot"></span>
+        <span>Local only</span>
+        <span class="topbar-sep">/</span>
+        <span class="topbar-count" id="topbar-repo-count">{{.RepoTotal}} repositories</span>
+      </div>
+      <div class="topbar-actions">
+        {{template "themeToggle" .}}
+      </div>
+    </header>
+
+    <main class="page">
+      {{template "content" .}}
+    </main>
+
+    {{template "appFooter" .}}
+  </div>
+</div>
+{{else}}
+<main class="auth-shell">
+  <div class="auth-theme">{{template "themeToggle" .}}</div>
+  <a class="auth-brand" href="/" aria-label="RepoHerder home">
+    <img class="auth-lockup auth-lockup-light" src="/static/brand/lockup-auth.svg" alt="RepoHerder" width="420" height="236">
+    <img class="auth-lockup auth-lockup-dark" src="/static/brand/lockup-auth-dark.svg" alt="" width="420" height="236">
+  </a>
+  {{template "content" .}}
+  {{template "authFooter" .}}
+</main>
+{{end}}
+{{if .Error}}
+<div class="toast-stack" aria-live="polite">
+  <div class="toast toast-error" role="alert">{{.Error}}</div>
+</div>
+{{else if .Notice}}
+<div class="toast-stack" aria-live="polite">
+  <div class="toast toast-ok" role="status">{{.Notice}}</div>
+</div>
+{{else if .FlashText}}
+<div class="toast-stack" aria-live="polite">
+  <div class="toast {{if eq .FlashKind "error"}}toast-error{{else}}toast-ok{{end}}" role="{{if eq .FlashKind "error"}}alert{{else}}status{{end}}">{{.FlashText}}</div>
+</div>
+{{end}}
+</body>
+</html>
+{{end}}

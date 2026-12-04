@@ -1,0 +1,122 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">Settings</p>
+    <h1>Repository hosts</h1>
+    <p class="page-sub">GitHub, GitLab and Codeberg are built in. Add a self-hosted server if you trust it.</p>
+  </div>
+</div>
+
+<section class="stat-row stats-three" aria-label="Host overview">
+  <article class="stat">
+    <p class="stat-label">Built in</p>
+    <p class="stat-value">{{len .BuiltInHosts}}</p>
+    <p class="stat-note">Always available</p>
+  </article>
+  <article class="stat">
+    <p class="stat-label">Env</p>
+    <p class="stat-value">{{len .EnvHosts}}</p>
+    <p class="stat-note">From <code>.env</code></p>
+  </article>
+  <article class="stat">
+    <p class="stat-label">Custom</p>
+    <p class="stat-value">{{len .CustomHosts}}</p>
+    <p class="stat-note">Managed here</p>
+  </article>
+</section>
+
+<div class="host-grid">
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2>Add a host</h2>
+        <p>A hostname with an optional port</p>
+      </div>
+    </div>
+    <form method="post" action="/hosts" class="host-form">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="field">
+        <label for="host-name">Hostname</label>
+        <input id="host-name" name="host" type="text" placeholder="git.example.com" autocomplete="off" required>
+        <span class="field-note">A port is optional: <code>git.example.com:8443</code>. Do not include <code>https://</code>.</span>
+      </div>
+      <label class="checkbox-row host-trust">
+        <input type="checkbox" name="trust" value="yes" required>
+        <span>I trust this host and understand RepoHerder will clone code from it.</span>
+      </label>
+      <p class="host-warning">Only add a server you control or trust. A host on your network can also be used to probe internal services. Do not add link shorteners, paste sites or anything you would not clone from directly.</p>
+      <button class="button button-primary" type="submit">{{template "icon-plus"}}Add host</button>
+    </form>
+    <p class="hint host-note">Private repositories on a custom host need <code>REPOHERDER_HOST_TOKENS</code> in <code>.env</code>. LAN and loopback hosts also need <code>REPOHERDER_ALLOW_PRIVATE_HOSTS=true</code>.</p>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2>Allowed hosts</h2>
+        <p>Only these hosts can be cloned from</p>
+      </div>
+    </div>
+
+    <div class="host-section">
+      <div class="host-section-head">
+        <h3>Built in</h3>
+        <span class="host-count">{{len .BuiltInHosts}}</span>
+      </div>
+      <ul class="host-list">
+        {{range .BuiltInHosts}}
+        <li class="host-row">
+          <span class="host-icon">{{template "icon-server"}}</span>
+          <span class="host-name"><code>{{.}}</code></span>
+          <span class="host-badge">Built in</span>
+        </li>
+        {{end}}
+      </ul>
+    </div>
+
+    {{if .EnvHosts}}
+    <div class="host-section">
+      <div class="host-section-head">
+        <h3>From the environment</h3>
+        <span class="host-count">{{len .EnvHosts}}</span>
+      </div>
+      <ul class="host-list">
+        {{range .EnvHosts}}
+        <li class="host-row">
+          <span class="host-icon">{{template "icon-server"}}</span>
+          <span class="host-name"><code>{{.}}</code></span>
+          <span class="host-badge">Environment</span>
+        </li>
+        {{end}}
+      </ul>
+    </div>
+    {{end}}
+
+    <div class="host-section">
+      <div class="host-section-head">
+        <h3>Added here</h3>
+        <span class="host-count">{{len .CustomHosts}}</span>
+      </div>
+      {{if .CustomHosts}}
+      <ul class="host-list">
+        {{range .CustomHosts}}
+        <li class="host-row">
+          <span class="host-icon">{{template "icon-server"}}</span>
+          <span class="host-name"><code>{{.}}</code></span>
+          <span class="host-badge host-badge-custom">Custom</span>
+          <form method="post" action="/hosts/remove">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="host" value="{{.}}">
+            <button class="icon-button icon-danger" type="submit" title="Remove host" aria-label="Remove host">{{template "icon-trash"}}</button>
+          </form>
+        </li>
+        {{end}}
+      </ul>
+      <p class="muted">Removing a host only stops new repositories from being added. Existing repositories on it keep syncing.</p>
+      {{else}}
+      <p class="host-empty">No custom hosts yet. Add one above when you need it.</p>
+      {{end}}
+    </div>
+  </section>
+</div>
+{{end}}

@@ -1,0 +1,79 @@
+{{define "repoList"}}
+{{if .Repos}}
+<ul class="repo-list{{if .Compact}} repo-list-compact{{end}}">
+  {{range .Repos}}
+  <li class="repo-row" id="repo-{{.ID}}">
+    <div class="repo-identity">
+      <div class="repo-name">
+        {{if .Category}}<span class="repo-category">{{.Category}}</span>{{end}}
+        {{if and .Host (ne .Host "github.com")}}<span class="repo-host">{{.Host}}</span>{{end}}
+        <a href="{{.URL}}" target="_blank" rel="noreferrer noopener">{{.Owner}}/{{.Name}}</a>
+      </div>
+    </div>
+
+    <div class="repo-state">
+      {{if .Paused}}
+      <span class="status status-paused" title="{{statusTitle "paused"}}">Paused</span>
+      {{else}}
+      <span class="status {{statusClass .Status}}" title="{{statusTitle .Status}}">{{statusLabel .Status}}</span>
+      {{end}}
+    </div>
+
+    <div class="repo-actions">
+      {{if eq .Status "diverged"}}
+      <a class="icon-button icon-warning" href="/?repair={{.ID}}&sort={{$.Sort}}&view={{$.View}}{{if $.Query}}&q={{urlquery $.Query}}{{end}}" title="Repair diverged checkout" aria-label="Repair diverged checkout">{{template "icon-repair"}}</a>
+      {{else}}
+      <span class="icon-slot" aria-hidden="true"></span>
+      {{end}}
+      <form method="post" action="/repos/{{.ID}}/sync">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button class="icon-button" type="submit" title="Sync now" aria-label="Sync now">{{template "icon-sync"}}</button>
+      </form>
+      <form method="post" action="/repos/{{.ID}}/pause">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button class="icon-button" type="submit" title="{{if .Paused}}Resume{{else}}Pause{{end}}" aria-label="{{if .Paused}}Resume{{else}}Pause{{end}}">
+          {{if .Paused}}{{template "icon-play"}}{{else}}{{template "icon-pause"}}{{end}}
+        </button>
+      </form>
+      <a class="icon-button repo-download" href="/repos/{{.ID}}/download" title="Download ZIP" aria-label="Download ZIP">{{template "icon-download"}}</a>
+      <a class="icon-button" href="/?edit={{.ID}}&sort={{$.Sort}}&view={{$.View}}{{if $.Query}}&q={{urlquery $.Query}}{{end}}" title="Edit repository" aria-label="Edit repository">{{template "icon-edit"}}</a>
+      <a class="icon-button icon-danger" href="/?delete={{.ID}}&sort={{$.Sort}}&view={{$.View}}{{if $.Query}}&q={{urlquery $.Query}}{{end}}" title="Remove" aria-label="Remove">{{template "icon-trash"}}</a>
+    </div>
+
+    {{if $.Compact}}
+    <div class="repo-meta">
+      <span class="repo-branch">{{if .Branch}}{{.Branch}}{{else}}default{{end}}</span>
+      <div class="repo-times">
+        <span class="repo-commit">Last commit: {{if .LastCommit}}<code class="commit-value">{{shortCommit .LastCommit}}{{if not .LastCommitAt.IsZero}} · <time datetime="{{isoTime .LastCommitAt}}">{{formatTime .LastCommitAt}}</time>{{end}}</code>{{else}}—{{end}}</span>
+        <span class="repo-time-sep">Last check: {{if .LastCheckedAt.IsZero}}never{{else}}{{timeAgo .LastCheckedAt}}{{end}}</span>
+        <span class="repo-time-sep">Last synced: {{if .LastUpdatedAt.IsZero}}never{{else}}<time datetime="{{isoTime .LastUpdatedAt}}">{{formatTime .LastUpdatedAt}}</time>{{end}}</span>
+      </div>
+      <span class="repo-path"><code>{{.Path}}</code></span>
+    </div>
+    {{else}}
+    <div class="repo-meta repo-meta-comfortable">
+      <span class="repo-branch">{{if .Branch}}{{.Branch}}{{else}}default{{end}}</span>
+      <span>Last check: {{if .LastCheckedAt.IsZero}}never{{else}}{{timeAgo .LastCheckedAt}}{{end}}</span>
+      <span class="repo-time-sep">Last synced: {{if .LastUpdatedAt.IsZero}}never{{else}}<time datetime="{{isoTime .LastUpdatedAt}}">{{formatTime .LastUpdatedAt}}</time>{{end}}</span>
+      <span class="repo-commit">Last commit: {{if .LastCommit}}<code class="commit-value">{{shortCommit .LastCommit}}{{if not .LastCommitAt.IsZero}} · <time datetime="{{isoTime .LastCommitAt}}">{{formatTime .LastCommitAt}}</time>{{end}}</code>{{else}}—{{end}}</span>
+      <span class="repo-path"><code>{{.Path}}</code></span>
+    </div>
+    {{end}}
+
+    {{if .Message}}<p class="repo-message">{{.Message}}</p>{{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<div class="empty">
+  <img src="/static/brand/icon.svg" alt="" width="56" height="56">
+  {{if .Query}}
+  <h3>No matches for “{{.Query}}”</h3>
+  <p>Try a different owner, repository name, host or category.</p>
+  {{else}}
+  <h3>The yard is empty</h3>
+  <p>Paste a repository link in the add panel above. RepoHerder will fetch it and keep it fresh.</p>
+  {{end}}
+</div>
+{{end}}
+{{end}}

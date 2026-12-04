@@ -1,0 +1,16 @@
+{{define "content"}}
+<section class="auth-card">
+  <p class="eyebrow">Welcome back</p>
+  <h1>Log in</h1>
+  <p class="muted">RepoHerder is ready to keep your repositories fresh.</p>
+
+  <form method="post" action="/login" class="stack-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="field">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    </div>
+    <button class="button button-primary" type="submit">Log in</button>
+  </form>
+</section>
+{{end}}

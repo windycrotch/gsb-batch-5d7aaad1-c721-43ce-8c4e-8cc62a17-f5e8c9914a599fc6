@@ -1,0 +1,97 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="page-kicker">Guide</p>
+    <h1>How to use</h1>
+    <p class="page-sub">Add a repository link once. RepoHerder clones it, checks for new commits, and keeps the local checkout fast-forwarded.</p>
+  </div>
+</div>
+
+<div class="help-grid">
+  <section class="panel help-section">
+    <h2>Add a repository</h2>
+    <ol>
+      <li>Paste an HTTPS link from GitHub, GitLab or Codeberg, such as <code>https://github.com/owner/repo</code> or <code>https://gitlab.com/group/subgroup/repo</code>.</li>
+      <li>Click <strong>Add repository</strong>. The branch picker opens with the default branch ticked. Pick any extra branches and confirm. Each branch becomes its own checkout.</li>
+      <li>Optionally add a category. It becomes a folder above the owner name.</li>
+      <li>Choose where the checkout should live and submit the form.</li>
+    </ol>
+    <p class="muted">The clone starts in the background. The dashboard refreshes on its own. A second branch is stored as <code>repo-branch</code>, with slashes replaced by dashes.</p>
+    <p>If a selected branch already has a folder, the picker lists it and asks before replacing. The old folder is kept as a timestamped backup by default. <strong>Select all</strong> ticks every branch that is not already tracked.</p>
+    <p class="muted">Another host? Open <strong>Hosts</strong> in the sidebar, add its hostname, and tick the trust box. Only add a server you control or trust.</p>
+  </section>
+
+  <section class="panel help-section">
+    <h2>Categories</h2>
+    <p>Categories are optional folders. You can type a new one or pick an existing one from the suggestions.</p>
+    <pre><code>repos/
+  Tools/owner/repo
+  Media/owner/repo
+  owner/repo          ← no category</code></pre>
+    <p class="muted">Typing <code>tools</code> reuses an existing <code>Tools</code> category. Categories disappear from the suggestions when no repository uses them.</p>
+    <p>Tick <strong>Include host folder</strong> when the same owner and repository name exists on more than one host. The result is <code>github.com/owner/repo</code> or, with a category, <code>Tools/gitlab.com/group/repo</code>.</p>
+    <p>A custom subfolder sits inside the category, so category <code>Tools</code> with subfolder <code>MyGame</code> gives <code>repos/Tools/MyGame/owner/repo</code>.</p>
+    <p>Tick <strong>Use repository name only</strong> to skip the owner folder. The result is <code>Tools/repo</code> or <code>repo</code>. Two different owners cannot both use the same flat name in one category.</p>
+    <p class="muted">GitLab nested groups become folders: <code>repos/group/subgroup/repo</code>.</p>
+    <p>Use the <strong>pencil</strong> icon on a repository to change its category, subfolder, flat layout or host folder. The checkout moves to the new path and keeps its files and history.</p>
+  </section>
+
+  <section class="panel help-section">
+    <h2>Checks and status</h2>
+    <p>Each repository is checked every <strong>15 minutes</strong> by default. Change <code>REPOHERDER_CHECK_INTERVAL</code> in <code>.env</code> to adjust it, then restart the container.</p>
+    <p>Last commit and last synced timestamps are shown in your browser's local timezone.</p>
+    <dl class="help-statuses">
+      <div><dt>Queued</dt><dd>Waiting for the first clone or the next attempt.</dd></div>
+      <div><dt>Cloning</dt><dd>The first checkout is being downloaded.</dd></div>
+      <div><dt>Up to date</dt><dd>The local commit matches the remote.</dd></div>
+      <div><dt>Updated</dt><dd>A new remote commit was fast-forwarded at the last check. It becomes Up to date on the next check.</dd></div>
+      <div><dt>Local changes</dt><dd>Changes exist in the checkout, so it was fetched but not overwritten.</dd></div>
+      <div><dt>Diverged</dt><dd>Local and remote histories cannot fast-forward. Use the repair icon to keep a timestamped backup and clone fresh.</dd></div>
+      <div><dt>Unreachable / Error</dt><dd>The remote or disk could not be reached. The last good checkout is kept.</dd></div>
+    </dl>
+  </section>
+
+  <section class="panel help-section">
+    <h2>Search, sorting and compact view</h2>
+    <p>Use the search box to match a category, owner, repository name, branch, path or status.</p>
+    <p>Use <strong>Sort</strong> to order by category, owner, repository name, status, last check, last sync or last commit.</p>
+    <p><strong>Compact</strong> tightens the rows and hides the path, which is useful when you have a long list. Sort and view choices are remembered in your browser.</p>
+  </section>
+
+  <section class="panel help-section">
+    <h2>Actions</h2>
+    <ul>
+      <li><strong>Download icon</strong> saves the last synced commit as a ZIP archive.</li>
+      <li><strong>Sync now</strong> checks that repository immediately. <strong>Sync all</strong> checks every active repository and skips paused ones.</li>
+      <li><strong>Pause</strong> stops scheduled checks. Sync now still works.</li>
+      <li><strong>Repair</strong> appears only when a checkout has diverged. It keeps a timestamped backup and clones the branch fresh.</li>
+      <li><strong>Edit</strong> changes the category, subfolder, flat layout or host folder. The checkout is moved to the new path.</li>
+      <li><strong>Remove</strong> forgets the repository. You can also tick the box to delete its local checkout.</li>
+    </ul>
+  </section>
+
+  <section class="panel help-section">
+    <h2>Change password</h2>
+    <p>Use <strong>Change password</strong> in the sidebar. The current password is required, and all other sessions are signed out.</p>
+  </section>
+
+  <section class="panel help-section">
+    <h2>Storage</h2>
+    <p>State lives in <code>data/</code>. Checkouts live in <code>repos/</code> by default.</p>
+    <p class="muted">To use a folder from your machine, paste its full path into <code>.env</code> as <code>REPOHERDER_HOST_PATH_1</code> (up to <code>_5</code>), then run <code>docker compose up -d</code>. In the Add form, tick <strong>Use a custom directory</strong>, choose the mounted location, and optionally pick a subfolder.</p>
+    <p class="muted">Only mounted folders are available to the picker. Five slots are predeclared because Compose cannot create mounts from a list. For a sixth, add a volume in <code>docker-compose.yml</code> and add <code>/external/6</code> to <code>REPOHERDER_ROOTS</code>. See the README.</p>
+  </section>
+
+  <section class="panel help-section">
+    <h2>Private repositories</h2>
+    <p>Put a token in <code>.env</code> for each host you use, then restart the container. Public repositories do not need a token.</p>
+    <pre><code>REPOHERDER_GITHUB_TOKEN=...
+REPOHERDER_GITLAB_TOKEN=...
+REPOHERDER_CODEBERG_TOKEN=...</code></pre>
+    <p class="muted">For a self-hosted server, add its hostname on the <strong>Hosts</strong> page (or with <code>REPOHERDER_ALLOWED_HOSTS</code>) and put the token in <code>REPOHERDER_HOST_TOKENS</code>, for example <code>git.example.com=username:token</code>.</p>
+    <p class="muted">Tokens are read from the environment, are only sent to the matching host, and are never shown in the UI or written to <code>data/state.json</code>.</p>
+  </section>
+</div>
+
+<p class="help-back"><a class="button button-quiet" href="/">Back to repositories</a></p>
+{{end}}

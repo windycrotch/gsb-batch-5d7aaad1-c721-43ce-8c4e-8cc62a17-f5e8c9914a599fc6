@@ -1,0 +1,65 @@
+name: repoherder
+
+services:
+  repoherder:
+    build:
+      context: .
+      args:
+        VERSION: "${REPOHERDER_VERSION:-1.1.0}"
+    image: "repoherder:${REPOHERDER_VERSION:-1.1.0}"
+    container_name: repoherder
+    restart: unless-stopped
+    ports:
+      - "${REPOHERDER_PORT:-8080}:8080"
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      REPOHERDER_DATA: /data
+      REPOHERDER_ADDR: ":8080"
+      REPOHERDER_ROOTS: "${REPOHERDER_ROOTS:-/repos}"
+      REPOHERDER_CHECK_INTERVAL: "${REPOHERDER_CHECK_INTERVAL:-15m}"
+      REPOHERDER_GIT_TIMEOUT: "${REPOHERDER_GIT_TIMEOUT:-5m}"
+      REPOHERDER_MAX_CONCURRENT: "${REPOHERDER_MAX_CONCURRENT:-3}"
+      REPOHERDER_ALLOWED_HOSTS: "${REPOHERDER_ALLOWED_HOSTS:-}"
+      REPOHERDER_GITHUB_TOKEN: "${REPOHERDER_GITHUB_TOKEN:-${GITHUB_TOKEN:-}}"
+      REPOHERDER_GITLAB_TOKEN: "${REPOHERDER_GITLAB_TOKEN:-}"
+      REPOHERDER_CODEBERG_TOKEN: "${REPOHERDER_CODEBERG_TOKEN:-}"
+      REPOHERDER_HOST_TOKENS: "${REPOHERDER_HOST_TOKENS:-}"
+      REPOHERDER_ALLOW_PRIVATE_HOSTS: "${REPOHERDER_ALLOW_PRIVATE_HOSTS:-false}"
+      REPOHERDER_PUBLIC_URL: "${REPOHERDER_PUBLIC_URL:-}"
+      REPOHERDER_HOST_PATH_1: "${REPOHERDER_HOST_PATH_1:-}"
+      REPOHERDER_HOST_PATH_2: "${REPOHERDER_HOST_PATH_2:-}"
+      REPOHERDER_HOST_PATH_3: "${REPOHERDER_HOST_PATH_3:-}"
+      REPOHERDER_HOST_PATH_4: "${REPOHERDER_HOST_PATH_4:-}"
+      REPOHERDER_HOST_PATH_5: "${REPOHERDER_HOST_PATH_5:-}"
+      REPOHERDER_SECURE_COOKIES: "${REPOHERDER_SECURE_COOKIES:-false}"
+      HOME: /data
+      TMPDIR: /data/tmp
+      TZ: "${TZ:-UTC}"
+    volumes:
+      - ./data:/data
+      - ./repos:/repos
+      # Optional host directories. Set REPOHERDER_HOST_PATH_1..5 in .env;
+      # unused slots point at ./repos and are ignored by the app.
+      - ${REPOHERDER_HOST_PATH_1:-./repos}:/external/1
+      - ${REPOHERDER_HOST_PATH_2:-./repos}:/external/2
+      - ${REPOHERDER_HOST_PATH_3:-./repos}:/external/3
+      - ${REPOHERDER_HOST_PATH_4:-./repos}:/external/4
+      - ${REPOHERDER_HOST_PATH_5:-./repos}:/external/5
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
