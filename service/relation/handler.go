@@ -18,6 +18,7 @@ import (
 	"github.com/cloudwego/kitex/client"
 	consul "github.com/kitex-contrib/registry-consul"
 	"github.com/sirupsen/logrus"
+	"gorm.io/gorm/clause"
 )
 
 var UserClient userservice.Client
@@ -63,35 +64,112 @@ func intersection(s1, s2 []*uint32) (inter []*uint32) {
 	return
 }
 
+// dedupeUserIds returns the distinct non-nil user ids from userIds, keeping
+// the first-seen order. Relation tables may contain legacy duplicate rows, so
+// ids are de-duplicated before any user-service call is made.
+func dedupeUserIds(userIds []*uint32) []uint32 {
+	seen := make(map[uint32]struct{}, len(userIds))
+	distinct := make([]uint32, 0, len(userIds))
+	for _, v := range userIds {
+		if v == nil {
+			continue
+		}
+		id := *v
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		distinct = append(distinct, id)
+	}
+	return distinct
+}
+
+// dedupeUsers drops nil entries and users sharing the same Id, preserving
+// first-seen order. It is the last line of defense so that every list query
+// returns each user at most once and never contains an empty user slot.
+func dedupeUsers(users []*user.User) []*user.User {
+	seen := make(map[uint32]struct{}, len(users))
+	distinct := make([]*user.User, 0, len(users))
+	for _, u := range users {
+		if u == nil {
+			continue
+		}
+		if _, ok := seen[u.Id]; ok {
+			continue
+		}
+		seen[u.Id] = struct{}{}
+		distinct = append(distinct, u)
+	}
+	return distinct
+}
+
+// appendChatGPTUser makes sure the built-in ChatGPT user (Id == 0) is present
+// exactly once in the friend list. A ChatGPT-like user returned by the user
+// service is replaced by the canonical built-in entry so de-duplication can
+// neither drop nor duplicate it.
+func appendChatGPTUser(users []*user.User) []*user.User {
+	result := make([]*user.User, 0, len(users)+1)
+	seen := make(map[uint32]struct{}, len(users)+1)
+	chatGPTAdded := false
+	for _, u := range users {
+		if u == nil {
+			continue
+		}
+		if u.Id == biz.ChatGPTUser.Id {
+			if chatGPTAdded {
+				continue
+			}
+			chatGPTAdded = true
+			seen[biz.ChatGPTUser.Id] = struct{}{}
+			result = append(result, biz.ChatGPTUser)
+			continue
+		}
+		if _, ok := seen[u.Id]; ok {
+			continue
+		}
+		seen[u.Id] = struct{}{}
+		result = append(result, u)
+	}
+	if !chatGPTAdded {
+		result = append(result, biz.ChatGPTUser)
+	}
+	return result
+}
+
 func queryUsers(
 	ctx context.Context,
 	logger *logrus.Entry,
 	actorId uint32,
 	userIds []*uint32,
 ) (respUserList []*user.User) {
+	distinctIds := dedupeUserIds(userIds)
+
 	var wg sync.WaitGroup
-	wg.Add(len(userIds))
-	respUserList = make([]*user.User, len(userIds))
-	for i, v := range userIds {
-		go func(i int, v *uint32) {
+	results := make([]*user.User, len(distinctIds))
+	for i, id := range distinctIds {
+		wg.Add(1)
+		go func(i int, id uint32) {
 			defer wg.Done()
 			userResponse, localErr := UserClient.GetUser(ctx, &user.UserRequest{
-				UserId:  *v,
+				UserId:  id,
 				ActorId: actorId,
 			})
-			if localErr != nil || userResponse.StatusCode != biz.OkStatusCode {
+			if localErr != nil || userResponse == nil || userResponse.StatusCode != biz.OkStatusCode || userResponse.User == nil {
 				logger.WithFields(logrus.Fields{
 					"actor_id": actorId,
-					"user_id":  *v,
+					"user_id":  id,
 					"cause":    localErr,
-				}).Warning("failed to get user info")
+				}).Warning("failed to get user info, skip this user in list")
 				return
 			}
-			respUserList[i] = userResponse.User
-		}(i, v)
+			results[i] = userResponse.User
+		}(i, id)
 	}
 	wg.Wait()
-	return
+
+	// Failed lookups leave nil slots in results; compact them away and
+	// de-duplicate by user id before handing the list to the caller.
+	return dedupeUsers(results)
 }
 
 // RelationServiceImpl implements the last service interface defined in the IDL.
@@ -205,19 +283,35 @@ func (s *RelationServiceImpl) GetFriendList(ctx context.Context, req *relation.F
 		return
 	}
 
-	var followerIds []*uint32
+	// A friend is a mutual follow: the current user follows the other user
+	// and the other user also follows the current user. Build the mutual id
+	// set directly so legacy duplicate relation rows cannot produce duplicate
+	// ids here.
+	followerIdSet := make(map[uint32]struct{}, len(followerModels))
 	for _, followerModel := range followerModels {
-		followerIds = append(followerIds, &followerModel.UserId)
+		followerIdSet[followerModel.UserId] = struct{}{}
 	}
-	var followIds []*uint32
+
+	var friendIds []*uint32
+	seenFriend := make(map[uint32]struct{})
 	for _, followModel := range followModels {
-		followIds = append(followIds, &followModel.TargetId)
+		targetId := followModel.TargetId
+		if _, mutual := followerIdSet[targetId]; !mutual {
+			continue
+		}
+		if _, dup := seenFriend[targetId]; dup {
+			continue
+		}
+		seenFriend[targetId] = struct{}{}
+		id := targetId
+		friendIds = append(friendIds, &id)
 	}
 
-	var ids = intersection(followerIds, followIds)
-
-	userList := queryUsers(ctx, logger, req.ActorId, ids)
-	userList = append(userList, biz.ChatGPTUser)
+	// queryUsers already de-duplicates ids/users and omits users whose query
+	// failed (no nil slots). The built-in ChatGPT user is appended exactly
+	// once and survives de-duplication.
+	userList := queryUsers(ctx, logger, req.ActorId, friendIds)
+	userList = appendChatGPTUser(userList)
 
 	resp = &relation.FriendListResponse{
 		StatusCode: biz.OkStatusCode,
@@ -248,7 +342,7 @@ func (s *RelationServiceImpl) Follow(ctx context.Context, req *relation.Relation
 		return
 	}
 
-	relationModel := model.Relation{
+	relationModel := &model.Relation{
 		UserId:   req.ActorId,
 		TargetId: req.UserId,
 	}
@@ -258,8 +352,8 @@ func (s *RelationServiceImpl) Follow(ctx context.Context, req *relation.Relation
 		UserId:  req.UserId,
 		ActorId: req.ActorId,
 	})
-	if err != nil || userResponse.StatusCode != biz.OkStatusCode || userResponse.User == nil {
-		logger.Error("failed to get user info: %w", err)
+	if err != nil || userResponse == nil || userResponse.StatusCode != biz.OkStatusCode || userResponse.User == nil {
+		logger.WithError(err).WithField("target_user_id", req.UserId).Warning("failed to verify target user")
 		resp = &relation.RelationActionResponse{
 			StatusCode: biz.UserNotFound,
 			StatusMsg:  "目标用户不存在！",
@@ -268,19 +362,33 @@ func (s *RelationServiceImpl) Follow(ctx context.Context, req *relation.Relation
 	}
 	r := repo.Q.Relation
 
-	// Follow
-	err = r.WithContext(ctx).Create(&relationModel)
+	// Idempotent follow. The relations table carries a unique index on
+	// (user_id, target_id); the upsert makes repeated follows (including
+	// concurrent ones) collapse onto a single row instead of inserting
+	// duplicates. A conflict also revives a row that was soft-deleted, so the
+	// pair always ends up with exactly one effective relation. A duplicate
+	// follow is reported as success.
+	err = r.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "user_id"}, {Name: "target_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"updated_at",
+			"deleted_at",
+		}),
+	}).Create(relationModel)
 	if err != nil {
-		// Follow a user that is followed already
+		logger.WithError(err).WithFields(logrus.Fields{
+			"actor_id": req.ActorId,
+			"user_id":  req.UserId,
+		}).Error("failed to upsert relation")
 		resp = &relation.RelationActionResponse{
-			StatusCode: biz.RelationAlreadyExists,
-			StatusMsg:  "该用户已经关注过啦！",
+			StatusCode: biz.SQLQueryErrorStatusCode,
+			StatusMsg:  biz.InternalServerErrorStatusMsg,
 		}
 		return
 	}
 	logger.WithFields(logrus.Fields{
 		"entry": relationModel,
-	}).Debug("create relation")
+	}).Debug("upsert relation")
 
 	resp = &relation.RelationActionResponse{
 		StatusCode: biz.OkStatusCode,
@@ -311,28 +419,20 @@ func (s *RelationServiceImpl) Unfollow(ctx context.Context, req *relation.Relati
 
 	r := repo.Q.Relation
 
-	relationModel, err := r.WithContext(ctx).Where(r.UserId.Eq(req.ActorId), r.TargetId.Eq(req.UserId)).First()
-	if err != nil {
-		logger.WithFields(logrus.Fields{
-			"actor_id": req.ActorId,
-			"user_id":  req.UserId,
-		}).Debug("record not found")
-		// Unfollow a user that was not followed before
-		resp = &relation.RelationActionResponse{
-			StatusCode: biz.RelationNotFound,
-			StatusMsg:  "该用户未关注！",
-		}
-		return
-	}
-
-	if _, err = r.
+	// Idempotent unfollow. A single conditional hard-delete removes every row
+	// for the pair, including legacy duplicate records (and rows hidden by a
+	// soft-delete scope). Deleting zero rows because the user was not followed
+	// is a successful no-op with no side effects; the call always reports
+	// success unless the database itself fails.
+	result, err := r.WithContext(ctx).
 		Unscoped().
 		Where(r.UserId.Eq(req.ActorId), r.TargetId.Eq(req.UserId)).
-		Delete(); err != nil {
-		logger.WithFields(logrus.Fields{
-			"entry": relationModel,
-			"err":   err,
-		}).Debug("failed to delete")
+		Delete()
+	if err != nil {
+		logger.WithError(err).WithFields(logrus.Fields{
+			"actor_id": req.ActorId,
+			"user_id":  req.UserId,
+		}).Error("failed to delete relation")
 
 		resp = &relation.RelationActionResponse{
 			StatusCode: biz.UnableToDeleteRelation,
@@ -342,12 +442,11 @@ func (s *RelationServiceImpl) Unfollow(ctx context.Context, req *relation.Relati
 	}
 
 	logger.WithFields(logrus.Fields{
-		"entry": relationModel,
-	}).Debug("deleted db entry")
+		"actor_id":      req.ActorId,
+		"user_id":       req.UserId,
+		"rows_affected": result.RowsAffected,
+	}).Debug("deleted relation entries")
 
-	logger.WithFields(logrus.Fields{
-		"response": resp,
-	}).Debug("all process done, ready to launch response")
 	resp = &relation.RelationActionResponse{
 		StatusCode: biz.OkStatusCode,
 		StatusMsg:  biz.OkStatusMsg,
