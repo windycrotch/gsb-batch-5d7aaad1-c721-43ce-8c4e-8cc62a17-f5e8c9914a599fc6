@@ -4,6 +4,7 @@ import (
 	"air_orchestrator/internal/config"
 	"air_orchestrator/internal/metrics"
 	authuc "air_orchestrator/internal/usecase/auth"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -377,16 +378,17 @@ func (w *Web) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	// 2. Проверяем валидность refreshToken
-	userId, respId, err := w.exam.VerifyAccessToken(refreshToken)
+	// 2. Проверяем валидность refreshToken и эпоху сессии (sid сохраняем,
+	//    чтобы ротация не создавала новую сессию и не отзывала текущие токены).
+	userId, respId, sessionID, err := w.exam.VerifyRefreshToken(c.Request.Context(), refreshToken)
 	if err != nil {
 		logger.Error("'RefreshToken', invalid refresh token: %v", err)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
 		return
 	}
 
-	// 3. Генерируем новую пару токенов (Ротация)
-	sta, lta, err := w.exam.GenerateAccessToken(userId, respId)
+	// 3. Генерируем новую пару токенов (Ротация) в той же сессии
+	sta, lta, err := w.exam.GenerateAccessTokenWithSession(userId, respId, sessionID)
 	if err != nil {
 		logger.Error("'RefreshToken', error generating tokens: %v", err, userId)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error generating token"})
@@ -400,12 +402,20 @@ func (w *Web) RefreshToken(c *gin.Context) {
 		logger.Error("'RefreshToken', failed to blacklist old token: %v", err)
 	}
 
-	// 5. Инвалидируем user_key в Redis перед обновлением
-	err = w.exam.RefreshMasterKeyTTL(userId)
-	if err != nil {
-		logger.Error("'RefreshToken', failed to refresh master key in redis: %v", err)
-		// Вообще здесь можно продолжать НО сервисы не получат mk пользователя и всё равно не смогут работать
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Error refreshing token"})
+	// 4.1 Продлеваем эпоху сессии (sid неизменен) на RefreshTokenTTL, чтобы
+	// ротированный refresh-токен не упёрся в истечение ключа сессии раньше
+	// собственного exp. Ошибка не блокирует выдачу новых токенов.
+	if err := w.exam.TouchUserSession(c.Request.Context(), userId, sessionID); err != nil {
+		logger.Warn("'RefreshToken', failed to touch session: %v", err)
+	}
+
+	// 5. Продлеваем TTL user_key в Redis согласно семантике MasterKeyRedisTTL
+	// (24h — это отдельный TTL, не связанный с временем жизни токенов).
+	if err := w.exam.RefreshMasterKeyTTL(userId); err != nil {
+		logger.Warn("'RefreshToken', failed to refresh master key in redis: %v", err)
+		// MasterKey может отсутствовать в Redis (пользователь не создавал ключ
+		// либо ключ истёк раньше refresh-токена) — это не должно ломать ротацию
+		// токенов; следующий логин перезапишет общую копию.
 	}
 
 	// 6. Устанавливаем новую куку с HttpOnly и ограниченным Path
@@ -523,11 +533,23 @@ func (w *Web) Login(c *gin.Context) {
 		}(result.UserID, result.Password, requestData.Mail)
 	}
 
-	// Загружаем MasterKey в RAM если он существует
+	// Загружаем MasterKey в RAM если он существует (и попутно обновляем
+	// общую Redis-копию с TTL MasterKeyRedisTTL — 24h).
 	masterKeyExists, _ := w.authUC.LoadMasterKeyIfExists(result.UserID, result.Password)
 
-	// Генерируем токены (задача delivery-слоя)
-	sta, lta, err := w.exam.GenerateAccessToken(result.UserID, requestData.RespId)
+	// Открываем новую эпоху сессии и получаем sid для JWT. Если Redis
+	// недоступен — сессия остаётся только в RAM этого инстанса, но вход
+	// всё равно успешен; в ответе явно сообщаем callers о local-only режиме.
+	sessionID, sharedCache, err := w.exam.BeginUserSession(c.Request.Context(), result.UserID)
+	if err != nil {
+		logger.Error("'Login' Ошибка создания сессии: %v", err, result.UserID)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+
+	// Генерируем токены с привязкой к sid текущей сессии (задача delivery-слоя).
+	// TTL STA (30m) и LTA (7d) независимы от TTL MasterKey в Redis (24h).
+	sta, lta, err := w.exam.GenerateAccessTokenWithSession(result.UserID, requestData.RespId, sessionID)
 	if err != nil {
 		logger.Error("'Login' Ошибка при генерации токена: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -582,20 +604,93 @@ func (w *Web) Login(c *gin.Context) {
 		"confirmed": result.Confirmed,
 		"disabled":  result.Disabled,
 		"master":    masterKeyExists,
+		// Явный сигнал о режиме кэширования MasterKey/сессии:
+		// shared — общий Redis работает (многoинстансный режим);
+		// local — Redis недоступен, состояние только в RAM этого инстанса.
+		"redis_degraded": !sharedCache,
+		"degraded":       !sharedCache,
+		"shared_cache":   sharedCache,
+		"cache_mode":     cacheModeLabel(sharedCache),
 	})
+}
+
+// cacheModeLabel возвращает человекочитаемую метку режима кэша для ответа login.
+func cacheModeLabel(sharedCache bool) string {
+	if sharedCache {
+		return "shared"
+	}
+	return "local"
 }
 
 // Logout godoc
 // @Summary Завершение сессии пользователя
 // @Tags auth
 // @Produce json
-// @Success 200 {object} map[string]string
+// @Success 200 {object} map[string]any
 // @Router /auth/logout [post]
+//
+// Logout выполняет настоящее завершение сессии:
+//   - определяет пользователя по access-токену (Authorization/query) и/или
+//     refresh-cookie (MarusiaRefreshToken);
+//   - отзывает предъявленные токены в строгом blacklist (TTL = остаток жизни);
+//   - удаляет эпоху сессии (session:active:<uid>) и копию MasterKey
+//     (masterkey:<uid>) из общего Redis — поэтому старый access-токен
+//     отклоняется на ЛЮБОМ инстансе, а общий MasterKey недоступен;
+//   - очищает локальные RAM-кэши этого инстанса;
+//   - при недоступном Redis операция всё равно завершается успешно и
+//     инвалидирует сессию на текущем инстансе; в ответе сообщается режим.
+//
+// Роут сознательно не защищён authAllowMiddleware: logout должен работать
+// даже с уже истёкшим/отозванным токеном (идемпотентность повторных вызовов).
 func (w *Web) Logout(c *gin.Context) {
-	if refreshToken, err := c.Cookie("MarusiaRefreshToken"); err == nil && refreshToken != "" {
-		// Добавляем в блэклист (на макс. время жизни LTA)
-		ltaExpiration := int(config.RefreshTokenTTL / time.Second)
-		_ = w.exam.BlacklistToken(c.Request.Context(), refreshToken, time.Duration(ltaExpiration)*time.Second)
+	ctx := c.Request.Context()
+
+	// Собираем все токены, которые клиент предъявил при logout.
+	presented := make([]string, 0, 3)
+	if accessToken := strings.TrimSpace(extractToken(c)); accessToken != "" {
+		presented = append(presented, accessToken)
+	}
+	// Поддержка токена в теле запроса (клиенты, которые не используют
+	// Authorization-header для logout). Тело опционально и может быть пустым.
+	var bodyToken struct {
+		Token string `json:"token"`
+	}
+	if c.Request.Body != nil {
+		_ = json.NewDecoder(c.Request.Body).Decode(&bodyToken)
+	}
+	if bodyToken := strings.TrimSpace(bodyToken.Token); bodyToken != "" {
+		presented = append(presented, bodyToken)
+	}
+	if refreshToken, err := c.Cookie("MarusiaRefreshToken"); err == nil {
+		if refreshToken = strings.TrimSpace(refreshToken); refreshToken != "" {
+			presented = append(presented, refreshToken)
+		}
+	}
+
+	// Определяем пользователя по claims токена без проверки отзыва:
+	// повторный/конкурентный logout может прийти уже после терминации сессии,
+	// но и тогда нужно корректно очистить состояние (ключ идемпотентен).
+	var userID uint64
+	for _, tok := range presented {
+		if uid, _, err := w.exam.ParseAuthToken(&tok); err == nil && uid != nil && *uid != 0 {
+			userID = *uid
+			break
+		}
+	}
+
+	shared := false
+	sessionTerminated := false
+	if userID != 0 {
+		var err error
+		shared, err = w.exam.TerminateUserSession(ctx, userID, presented)
+		if err != nil {
+			logger.Error("'Logout' ошибка завершения сессии user=%d: %v", userID, err)
+		}
+		sessionTerminated = true
+	} else {
+		// Токенов нет/они нечитаемы: всё равно сообщаем текущий режим Redis.
+		shared = w.exam.RedisShared()
+		logger.Warn("'Logout' запрос без валидных токенов — очищаем cookie без терминации сессии")
 	}
 
 	// Удаляем HttpOnly куку (важно: Path должен совпадать с тем, что был при установке)
@@ -606,6 +701,12 @@ func (w *Web) Logout(c *gin.Context) {
 	}
 	c.SetCookie("MarusiaRefreshToken", "", -1, cookiePath, cookieDomain, !devMode, true)
 
-	// MasterKey НЕ удаляем из памяти/Redis, так как он может быть нужен фоновым сервисам
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	c.JSON(http.StatusOK, gin.H{
+		"status":             "ok",
+		"session_terminated": sessionTerminated,
+		"redis_degraded":     !shared,
+		"degraded":           !shared,
+		"shared_cache":       shared,
+		"cache_mode":         cacheModeLabel(shared),
+	})
 }

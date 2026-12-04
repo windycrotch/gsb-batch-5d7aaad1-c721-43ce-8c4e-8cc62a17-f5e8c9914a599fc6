@@ -16,7 +16,7 @@ import (
 
 // totpPendingSession — временная запись между первым и вторым фактором входа.
 type totpPendingSession struct {
-	userId uint64
+	userId    uint64
 	respId    uint64
 	confirmed bool
 	disabled  bool
@@ -305,8 +305,18 @@ func (w *Web) AuthTOTP(c *gin.Context) {
 		return
 	}
 
+	// Открываем эпоху сессии (как при обычном логине) и генерируем токены
+	// с привязкой к sid. При недоступном Redis — local-only режим, о чём
+	// сигнализируем в ответе.
+	sessionID, sharedCache, sessErr := w.exam.BeginUserSession(c.Request.Context(), sess.userId)
+	if sessErr != nil {
+		logger.Error("'AuthTOTP' ошибка создания сессии: %v", sessErr, sess.userId)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+
 	// Генерируем access token — второй фактор пройден
-	sta, lta, err := w.exam.GenerateAccessToken(sess.userId, sess.respId)
+	sta, lta, err := w.exam.GenerateAccessTokenWithSession(sess.userId, sess.respId, sessionID)
 	if err != nil {
 		logger.Error("'AuthTOTP' ошибка генерации токена: %v", err, sess.userId)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "token generation failed"})
@@ -357,8 +367,12 @@ func (w *Web) AuthTOTP(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"token":     sta,
-		"confirmed": sess.confirmed,
-		"disabled":  sess.disabled,
+		"token":          sta,
+		"confirmed":      sess.confirmed,
+		"disabled":       sess.disabled,
+		"redis_degraded": !sharedCache,
+		"degraded":       !sharedCache,
+		"shared_cache":   sharedCache,
+		"cache_mode":     cacheModeLabel(sharedCache),
 	})
 }

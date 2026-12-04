@@ -53,18 +53,28 @@ func (c *Client) RenewLock(ctx context.Context, key, token string, ttl time.Dura
 
 // New создаёт новый Redis-клиент.
 // addr — host:port, password — пароль (может быть пустым), db — номер БД.
+// При недоступности Redis на старте возвращает ошибку.
 func New(ctx context.Context, addr, password string, db int) (*Client, error) {
-	cli := goredis.NewClient(&goredis.Options{
-		Addr:     addr,
-		Password: password,
-		DB:       db,
-	})
+	cli := NewLazy(addr, password, db).cli
 
 	if err := cli.Ping(ctx).Err(); err != nil {
 		return nil, fmt.Errorf("redis ping: %w", err)
 	}
 
 	return &Client{cli: cli}, nil
+}
+
+// NewLazy создаёт клиент без немедленного Ping. Подключение устанавливается
+// лениво при первой команде, а после восстановления Redis go-redis
+// переподключается автоматически — поэтому деградация при недоступности
+// Redis на старте/временном сбое не превращается в вечный local-only режим.
+func NewLazy(addr, password string, db int) *Client {
+	cli := goredis.NewClient(&goredis.Options{
+		Addr:     addr,
+		Password: password,
+		DB:       db,
+	})
+	return &Client{cli: cli}
 }
 
 // Ping проверяет соединение с Redis.

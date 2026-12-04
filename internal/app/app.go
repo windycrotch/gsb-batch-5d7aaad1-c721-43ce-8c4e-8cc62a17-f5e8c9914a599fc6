@@ -159,15 +159,20 @@ func New(parent context.Context, prof *profiler.Profiler, redisCfg state.Redis) 
 	}
 
 	// ── Redis (опционально) ─────────────────────────────────────────────────
+	// Клиент создаётся лениво: даже если Redis недоступен на старте, Exam
+	// получает клиент и продолжит попытки подключения — после восстановления
+	// новые logins снова пишут общий кэш без перезапуска.
 	var redisCli *redis.Client
 	if redisCfg.RedisAddr != "" && len(state.MasterKey) > 0 {
-		var redisErr error
-		redisCli, redisErr = redis.New(ctx, redisCfg.RedisAddr, redisCfg.RedisPassword, redisCfg.RedisDB)
-		if redisErr != nil {
-			logger.Warn("Redis: не удалось подключиться: %v — работа без Redis", redisErr)
-			redisCli = nil
+		redisCli = redis.NewLazy(redisCfg.RedisAddr, redisCfg.RedisPassword, redisCfg.RedisDB)
+		x.SetRedisClient(redisCli)
+
+		pingCtx, pingCancel := context.WithTimeout(ctx, 3*time.Second)
+		pingErr := redisCli.Ping(pingCtx)
+		pingCancel()
+		if pingErr != nil {
+			logger.Warn("Redis: ping не удался: %v — режим только локального кэша; переподключение будет выполняться автоматически", pingErr)
 		} else {
-			x.SetRedisClient(redisCli)
 			logger.Info("Redis: подключён, адрес=%s", redisCfg.RedisAddr)
 
 			// Загружаем все MasterKey из Redis в masterKeyCache

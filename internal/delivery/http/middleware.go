@@ -85,7 +85,7 @@ func (w *Web) verifyTokenAndCheckRateLimit(c *gin.Context, token string) bool {
 		return false
 	}
 
-	userId, respId, err := w.exam.VerifyAccessToken(token)
+	userId, respId, _, err := w.exam.VerifyAccessTokenContext(c.Request.Context(), token)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
 		c.Abort()
@@ -192,7 +192,7 @@ func (w *Web) CRMAuthMiddleware() gin.HandlerFunc {
 
 		tokenString = strings.TrimPrefix(tokenString, "Bearer ")
 
-		userID, respID, err := w.exam.VerifyAccessToken(tokenString)
+		userID, respID, _, err := w.exam.VerifyAccessTokenContext(c.Request.Context(), tokenString)
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Недействительный токен"})
 			c.Abort()
@@ -241,7 +241,7 @@ func (w *Web) devOnlyMiddleware() gin.HandlerFunc {
 
 // SetUserAuth устанавливает userId и respId в контексте после верификации токена из POST/DELETE body
 func (w *Web) SetUserAuth(c *gin.Context, token string) (uint64, error) {
-	userId, respId, err := w.exam.VerifyAccessToken(token)
+	userId, respId, _, err := w.exam.VerifyAccessTokenContext(c.Request.Context(), token)
 	if err != nil {
 		logger.Error("'SetUserAuth' ошибка парсинга токена: %v", err)
 		return 0, errors.New("invalid token")

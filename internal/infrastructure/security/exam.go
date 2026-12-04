@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/golang-jwt/jwt/v4"
@@ -59,12 +60,18 @@ type Exam struct {
 	created        time.Time
 	tokenCache     sync.Map
 	regData        map[uint64]*RegData
-	emailEncKey    [32]byte    // ключ AES-256-GCM для шифрования email (стабильный: auth.email_key)
-	emailHMACKey   [32]byte    // ключ HMAC-SHA256 для детерминированного хэша email (стабильный: auth.email_key)
-	totpEncKey     [32]byte    // ключ AES-256-GCM для шифрования TOTP secret (стабильный: auth.email_key)
-	masterKeyCache sync.Map    // userId (uint32) → [32]byte — расшифрованный MasterKey в RAM
-	appMasterKey   [32]byte    // SHA-256(APP_MASTER_KEY) для шифрования MasterKey в Redis
-	redisCli       RedisClient // опциональный Redis-клиент для хранения MasterKey
+	emailEncKey    [32]byte // ключ AES-256-GCM для шифрования email (стабильный: auth.email_key)
+	emailHMACKey   [32]byte // ключ HMAC-SHA256 для детерминированного хэша email (стабильный: auth.email_key)
+	totpEncKey     [32]byte // ключ AES-256-GCM для шифрования TOTP secret (стабильный: auth.email_key)
+	masterKeyCache sync.Map // userId (uint32) → [32]byte — расшифрованный MasterKey в RAM
+	// activeSessions: userId(uint64) → sessionID(string) — текущая эпоха
+	// сессии на этом инстансе. Используется как локальный fallback при
+	// недоступности Redis и для мгновенной инвалидации при logout.
+	activeSessions sync.Map
+	// redisHealthy — последнее известное состояние общего Redis-слоя.
+	redisHealthy atomic.Bool
+	appMasterKey [32]byte    // SHA-256(APP_MASTER_KEY) для шифрования MasterKey в Redis
+	redisCli     RedisClient // опциональный Redis-клиент для хранения MasterKey и сессий
 }
 
 // AssistToken структура для хранения данных в токене jwt
@@ -79,6 +86,11 @@ type AuthToken struct {
 	jwt.RegisteredClaims
 	RespId uint64 `json:"resp"`
 	UserId uint64 `json:"user"`
+	// Sid — идентификатор эпохи сессии (BeginUserSession). Все токены одной
+	// сессии (STA и LTA, включая ротированные) несут один sid. Logout удаляет
+	// активную запись в Redis/локальной карте, после чего токены с устаревшим
+	// sid отклоняются на любом инстансе. Пустой sid — legacy-токен.
+	Sid string `json:"sid,omitempty"`
 }
 
 // MailToken — типизированные claims письма подтверждения. uint64
@@ -117,9 +129,11 @@ func New() *Exam {
 	return e
 }
 
-// SetRedisClient устанавливает опциональный Redis-клиент для хранения MasterKey.
+// SetRedisClient устанавливает опциональный Redis-клиент для хранения MasterKey
+// и состояния сессий (revocation).
 func (e *Exam) SetRedisClient(cli RedisClient) {
 	e.redisCli = cli
+	e.redisHealthy.Store(cli != nil)
 }
 
 // createRandomSHA3 создаёт случайный SHA3-256 хэш
@@ -181,12 +195,27 @@ func (e *Exam) AddRegUser(respId uint64) (string, error) {
 	return hexKey, err
 }
 
-// GenerateAccessToken Генерация короткого и долгого access токенов для пользователя
+// GenerateAccessToken Генерация короткого и долгого access токенов для пользователя.
+// Использует текущую локальную эпоху сессии (если она уже открыта через
+// BeginUserSession). Для явного управления sid — GenerateAccessTokenWithSession.
 func (e *Exam) GenerateAccessToken(userId uint64, respId uint64) (sta, lta string, err error) {
+	sessionID := ""
+	if v, ok := e.activeSessions.Load(userId); ok {
+		sessionID, _ = v.(string)
+	}
+	return e.GenerateAccessTokenWithSession(userId, respId, sessionID)
+}
+
+// GenerateAccessTokenWithSession генерирует пару STA/LTA с указанным sid
+// эпохи сессии. TTL токенов остаются независимыми константами config:
+// AccessTokenTTL (30m) и RefreshTokenTTL (7d) — они не совпадают с
+// MasterKeyRedisTTL (24h) и не должны выравниваться.
+func (e *Exam) GenerateAccessTokenWithSession(userId uint64, respId uint64, sessionID string) (sta, lta string, err error) {
 	// Создаем короткий токен (с обычным временем жизни)
 	shortClaims := AuthToken{
 		RespId: respId,
 		UserId: userId,
+		Sid:    sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(config.AccessTokenTTL)), // Стандартное время жизни
 			IssuedAt:  jwt.NewNumericDate(time.Now()),                            // Время создания токена
@@ -197,6 +226,7 @@ func (e *Exam) GenerateAccessToken(userId uint64, respId uint64) (sta, lta strin
 	longClaims := AuthToken{
 		RespId: respId,
 		UserId: userId,
+		Sid:    sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(config.RefreshTokenTTL)), // Увеличенное время жизни
 			IssuedAt:  jwt.NewNumericDate(time.Now()),                             // Время создания токена
@@ -222,8 +252,31 @@ func (e *Exam) GenerateAccessToken(userId uint64, respId uint64) (sta, lta strin
 	return sta, lta, nil
 }
 
-// VerifyAccessToken проверяет любой JWT токен доступа (STA или LTA) и возвращает ID пользователя
+// VerifyAccessToken проверяет любой JWT токен доступа (STA или LTA) и возвращает ID пользователя.
+// Помимо подписи и срока жизни выполняет проверку отзыва: строгий blacklist
+// токена и эпоху сессии (sid) в общем Redis/локальном кэше.
 func (e *Exam) VerifyAccessToken(tokenString string) (uint64, uint64, error) {
+	userId, respId, _, err := e.VerifyAccessTokenContext(context.Background(), tokenString)
+	return userId, respId, err
+}
+
+// VerifyAccessTokenContext — полная проверка токена с учётом контекста:
+// JWT (подпись/exp) + строгий blacklist + эпоха сессии. Возвращает также sid.
+// Используется auth-middleware для всех защищённых HTTP/gRPC-роутов.
+func (e *Exam) VerifyAccessTokenContext(ctx context.Context, tokenString string) (uint64, uint64, string, error) {
+	return e.verifyAccessToken(ctx, tokenString, true)
+}
+
+// VerifyRefreshToken проверяет refresh-токен при ротации. Blacklist с
+// 10-секундным grace-period уже проверен вызывающим (RefreshToken handler),
+// поэтому строгая проверка конкретного blacklist здесь пропускается, чтобы
+// параллельные запросы обновления в окне grace не отклонялись. Проверка
+// эпохи сессии при этом выполняется всегда — logout отзывает и refresh-токен.
+func (e *Exam) VerifyRefreshToken(ctx context.Context, tokenString string) (uint64, uint64, string, error) {
+	return e.verifyAccessToken(ctx, tokenString, false)
+}
+
+func (e *Exam) verifyAccessToken(ctx context.Context, tokenString string, checkBlacklist bool) (uint64, uint64, string, error) {
 	claims := &AuthToken{}
 	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -233,37 +286,48 @@ func (e *Exam) VerifyAccessToken(tokenString string) (uint64, uint64, error) {
 	})
 
 	if err != nil {
-		return 0, 0, fmt.Errorf("ошибка при парсинге токена: %w", err)
+		return 0, 0, "", fmt.Errorf("ошибка при парсинге токена: %w", err)
 	}
 
 	if !token.Valid {
-		return 0, 0, fmt.Errorf("невалидный токен")
+		return 0, 0, "", fmt.Errorf("невалидный токен")
+	}
+
+	if err := e.verifySessionState(ctx, claims, tokenString, checkBlacklist); err != nil {
+		return 0, 0, "", err
 	}
 
 	// Типизированные claims позволяют декодировать uint64 (Snowflake) без
 	// потери точности, в отличие от jwt.MapClaims (float64).
-	return claims.UserId, claims.RespId, nil
+	return claims.UserId, claims.RespId, claims.Sid, nil
 }
 
 // BlacklistToken добавляет токен в Redis блэклист с TTL.
 // В значении сохраняем время добавления для реализации Grace Period.
+// Используется при ротации refresh-токенов; для logout применяется
+// строгий blacklist без grace (TerminateUserSession).
 func (e *Exam) BlacklistToken(ctx context.Context, token string, expiration time.Duration) error {
 	if e.redisCli == nil {
 		return nil // Redis не настроен, пропускаем блэклистинг
 	}
 	now := time.Now().Unix()
-	key := "tokens_blacklist:" + token
-	return e.redisCli.Set(ctx, key, []byte(strconv.FormatInt(now, 10)), expiration)
+	key := tokenBlacklistRedisKey(token)
+	if err := e.redisCli.Set(ctx, key, []byte(strconv.FormatInt(now, 10)), expiration); err != nil {
+		e.noteRedisFailure()
+		return err
+	}
+	e.noteRedisOK()
+	return nil
 }
 
 // IsBlacklisted проверяет, находится ли токен в блэклисте.
 // Реализует 10-секундный Grace Period: если токен добавлен менее 10 секунд назад,
-// он НЕ считается заблокированным (для поддержки параллельных запросов).
+// он НЕ считается заблокированным (для поддержки параллельных запросов ротации).
 func (e *Exam) IsBlacklisted(ctx context.Context, token string) (bool, error) {
 	if e.redisCli == nil {
 		return false, nil
 	}
-	key := "tokens_blacklist:" + token
+	key := tokenBlacklistRedisKey(token)
 	val, err := e.redisCli.Get(ctx, key)
 	if err != nil {
 		return false, nil // Токена нет в Redis или ошибка
@@ -760,14 +824,34 @@ func (e *Exam) LoadMasterKey(userId uint64, password, encMK, wrapSaltB64 string)
 }
 
 // GetMasterKey возвращает MasterKey из cache.
-// Если (false) — ключ отсутствует (сервер перезапустился / пользователь ещё не логинился):
-// вызывающий код работает без шифрования данных.
+// Если (false) — ключ отсутствует (сервер перезапустился / пользователь ещё не логинился)
+// либо сессия пользователя завершена (logout): в обоих случаях вызывающий код
+// работает без шифрования данных.
+//
+// Проверка живости сессии и ленивая загрузка из Redis гарантируют, что после
+// logout ключ не будет прочитан ни из устаревшей локальной копии этого
+// инстанса, ни из общей Redis-копии (которая удаляется при logout).
 func (e *Exam) GetMasterKey(userId uint64) ([32]byte, bool) {
-	val, ok := e.masterKeyCache.Load(userId)
-	if !ok {
+	if val, ok := e.masterKeyCache.Load(userId); ok {
+		if e.sessionAlive(context.Background(), userId) {
+			return val.([32]byte), true
+		}
+		// Сессия завершена — вычищаем устаревшую локальную копию.
+		e.masterKeyCache.Delete(userId)
 		return [32]byte{}, false
 	}
-	return val.([32]byte), true
+
+	// Локального ключа нет — пробуем общую Redis-копию (другой инстанс мог
+	// выполнить login; на старте LoadAllMasterKeysFromRedis грузит все ключи).
+	if mk, err := e.loadMasterKeyFromRedis(context.Background(), userId); err == nil {
+		if e.sessionAlive(context.Background(), userId) {
+			e.masterKeyCache.Store(userId, mk)
+			return mk, true
+		}
+		return [32]byte{}, false
+	}
+
+	return [32]byte{}, false
 }
 
 // ─── Шифрование/дешифрование MasterKey для Redis ────────────────────────────
@@ -843,10 +927,12 @@ func (e *Exam) saveMasterKeyToRedis(userId uint64, mk [32]byte) error {
 		return fmt.Errorf("MasterKey: ошибка шифрования для Redis: %v", err)
 	}
 
-	key := fmt.Sprintf("masterkey:%d", userId)
+	key := masterKeyRedisKey(userId)
 	if err = e.redisCli.Set(context.Background(), key, []byte(encB64), config.MasterKeyRedisTTL); err != nil {
+		e.noteRedisFailure()
 		return fmt.Errorf("MasterKey: ошибка сохранения в Redis: %v", err)
 	}
+	e.noteRedisOK()
 
 	return nil
 }
@@ -856,12 +942,14 @@ func (e *Exam) RefreshMasterKeyTTL(userId uint64) error {
 		return fmt.Errorf("RedisClient не инициирован")
 	}
 
-	key := fmt.Sprintf("masterkey:%d", userId)
+	key := masterKeyRedisKey(userId)
 	// обновляем TTL
 	ok, err := e.redisCli.Expire(context.Background(), key, config.MasterKeyRedisTTL)
 	if err != nil {
+		e.noteRedisFailure()
 		return fmt.Errorf("MasterKey: ошибка обновления TTL: %v", err)
 	}
+	e.noteRedisOK()
 
 	// Возвращаю как ошибку т.к. в RefreshToken всё равно ничего не сделать
 	// без пароля пользователя не восстановить UserMasterKey
