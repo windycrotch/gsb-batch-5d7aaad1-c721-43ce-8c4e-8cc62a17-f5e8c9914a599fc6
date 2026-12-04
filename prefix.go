@@ -118,9 +118,18 @@ type Usage struct {
 }
 
 func (i *ipamer) NewPrefix(ctx context.Context, cidr string) (*Prefix, error) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
 	namespace := namespaceFromContext(ctx)
+	release, err := i.ns.beginNamespaceWrite(ctx, namespace)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return i.newPrefixLocked(ctx, namespace, cidr)
+}
+
+// newPrefixLocked creates a new prefix. The caller must hold the namespace write gate
+// (see beginNamespaceWrite).
+func (i *ipamer) newPrefixLocked(ctx context.Context, namespace, cidr string) (*Prefix, error) {
 	existingPrefixes, err := i.storage.ReadAllPrefixCidrs(ctx, namespace)
 	if err != nil {
 		return nil, err
@@ -143,6 +152,16 @@ func (i *ipamer) NewPrefix(ctx context.Context, cidr string) (*Prefix, error) {
 
 func (i *ipamer) DeletePrefix(ctx context.Context, cidr string) (*Prefix, error) {
 	namespace := namespaceFromContext(ctx)
+	release, err := i.ns.beginNamespaceWrite(ctx, namespace)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return i.deletePrefixLocked(ctx, namespace, cidr)
+}
+
+// deletePrefixLocked deletes a prefix. The caller must hold the namespace write gate.
+func (i *ipamer) deletePrefixLocked(ctx context.Context, namespace, cidr string) (*Prefix, error) {
 	p, err := i.PrefixFrom(ctx, cidr)
 	if err != nil {
 		return nil, fmt.Errorf("%w: unable to find prefix for cidr:%s error:%s", ErrNotFound, cidr, err.Error())
@@ -163,8 +182,13 @@ func (i *ipamer) DeletePrefix(ctx context.Context, cidr string) (*Prefix, error)
 
 func (i *ipamer) AcquireChildPrefix(ctx context.Context, parentCidr string, length uint8) (*Prefix, error) {
 	namespace := namespaceFromContext(ctx)
+	release, err := i.ns.beginNamespaceWrite(ctx, namespace)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var prefix *Prefix
-	err := retryOnOptimisticLock(func() error {
+	err = retryOnOptimisticLock(func() error {
 		var err error
 		prefix, err = i.acquireChildPrefixInternal(ctx, namespace, parentCidr, "", int(length))
 		return err
@@ -174,8 +198,13 @@ func (i *ipamer) AcquireChildPrefix(ctx context.Context, parentCidr string, leng
 
 func (i *ipamer) AcquireSpecificChildPrefix(ctx context.Context, parentCidr, childCidr string) (*Prefix, error) {
 	namespace := namespaceFromContext(ctx)
+	release, err := i.ns.beginNamespaceWrite(ctx, namespace)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var prefix *Prefix
-	err := retryOnOptimisticLock(func() error {
+	err = retryOnOptimisticLock(func() error {
 		var err error
 		prefix, err = i.acquireChildPrefixInternal(ctx, namespace, parentCidr, childCidr, 0)
 		return err
@@ -290,12 +319,18 @@ func (i *ipamer) acquireChildPrefixInternal(ctx context.Context, namespace, pare
 
 func (i *ipamer) ReleaseChildPrefix(ctx context.Context, child *Prefix) error {
 	namespace := namespaceFromContext(ctx)
+	release, err := i.ns.beginNamespaceWrite(ctx, namespace)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return retryOnOptimisticLock(func() error {
 		return i.releaseChildPrefixInternal(ctx, namespace, child)
 	})
 }
 
 // releaseChildPrefixInternal will mark this child Prefix as available again.
+// The caller must hold the namespace write gate.
 func (i *ipamer) releaseChildPrefixInternal(ctx context.Context, namespace string, child *Prefix) error {
 	parent, err := i.PrefixFrom(ctx, child.ParentCidr)
 	if err != nil {
@@ -314,7 +349,7 @@ func (i *ipamer) releaseChildPrefixInternal(ctx context.Context, namespace strin
 		return fmt.Errorf("unable to update parent:%q to release child prefix:%q :%w", child.ParentCidr, child.Cidr, err)
 	}
 
-	_, err = i.DeletePrefix(ctx, child.Cidr)
+	_, err = i.deletePrefixLocked(ctx, namespace, child.Cidr)
 	if err != nil {
 		return fmt.Errorf("unable to delete child prefix:%q :%w", child.Cidr, err)
 	}
@@ -337,8 +372,13 @@ func (i *ipamer) PrefixFrom(ctx context.Context, cidr string) (*Prefix, error) {
 
 func (i *ipamer) AcquireSpecificIP(ctx context.Context, prefixCidr, specificIP string) (*IP, error) {
 	namespace := namespaceFromContext(ctx)
+	release, err := i.ns.beginNamespaceWrite(ctx, namespace)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var ip *IP
-	err := retryOnOptimisticLock(func() error {
+	err = retryOnOptimisticLock(func() error {
 		var err error
 		ip, err = i.acquireSpecificIPInternal(ctx, namespace, prefixCidr, specificIP)
 		return err
@@ -456,6 +496,11 @@ func (i *ipamer) ReleaseIP(ctx context.Context, ip *IP) (*Prefix, error) {
 
 func (i *ipamer) ReleaseIPFromPrefix(ctx context.Context, prefixCidr, ip string) error {
 	namespace := namespaceFromContext(ctx)
+	release, err := i.ns.beginNamespaceWrite(ctx, namespace)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return retryOnOptimisticLock(func() error {
 		return i.releaseIPFromPrefixInternal(ctx, namespace, prefixCidr, ip)
 	})
@@ -560,6 +605,11 @@ func (i *ipamer) Load(ctx context.Context, dump string) error {
 }
 
 func (i *ipamer) NamespacedLoad(ctx context.Context, namespace, dump string) error {
+	release, err := i.ns.beginNamespaceWrite(ctx, namespace)
+	if err != nil {
+		return err
+	}
+	defer release()
 	existingpfxs, err := i.storage.ReadAllPrefixes(ctx, namespace)
 	if err != nil {
 		return err
@@ -589,8 +639,16 @@ func (i *ipamer) ReadAllPrefixCidrs(ctx context.Context) ([]string, error) {
 	return i.storage.ReadAllPrefixCidrs(ctx, namespaceFromContext(ctx))
 }
 
-// CreateNamespaces creates a namespace with the given name.
+// CreateNamespace creates a namespace with the given name. It is idempotent: creating an
+// already existing namespace is a no-op, recreating a previously deleted namespace starts
+// from an empty state. It fails with ErrNamespaceDeleting while a deletion of the same
+// namespace is in progress.
 func (i *ipamer) CreateNamespace(ctx context.Context, namespace string) error {
+	release, err := i.ns.beginNamespaceCreation(ctx, namespace)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return i.storage.CreateNamespace(ctx, namespace)
 }
 
@@ -599,16 +657,60 @@ func (i *ipamer) ListNamespaces(ctx context.Context) ([]string, error) {
 	return i.storage.ListNamespaces(ctx)
 }
 
-// DeleteNamespace deletes a namespace.
+// DeleteNamespace deletes a namespace and all prefixes and IPs contained in it.
+//
+// The namespace transitions to the deleting state first, which rejects all new mutating
+// operations on it (ErrNamespaceDeleting, distinct from ErrNamespaceDoesNotExist). The
+// deletion itself is idempotent: deleting a namespace which does not exist (anymore) is a
+// no-op and never removes a namespace that was recreated under the same name. When the
+// underlying storage reports an error, the namespace is rolled back to the available state
+// with its data untouched and the caller receives a retryable error.
 func (i *ipamer) DeleteNamespace(ctx context.Context, namespace string) error {
-	prefixes, err := i.storage.ReadAllPrefixes(ctx, namespace)
+	release, doDelete, conflict, err := i.ns.beginNamespaceDeletion(ctx, namespace)
 	if err != nil {
 		return err
 	}
-	if len(prefixes) > 0 {
-		return fmt.Errorf("cannot delete namespace with allocated prefixes")
+	if conflict {
+		// A mutation committed while the deletion was waiting. The namespace stays available
+		// with all data intact; report a retryable error instead of removing fresh data.
+		return fmt.Errorf("%w: namespace:%s %w",
+			ErrNamespaceDeleteFailed, namespace, NewRetryableError(errConcurrentNamespaceMutation))
 	}
-	return i.storage.DeleteNamespace(ctx, namespace)
+	if release == nil {
+		// Idempotent repeat call: the namespace is already gone (or never existed), there
+		// is nothing to delete and we must not touch a potentially recreated namespace.
+		return nil
+	}
+	defer release()
+	if !doDelete {
+		return nil
+	}
+
+	// Remove all prefixes and IPs first, then the namespace itself. Both calls are blocked
+	// from any concurrent mutating operation by the namespace write gate.
+	if err := i.storage.DeleteAllPrefixes(ctx, namespace); err != nil {
+		if errors.Is(err, ErrNamespaceDoesNotExist) {
+			// The namespace only existed in the coordinator (or was removed out of band):
+			// treat the deletion as an idempotent no-op instead of a failure.
+			i.ns.finishNamespaceDeletion(ctx, namespace)
+			return nil
+		}
+		i.ns.rollbackNamespaceDeletion(ctx, namespace)
+		return fmt.Errorf("%w: unable to delete prefixes of namespace:%s error:%w",
+			ErrNamespaceDeleteFailed, namespace, NewRetryableError(err))
+	}
+	if err := i.storage.DeleteNamespace(ctx, namespace); err != nil {
+		if errors.Is(err, ErrNamespaceDoesNotExist) {
+			i.ns.finishNamespaceDeletion(ctx, namespace)
+			return nil
+		}
+		i.ns.rollbackNamespaceDeletion(ctx, namespace)
+		return fmt.Errorf("%w: unable to delete namespace:%s error:%w",
+			ErrNamespaceDeleteFailed, namespace, NewRetryableError(err))
+	}
+
+	i.ns.finishNamespaceDeletion(ctx, namespace)
+	return nil
 }
 
 func (p *Prefix) String() string {

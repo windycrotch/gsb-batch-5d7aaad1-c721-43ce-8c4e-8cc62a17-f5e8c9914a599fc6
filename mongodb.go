@@ -306,5 +306,12 @@ func (m *mongodb) DeleteNamespace(ctx context.Context, namespace string) error {
 	if err := m.checkNamespaceExists(ctx, namespace); err != nil {
 		return err
 	}
-	return m.db.Collection(namespace).Drop(ctx)
+	if err := m.db.Collection(namespace).Drop(ctx); err != nil {
+		return err
+	}
+	// Drop removes the collection backing the namespace, so the cached existence entry has
+	// to be invalidated as well. Otherwise subsequent operations would keep treating the
+	// deleted namespace as existing until the process is restarted.
+	delete(m.namespaces, namespace)
+	return nil
 }

@@ -2,7 +2,6 @@ package ipam
 
 import (
 	"context"
-	"sync"
 )
 
 type namespaceContextKey struct{}
@@ -67,27 +66,34 @@ type Ipamer interface {
 	// ListNamespaces returns a list of all namespaces.
 	// Any namespace provided in the context is ignored for this operation.
 	ListNamespaces(ctx context.Context) ([]string, error)
-	// DeleteNamespaces deletes the namespace with the given name.
+	// DeleteNamespace deletes the namespace with the given name together with all of its
+	// prefixes and IPs.
 	// Any namespace provided in the context is ignored for this operation.
-	// It not idempotent, so attempts to delete a namespace which does not exist will return an error.
+	// It is idempotent: deleting a namespace which does not exist (anymore) does not return
+	// an error. While the deletion is in progress the namespace is in the "deleting" state
+	// and every mutating operation on it is rejected with ErrNamespaceDeleting. If the
+	// underlying storage fails, the namespace is rolled back to the available state, existing
+	// data is preserved and a retryable error (see IsRetryable) is returned.
 	DeleteNamespace(ctx context.Context, namespace string) error
 }
 
 type ipamer struct {
-	mu      sync.Mutex
+	// ns coordinates namespace lifecycle states ("available", "deleting", "deleted") and
+	// serializes namespace deletion against concurrent allocating operations.
+	ns      *namespaceCoordinator
 	storage Storage
 }
 
 // New returns a Ipamer with in memory storage for networks, prefixes and ips.
 func New(ctx context.Context) Ipamer {
 	storage := NewMemory(ctx)
-	return &ipamer{storage: storage}
+	return &ipamer{storage: storage, ns: newNamespaceCoordinator()}
 }
 
 // NewWithStorage allows you to create a Ipamer instance with your Storage implementation.
 // The Storage interface must be implemented.
 func NewWithStorage(storage Storage) Ipamer {
-	return &ipamer{storage: storage}
+	return &ipamer{storage: storage, ns: newNamespaceCoordinator()}
 }
 
 func NewContextWithNamespace(ctx context.Context, namespace string) context.Context {

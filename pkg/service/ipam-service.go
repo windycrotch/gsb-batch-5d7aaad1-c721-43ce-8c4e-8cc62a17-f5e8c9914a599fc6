@@ -25,6 +25,36 @@ func New(log *slog.Logger, ipamer goipam.Ipamer) *IPAMService {
 	}
 }
 
+// toConnectError maps ipam errors onto Connect error codes so that callers can distinguish
+// the different failure modes:
+//   - ErrNamespaceDoesNotExist -> CodeNotFound
+//   - ErrNamespaceDeleting     -> CodeFailedPrecondition (a transient, distinct state, not a
+//     missing namespace)
+//   - retryable storage errors (namespace deletion rollback) -> CodeUnavailable, signalling
+//     that the caller may safely retry the request
+//   - everything else          -> CodeInvalidArgument
+func toConnectError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, goipam.ErrAlreadyAllocated):
+		return connect.NewError(connect.CodeAlreadyExists, err)
+	case errors.Is(err, goipam.ErrNoIPAvailable):
+		return connect.NewError(connect.CodeNotFound, err)
+	case errors.Is(err, goipam.ErrNotFound):
+		return connect.NewError(connect.CodeNotFound, err)
+	case errors.Is(err, goipam.ErrNamespaceDoesNotExist):
+		return connect.NewError(connect.CodeNotFound, err)
+	case errors.Is(err, goipam.ErrNamespaceDeleting):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case goipam.IsRetryable(err):
+		return connect.NewError(connect.CodeUnavailable, err)
+	default:
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	}
+}
+
 func (i *IPAMService) Version(context.Context, *v1.VersionRequest) (*v1.VersionResponse, error) {
 	return &v1.VersionResponse{
 		Version:   v.Version,
@@ -40,10 +70,7 @@ func (i *IPAMService) CreatePrefix(ctx context.Context, req *v1.CreatePrefixRequ
 	}
 	resp, err := i.ipamer.NewPrefix(ctx, req.GetCidr())
 	if err != nil {
-		if errors.Is(err, goipam.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, toConnectError(err)
 	}
 	return &v1.CreatePrefixResponse{
 		Prefix: &v1.Prefix{
@@ -58,10 +85,7 @@ func (i *IPAMService) DeletePrefix(ctx context.Context, req *v1.DeletePrefixRequ
 	}
 	resp, err := i.ipamer.DeletePrefix(ctx, req.GetCidr())
 	if err != nil {
-		if errors.Is(err, goipam.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, toConnectError(err)
 	}
 
 	return &v1.DeletePrefixResponse{
@@ -77,10 +101,7 @@ func (i *IPAMService) GetPrefix(ctx context.Context, req *v1.GetPrefixRequest) (
 	}
 	resp, err := i.ipamer.PrefixFrom(ctx, req.GetCidr())
 	if err != nil {
-		if errors.Is(err, goipam.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, toConnectError(err)
 	}
 
 	return &v1.GetPrefixResponse{
@@ -129,12 +150,12 @@ func (i *IPAMService) AcquireChildPrefix(ctx context.Context, req *v1.AcquireChi
 	if req.GetChildCidr() != "" {
 		resp, err = i.ipamer.AcquireSpecificChildPrefix(ctx, parentCidr, childCidr)
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+			return nil, toConnectError(err)
 		}
 	} else {
 		resp, err = i.ipamer.AcquireChildPrefix(ctx, parentCidr, uint8(length)) // nolint:gosec
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+			return nil, toConnectError(err)
 		}
 	}
 	return &v1.AcquireChildPrefixResponse{
@@ -151,15 +172,12 @@ func (i *IPAMService) ReleaseChildPrefix(ctx context.Context, req *v1.ReleaseChi
 	}
 	prefix, err := i.ipamer.PrefixFrom(ctx, req.GetCidr())
 	if err != nil {
-		if errors.Is(err, goipam.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, toConnectError(err)
 	}
 
 	err = i.ipamer.ReleaseChildPrefix(ctx, prefix)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, toConnectError(err)
 	}
 	return &v1.ReleaseChildPrefixResponse{
 		Prefix: &v1.Prefix{
@@ -178,18 +196,12 @@ func (i *IPAMService) AcquireIP(ctx context.Context, req *v1.AcquireIPRequest) (
 	if req.GetIp() != "" {
 		resp, err = i.ipamer.AcquireSpecificIP(ctx, req.GetPrefixCidr(), req.GetIp())
 		if err != nil {
-			if errors.Is(err, goipam.ErrAlreadyAllocated) {
-				return nil, connect.NewError(connect.CodeAlreadyExists, err)
-			}
-			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+			return nil, toConnectError(err)
 		}
 	} else {
 		resp, err = i.ipamer.AcquireIP(ctx, req.GetPrefixCidr())
 		if err != nil {
-			if errors.Is(err, goipam.ErrNoIPAvailable) {
-				return nil, connect.NewError(connect.CodeNotFound, err)
-			}
-			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+			return nil, toConnectError(err)
 		}
 	}
 	return &v1.AcquireIPResponse{
@@ -213,10 +225,7 @@ func (i *IPAMService) ReleaseIP(ctx context.Context, req *v1.ReleaseIPRequest) (
 	}
 	resp, err := i.ipamer.ReleaseIP(ctx, ip)
 	if err != nil {
-		if errors.Is(err, goipam.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, toConnectError(err)
 	}
 	return &v1.ReleaseIPResponse{
 		Ip: &v1.IP{
@@ -249,7 +258,7 @@ func (i *IPAMService) Dump(ctx context.Context, req *v1.DumpRequest) (*v1.DumpRe
 	}
 	dump, err := i.ipamer.Dump(ctx)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, toConnectError(err)
 	}
 	return &v1.DumpResponse{
 		Dump: dump,
@@ -262,7 +271,7 @@ func (i *IPAMService) Load(ctx context.Context, req *v1.LoadRequest) (*v1.LoadRe
 	}
 	err := i.ipamer.Load(ctx, req.GetDump())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, toConnectError(err)
 	}
 	return &v1.LoadResponse{}, nil
 }
@@ -272,10 +281,7 @@ func (i *IPAMService) PrefixUsage(ctx context.Context, req *v1.PrefixUsageReques
 	}
 	p, err := i.ipamer.PrefixFrom(ctx, req.GetCidr())
 	if err != nil {
-		if errors.Is(err, goipam.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeNotFound, err)
-		}
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, toConnectError(err)
 	}
 	u := p.Usage()
 	return &v1.PrefixUsageResponse{
@@ -290,7 +296,7 @@ func (i *IPAMService) PrefixUsage(ctx context.Context, req *v1.PrefixUsageReques
 func (i *IPAMService) CreateNamespace(ctx context.Context, req *v1.CreateNamespaceRequest) (*v1.CreateNamespaceResponse, error) {
 	err := i.ipamer.CreateNamespace(ctx, req.GetNamespace())
 	if err != nil {
-		return nil, err
+		return nil, toConnectError(err)
 	}
 	return &v1.CreateNamespaceResponse{}, nil
 }
@@ -298,7 +304,7 @@ func (i *IPAMService) CreateNamespace(ctx context.Context, req *v1.CreateNamespa
 func (i *IPAMService) DeleteNamespace(ctx context.Context, req *v1.DeleteNamespaceRequest) (*v1.DeleteNamespaceResponse, error) {
 	err := i.ipamer.DeleteNamespace(ctx, req.GetNamespace())
 	if err != nil {
-		return nil, err
+		return nil, toConnectError(err)
 	}
 	return &v1.DeleteNamespaceResponse{}, nil
 }

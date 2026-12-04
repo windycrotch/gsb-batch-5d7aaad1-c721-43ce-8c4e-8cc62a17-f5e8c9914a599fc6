@@ -50,8 +50,11 @@ func (m *memory) ReadPrefix(_ context.Context, prefix, namespace string) (Prefix
 }
 
 func (m *memory) DeleteAllPrefixes(_ context.Context, namespace string) error {
-	m.lock.RLock()
-	defer m.lock.RUnlock()
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	if _, ok := m.prefixes[namespace]; !ok {
+		return ErrNamespaceDoesNotExist
+	}
 	m.prefixes[namespace] = make(map[string]Prefix)
 	return nil
 }
@@ -140,6 +143,8 @@ func (m *memory) ListNamespaces(_ context.Context) ([]string, error) {
 }
 
 func (m *memory) DeleteNamespace(_ context.Context, namespace string) error {
+	m.lock.Lock()
+	defer m.lock.Unlock()
 	if _, ok := m.prefixes[namespace]; !ok {
 		return ErrNamespaceDoesNotExist
 	}

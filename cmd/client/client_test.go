@@ -231,13 +231,16 @@ func TestNamespaceCommands(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, out, `Prefix:"172.16.0.0/24"`)
 
-	_, err = runCLI(t, endpoint, httpClient, "namespace", "delete", "--namespace", "tenant-a")
-	require.Error(t, err, "a namespace with allocated prefixes must not be deletable")
-
-	out, err = runCLI(t, endpoint, httpClient, "prefix", "delete", "--namespace", "tenant-a", "--cidr", "172.16.0.0/24")
+	// deleting a namespace now cascades and removes its prefixes and IPs as well
+	out, err = runCLI(t, endpoint, httpClient, "namespace", "delete", "--namespace", "tenant-a")
 	require.NoError(t, err)
-	assert.Contains(t, out, `prefix:"172.16.0.0/24" deleted`)
+	assert.Contains(t, out, `namespace:"tenant-a" deleted`)
 
+	// the prefix of the deleted namespace is gone
+	_, err = runCLI(t, endpoint, httpClient, "prefix", "list", "--namespace", "tenant-a")
+	require.Error(t, err)
+
+	// repeated deletion stays idempotent
 	out, err = runCLI(t, endpoint, httpClient, "namespace", "delete", "--namespace", "tenant-a")
 	require.NoError(t, err)
 	assert.Contains(t, out, `namespace:"tenant-a" deleted`)
@@ -245,6 +248,13 @@ func TestNamespaceCommands(t *testing.T) {
 	out, err = runCLI(t, endpoint, httpClient, "namespace", "list")
 	require.NoError(t, err)
 	assert.NotContains(t, out, `namespace:"tenant-a"`)
+
+	// recreating the namespace under the same name starts from an empty state
+	_, err = runCLI(t, endpoint, httpClient, "namespace", "create", "--namespace", "tenant-a")
+	require.NoError(t, err)
+	out, err = runCLI(t, endpoint, httpClient, "prefix", "list", "--namespace", "tenant-a")
+	require.NoError(t, err)
+	assert.NotContains(t, out, `Prefix:"172.16.0.0/24"`)
 }
 
 func TestNamespaceScopedIPCommands(t *testing.T) {

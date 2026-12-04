@@ -94,6 +94,30 @@ func main() {
 }
 ```
 
+## Namespace lifecycle
+
+Namespaces isolate prefixes and IPs per tenant. Deleting a namespace removes the namespace
+together with all of its prefixes and IPs.
+
+A namespace moves through the states `available` → `deleting` → `deleted`:
+
+- As soon as `DeleteNamespace` starts, the namespace enters the `deleting` state. Every new
+  mutating operation on it (`NewPrefix`, `AcquireIP`, `AcquireChildPrefix`,
+  `AcquireSpecificChildPrefix`, ...) is rejected with `ErrNamespaceDeleting`. This error is
+  intentionally distinct from `ErrNamespaceDoesNotExist`, which is returned for a namespace
+  that never existed or has already been deleted.
+- `DeleteNamespace` is idempotent: deleting a missing or already deleted namespace does not
+  return an error and never removes a namespace that was recreated under the same name.
+- If the underlying storage fails during deletion, the namespace is rolled back to
+  `available` with its existing data untouched and the caller receives a retryable error
+  (`goipam.IsRetryable(err)` returns `true`), so the deletion can be retried safely.
+- After a successful deletion all prefixes and IPs of the namespace are invisible. Creating a
+  namespace with the same name again starts from an empty state.
+- A deletion racing with an allocation can only end in one of two valid states: the
+  allocation succeeds and the namespace remains available (the deletion is reported as a
+  retryable conflict), or the allocation is rejected and the namespace is deleted. An
+  allocation can never succeed against a deleted namespace.
+
 ## GRPC Service
 
 First start the go-ipam container with the database backend of your choice already up and running. For example if you have a postgres database for storing the ipam data, you could run the grpc service like so:

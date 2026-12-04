@@ -1747,14 +1747,16 @@ func TestIpamer_NamespacedOps(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		// Cannot delete namespace with allocated prefixes
-		err = ipam.DeleteNamespace(ctx, "testns1")
-		require.Error(t, err)
-
-		// Delete prefixes first, then delete namespaces
-		deletePrefixFn(ctx, "testns1")
+		// Deleting a namespace removes its prefixes and IPs as well, repeated deletes are idempotent
 		err = ipam.DeleteNamespace(ctx, "testns1")
 		require.NoError(t, err)
+
+		err = ipam.DeleteNamespace(ctx, "testns1")
+		require.NoError(t, err, "deleting an already deleted namespace must be idempotent")
+
+		// the deleted namespace and its data must no longer be visible
+		_, err = ipam.ReadAllPrefixCidrs(NewContextWithNamespace(ctx, "testns1"))
+		require.ErrorIs(t, err, ErrNamespaceDoesNotExist)
 
 		deletePrefixFn(ctx, "testns2")
 		err = ipam.DeleteNamespace(ctx, "testns2")
@@ -1916,6 +1918,7 @@ func TestChildPrefixParallel(t *testing.T) {
 
 		var (
 			g1, _    = errgroup.WithContext(ctx)
+			mu       sync.Mutex
 			children []*Prefix
 		)
 
@@ -1926,7 +1929,9 @@ func TestChildPrefixParallel(t *testing.T) {
 					return fmt.Errorf("error acquiring prefix %d: %w", i, err)
 				}
 
+				mu.Lock()
 				children = append(children, child)
+				mu.Unlock()
 
 				return nil
 			})
