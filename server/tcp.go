@@ -5,7 +5,9 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -32,12 +34,15 @@ type Client struct {
 // TCPServer accepts TCP connections and processes RESP protocol commands.
 // It supports pipelining, transactions, pub/sub, and automatic client timeouts.
 type TCPServer struct {
-	listener net.Listener
-	store    *store.Store
-	config   *Config
-	done     chan struct{}
-	pubsub   *pubsub.PubSub
-	clients  sync.Map
+	listener   net.Listener
+	store      *store.Store
+	config     *Config
+	done       chan struct{}
+	stopOnce   sync.Once
+	pubsub     *pubsub.PubSub
+	conns      sync.Map // map[net.Conn]struct{} — all accepted connections
+	connWG     sync.WaitGroup
+	reqTracker *activeTracker
 }
 
 // Config holds TCP server configuration.
@@ -53,10 +58,11 @@ func NewTCPServer(store *store.Store, config *Config, ps *pubsub.PubSub) *TCPSer
 		ps = pubsub.New()
 	}
 	return &TCPServer{
-		store:  store,
-		config: config,
-		done:   make(chan struct{}),
-		pubsub: ps,
+		store:      store,
+		config:     config,
+		done:       make(chan struct{}),
+		pubsub:     ps,
+		reqTracker: newActiveTracker(),
 	}
 }
 
@@ -80,28 +86,60 @@ func (s *TCPServer) Start(addr string) error {
 	return nil
 }
 
-// Stop signals the server to shut down, closes all client connections,
-// and releases the listener.
+// Stop forcibly shuts the TCP server down without a drain deadline. It is
+// kept for tests and utilities; the production path uses Shutdown.
 func (s *TCPServer) Stop() error {
-	// Signal shutdown
-	close(s.done)
+	return s.Shutdown(context.Background())
+}
 
-	// Close all client connections
-	s.clients.Range(func(key, value interface{}) bool {
-		if client, ok := key.(*Client); ok {
-			client.conn.Close()
+// Shutdown performs a graceful TCP shutdown in the required order:
+// close the listener (new connections are refused), wait for in-flight
+// commands to finish and flush their replies (bounded by ctx), then close
+// all remaining connections and wait for handler goroutines to exit.
+func (s *TCPServer) Shutdown(ctx context.Context) error {
+	s.stopOnce.Do(func() {
+		close(s.done)
+	})
+
+	// 1. Stop accepting new connections.
+	s.closeListener()
+
+	// 2. Wait for commands already being dispatched to complete. Their
+	//    responses are flushed inside the handler before the tracker leaves.
+	s.reqTracker.close()
+	if !s.reqTracker.wait(ctx) {
+		slog.Warn("tcp shutdown: deadline exceeded while waiting for in-flight commands", "component", "tcp")
+	}
+
+	// 3. Close every remaining connection (idle readers and subscriptions
+	//    unblock) and wait for the handler goroutines to finish.
+	s.conns.Range(func(key, _ interface{}) bool {
+		if conn, ok := key.(net.Conn); ok {
+			_ = conn.Close()
 		}
 		return true
 	})
 
-	// Close the listener
+	waitDone := make(chan struct{})
+	go func() {
+		s.connWG.Wait()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+	case <-ctx.Done():
+		slog.Warn("tcp shutdown: deadline exceeded while waiting for connection handlers", "component", "tcp")
+	}
+	return nil
+}
+
+func (s *TCPServer) closeListener() {
 	if s.listener != nil {
-		if err := s.listener.Close(); err != nil {
-			return fmt.Errorf("failed to close listener: %w", err)
+		if err := s.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			slog.Warn("failed to close tcp listener", "error", err, "component", "tcp")
 		}
 		s.listener = nil
 	}
-	return nil
 }
 
 func (s *TCPServer) acceptConnections() {
@@ -121,12 +159,18 @@ func (s *TCPServer) acceptConnections() {
 				}
 				return
 			}
+			// Account for the handler before launching it so Shutdown's
+			// WaitGroup can never observe an Add-after-Wait.
+			s.connWG.Add(1)
+			s.conns.Store(conn, struct{}{})
 			go s.handleConnection(conn)
 		}
 	}
 }
 
 func (s *TCPServer) handleConnection(conn net.Conn) {
+	defer s.connWG.Done()
+	defer s.conns.Delete(conn)
 	defer conn.Close()
 
 	client := &Client{
@@ -134,9 +178,6 @@ func (s *TCPServer) handleConnection(conn net.Conn) {
 		server:   s,
 		lastSeen: time.Now(),
 	}
-
-	s.clients.Store(client, struct{}{})
-	defer s.clients.Delete(client)
 
 	reader := bufio.NewReader(conn)
 	writer := bufio.NewWriter(conn)
@@ -186,94 +227,112 @@ func (s *TCPServer) handleConnection(conn net.Conn) {
 				continue
 			}
 
-			// Transaction command queuing
-			if client.inTransaction && cmdName != "EXEC" && cmdName != "DISCARD" && cmdName != "MULTI" {
-				client.txQueue = append(client.txQueue, value)
-				queuedResponse := resp.NewSimpleString("QUEUED")
-				if err := resp.Write(writer, &queuedResponse); err != nil {
-					writer.Flush()
-					return
-				}
-				if reader.Buffered() == 0 {
-					writer.Flush()
-				}
-				client.lastSeen = time.Now()
-				continue
-			}
-
-			var response resp.Value
-
-			switch cmdName {
-			case "MULTI":
-				if client.inTransaction {
-					response = resp.NewError(fmt.Errorf("ERR MULTI calls can not be nested"))
-				} else {
-					client.inTransaction = true
-					client.txQueue = make([]resp.Value, 0)
-					response = resp.NewSimpleString("OK")
-				}
-			case "EXEC":
-				if !client.inTransaction {
-					response = resp.NewError(fmt.Errorf("ERR EXEC without MULTI"))
-				} else {
-					s.store.LockAll()
-					results := make([]resp.Value, 0, len(client.txQueue))
-					for _, queuedValue := range client.txQueue {
-						res, _ := s.processCommand(queuedValue, &unlockedStore{store: s.store})
-						results = append(results, res)
-					}
-					s.store.UnlockAll()
-					client.inTransaction = false
-					client.txQueue = nil
-					response = resp.NewArray(results)
-				}
-			case "DISCARD":
-				if !client.inTransaction {
-					response = resp.NewError(fmt.Errorf("ERR DISCARD without MULTI"))
-				} else {
-					client.inTransaction = false
-					client.txQueue = nil
-					response = resp.NewSimpleString("OK")
-				}
-			case "PUBLISH":
-				if len(value.Array) != 3 {
-					response = resp.NewError(fmt.Errorf("ERR wrong number of arguments for 'publish' command"))
-				} else {
-					channel := value.Array[1].Str
-					message := value.Array[2].Str
-					count := s.pubsub.Publish(channel, message)
-					response = resp.NewInteger(int64(count))
-				}
-			default:
-				var procErr error
-				response, procErr = s.processCommand(value, s.store)
-				if procErr != nil {
-					if err := resp.WriteError(writer, fmt.Sprintf("ERR %v", procErr)); err != nil {
-						writer.Flush()
-						return
-					}
-					if reader.Buffered() == 0 {
-						writer.Flush()
-					}
-					continue
-				}
-			}
-
-			// Send response
-			if err := resp.Write(writer, &response); err != nil {
-				writer.Flush()
+			// Track the dispatch so graceful shutdown waits for the command
+			// to finish and its reply to be flushed before closing the conn.
+			if !s.reqTracker.enter() {
 				return
 			}
+			closeConn := s.dispatchCommand(client, reader, writer, value, cmdName)
+			s.reqTracker.leave()
+			if closeConn {
+				return
+			}
+		}
+	}
+}
 
-			// Pipelining: flush only when no more buffered commands
+// dispatchCommand processes one parsed RESP command for a client and writes
+// the reply. It preserves the pipeline flush behavior (a flush is deferred
+// while the reader already holds more pipelined bytes). It returns true when
+// the connection must be closed.
+func (s *TCPServer) dispatchCommand(client *Client, reader *bufio.Reader, writer *bufio.Writer, value resp.Value, cmdName string) bool {
+	// Transaction command queuing
+	if client.inTransaction && cmdName != "EXEC" && cmdName != "DISCARD" && cmdName != "MULTI" {
+		client.txQueue = append(client.txQueue, value)
+		queuedResponse := resp.NewSimpleString("QUEUED")
+		if err := resp.Write(writer, &queuedResponse); err != nil {
+			writer.Flush()
+			return true
+		}
+		if reader.Buffered() == 0 {
+			writer.Flush()
+		}
+		client.lastSeen = time.Now()
+		return false
+	}
+
+	var response resp.Value
+
+	switch cmdName {
+	case "MULTI":
+		if client.inTransaction {
+			response = resp.NewError(fmt.Errorf("ERR MULTI calls can not be nested"))
+		} else {
+			client.inTransaction = true
+			client.txQueue = make([]resp.Value, 0)
+			response = resp.NewSimpleString("OK")
+		}
+	case "EXEC":
+		if !client.inTransaction {
+			response = resp.NewError(fmt.Errorf("ERR EXEC without MULTI"))
+		} else {
+			s.store.LockAll()
+			results := make([]resp.Value, 0, len(client.txQueue))
+			for _, queuedValue := range client.txQueue {
+				res, _ := s.processCommand(queuedValue, &unlockedStore{store: s.store})
+				results = append(results, res)
+			}
+			s.store.UnlockAll()
+			client.inTransaction = false
+			client.txQueue = nil
+			response = resp.NewArray(results)
+		}
+	case "DISCARD":
+		if !client.inTransaction {
+			response = resp.NewError(fmt.Errorf("ERR DISCARD without MULTI"))
+		} else {
+			client.inTransaction = false
+			client.txQueue = nil
+			response = resp.NewSimpleString("OK")
+		}
+	case "PUBLISH":
+		if len(value.Array) != 3 {
+			response = resp.NewError(fmt.Errorf("ERR wrong number of arguments for 'publish' command"))
+		} else {
+			channel := value.Array[1].Str
+			message := value.Array[2].Str
+			count := s.pubsub.Publish(channel, message)
+			response = resp.NewInteger(int64(count))
+		}
+	default:
+		var procErr error
+		response, procErr = s.processCommand(value, s.store)
+		if procErr != nil {
+			if err := resp.WriteError(writer, fmt.Sprintf("ERR %v", procErr)); err != nil {
+				writer.Flush()
+				return true
+			}
 			if reader.Buffered() == 0 {
 				writer.Flush()
 			}
-
-			// Update last seen time
-			client.lastSeen = time.Now()
+			return false
 		}
 	}
+
+	// Send response
+	if err := resp.Write(writer, &response); err != nil {
+		writer.Flush()
+		return true
+	}
+
+	// Pipelining: flush only when no more buffered commands
+	if reader.Buffered() == 0 {
+		writer.Flush()
+	}
+
+	// Update last seen time
+	client.lastSeen = time.Now()
+	return false
 }
 
 func (s *TCPServer) handleSubscribe(conn net.Conn, reader *bufio.Reader, writer *bufio.Writer, value resp.Value, client *Client) error {
@@ -459,6 +518,8 @@ type storeOps interface {
 	HGetAll(key string) (map[string]string, error)
 	HLen(key string) (int, error)
 	Expire(key string, duration time.Duration) bool
+	ExpireAt(key string, at time.Time) bool
+	Persist(key string) bool
 	TTL(key string) time.Duration
 	Keys(pattern string) []string
 	LPush(key string, values ...string) (int, error)
@@ -504,6 +565,12 @@ func (u *unlockedStore) HLen(key string) (int, error) {
 }
 func (u *unlockedStore) Expire(key string, duration time.Duration) bool {
 	return u.store.ExpireUnlocked(key, duration)
+}
+func (u *unlockedStore) ExpireAt(key string, at time.Time) bool {
+	return u.store.ExpireAtUnlocked(key, at)
+}
+func (u *unlockedStore) Persist(key string) bool {
+	return u.store.PersistUnlocked(key)
 }
 func (u *unlockedStore) TTL(key string) time.Duration {
 	return u.store.TTLUnlocked(key)
@@ -568,16 +635,15 @@ func (s *TCPServer) processCommand(value resp.Value, st storeOps) (resp.Value, e
 		val := value.Array[2].Str
 
 		var expiry *time.Time
-		if len(value.Array) >= 4 && strings.ToUpper(value.Array[3].Str) == "EX" {
+		if len(value.Array) >= 4 {
 			if len(value.Array) != 5 {
 				return resp.NewError(fmt.Errorf("ERR syntax error")), nil
 			}
-			seconds, err := strconv.Atoi(value.Array[4].Str)
+			exp, err := parseExpiryModifier(value.Array[3].Str, value.Array[4].Str)
 			if err != nil {
-				return resp.NewError(fmt.Errorf("ERR value is not an integer or out of range")), nil
+				return resp.NewError(err), nil
 			}
-			t := time.Now().Add(time.Duration(seconds) * time.Second)
-			expiry = &t
+			expiry = exp
 		}
 
 		if err := st.Set(key, val, expiry); err != nil {
@@ -798,7 +864,53 @@ func (s *TCPServer) processCommand(value resp.Value, st storeOps) (resp.Value, e
 
 		key := value.Array[1].Str
 		ttl := st.TTL(key)
-		return resp.NewInteger(int64(ttl.Seconds())), nil
+		return resp.NewInteger(ttlSecondsReply(ttl)), nil
+
+	case "PTTL":
+		if len(value.Array) != 2 {
+			return resp.NewError(fmt.Errorf("ERR wrong number of arguments for 'pttl' command")), nil
+		}
+
+		key := value.Array[1].Str
+		ttl := st.TTL(key)
+		return resp.NewInteger(ttlMillisReply(ttl)), nil
+
+	case "EXPIREAT":
+		if len(value.Array) != 3 {
+			return resp.NewError(fmt.Errorf("ERR wrong number of arguments for 'expireat' command")), nil
+		}
+		key := value.Array[1].Str
+		seconds, err := strconv.ParseInt(value.Array[2].Str, 10, 64)
+		if err != nil {
+			return resp.NewError(fmt.Errorf("ERR value is not an integer or out of range")), nil
+		}
+		if st.ExpireAt(key, time.Unix(seconds, 0)) {
+			return resp.NewInteger(1), nil
+		}
+		return resp.NewInteger(0), nil
+
+	case "PEXPIREAT":
+		if len(value.Array) != 3 {
+			return resp.NewError(fmt.Errorf("ERR wrong number of arguments for 'pexpireat' command")), nil
+		}
+		key := value.Array[1].Str
+		millis, err := strconv.ParseInt(value.Array[2].Str, 10, 64)
+		if err != nil {
+			return resp.NewError(fmt.Errorf("ERR value is not an integer or out of range")), nil
+		}
+		if st.ExpireAt(key, time.UnixMilli(millis)) {
+			return resp.NewInteger(1), nil
+		}
+		return resp.NewInteger(0), nil
+
+	case "PERSIST":
+		if len(value.Array) != 2 {
+			return resp.NewError(fmt.Errorf("ERR wrong number of arguments for 'persist' command")), nil
+		}
+		if st.Persist(value.Array[1].Str) {
+			return resp.NewInteger(1), nil
+		}
+		return resp.NewInteger(0), nil
 
 	case "KEYS":
 		if len(value.Array) != 2 {
@@ -967,6 +1079,25 @@ func (s *TCPServer) processCommand(value resp.Value, st storeOps) (resp.Value, e
 		s.store.RewriteAOFBackground()
 		return resp.NewSimpleString("Background append only file rewriting started"), nil
 
+	case "DEBUG":
+		// DEBUG SLEEP <seconds> is a test/ops hook that holds the command
+		// dispatch for the given duration. It is used to prove that graceful
+		// shutdown waits for an in-flight request instead of cutting the conn.
+		if len(value.Array) >= 3 && strings.EqualFold(value.Array[1].Str, "SLEEP") {
+			secs, err := strconv.ParseFloat(value.Array[2].Str, 64)
+			if err != nil || secs < 0 || secs > 3600 {
+				return resp.NewError(fmt.Errorf("ERR invalid DEBUG SLEEP duration")), nil
+			}
+			time.Sleep(time.Duration(secs * float64(time.Second)))
+			return resp.NewSimpleString("OK"), nil
+		}
+		return resp.NewError(fmt.Errorf("ERR unknown DEBUG subcommand '%s'", func() string {
+			if len(value.Array) >= 2 {
+				return value.Array[1].Str
+			}
+			return ""
+		}())), nil
+
 	case "LTRIM":
 		if len(value.Array) != 4 {
 			return resp.NewError(fmt.Errorf("ERR wrong number of arguments for 'ltrim' command")), nil
@@ -992,5 +1123,60 @@ func (s *TCPServer) processCommand(value resp.Value, st storeOps) (resp.Value, e
 
 	default:
 		return resp.NewError(fmt.Errorf("ERR unknown command '%s'", cmdName)), nil
+	}
+}
+
+// parseExpiryModifier parses a SET expiry modifier and returns the absolute
+// expiration instant. Supported forms (Redis-compatible):
+//
+//	EX <seconds>   relative, seconds
+//	PX <millis>    relative, milliseconds
+//	EXAT <unix-s>  absolute Unix seconds
+//	PXAT <unix-ms> absolute Unix milliseconds
+func parseExpiryModifier(mode, arg string) (*time.Time, error) {
+	n, err := strconv.ParseInt(arg, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("ERR value is not an integer or out of range")
+	}
+	now := time.Now()
+	var at time.Time
+	switch strings.ToUpper(mode) {
+	case "EX":
+		at = now.Add(time.Duration(n) * time.Second)
+	case "PX":
+		at = now.Add(time.Duration(n) * time.Millisecond)
+	case "EXAT":
+		at = time.Unix(n, 0)
+	case "PXAT":
+		at = time.UnixMilli(n)
+	default:
+		return nil, fmt.Errorf("ERR syntax error")
+	}
+	return &at, nil
+}
+
+// ttlSecondsReply maps the store TTL duration to the RESP TTL integer,
+// preserving Redis sentinels: -2 missing/expired, -1 persistent.
+func ttlSecondsReply(ttl time.Duration) int64 {
+	switch ttl {
+	case -2 * time.Second:
+		return -2
+	case -1 * time.Second:
+		return -1
+	default:
+		return int64(ttl.Seconds())
+	}
+}
+
+// ttlMillisReply maps the store TTL duration to the RESP PTTL integer with
+// millisecond precision and the same -2/-1 sentinels.
+func ttlMillisReply(ttl time.Duration) int64 {
+	switch ttl {
+	case -2 * time.Second:
+		return -2
+	case -1 * time.Second:
+		return -1
+	default:
+		return ttl.Milliseconds()
 	}
 }

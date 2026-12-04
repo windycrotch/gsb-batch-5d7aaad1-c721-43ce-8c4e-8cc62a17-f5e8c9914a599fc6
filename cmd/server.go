@@ -161,26 +161,26 @@ func runServer(cmd *cobra.Command, args []string) error {
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	<-sigChan
 
-	// Graceful shutdown
-	slog.Info("shutting down")
-	if err := tcpServer.Stop(); err != nil {
-		slog.Warn("tcp server stop error", "error", err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Ordered graceful shutdown:
+	//   1. close the TCP/HTTP listeners so new connections are refused;
+	//   2. wait for in-flight requests to finish (or the deadline);
+	//   3. close persistence (AOF flush/fsync, rewrite drain) last.
+	// The final RDB snapshot is taken after the traffic drain and AOF close.
+	slog.Info("shutting down gracefully")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if err := httpServer.Shutdown(ctx); err != nil {
-		slog.Warn("http server shutdown error", "error", err)
+
+	if err := server.GracefulShutdown(shutdownCtx, tcpServer, httpServer, s); err != nil {
+		slog.Warn("graceful shutdown returned error", "error", err)
 	}
 
-	s.Stop()
-
-	// Save data to disk if enabled
+	// Final RDB snapshot after all traffic has drained and the AOF is closed.
 	if viper.GetBool("rdb-enabled") {
 		if err := s.SaveRDB(viper.GetString("rdb-path")); err != nil {
 			slog.Warn("failed to save RDB", "error", err, "path", viper.GetString("rdb-path"))
 		}
 	}
 
+	slog.Info("shutdown complete")
 	return nil
 }

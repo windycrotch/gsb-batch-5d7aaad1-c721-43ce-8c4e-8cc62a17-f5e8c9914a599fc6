@@ -37,18 +37,30 @@ type rdbEntry struct {
 // format (see package docs). It iterates over shards progressively, acquiring
 // a read lock on one shard at a time to avoid blocking writers across the
 // entire store. Expired entries are skipped.
+//
+// The snapshot is written to "<filename>.tmp", fsynced and atomically renamed
+// over the destination, so a crash or failed save never leaves a truncated
+// RDB at the canonical path. The on-disk format version is unchanged (v1),
+// so files produced by older releases remain readable.
 func (s *Store) SaveRDB(filename string) error {
-	file, err := os.Create(filename)
+	tmpFilename := filename + ".tmp"
+	file, err := os.Create(tmpFilename)
 	if err != nil {
-		return fmt.Errorf("failed to create RDB file: %w", err)
+		return fmt.Errorf("failed to create RDB temp file: %w", err)
 	}
-	defer file.Close()
+	// On any failure remove the temp file; success path renames it.
+	cleanup := func() {
+		_ = file.Close()
+		_ = os.Remove(tmpFilename)
+	}
 
 	// Write header: magic bytes + version byte
 	if _, err := file.Write([]byte(rdbMagic)); err != nil {
+		cleanup()
 		return fmt.Errorf("failed to write RDB header: %w", err)
 	}
 	if _, err := file.Write([]byte{rdbVersion}); err != nil {
+		cleanup()
 		return fmt.Errorf("failed to write RDB version: %w", err)
 	}
 
@@ -71,61 +83,86 @@ func (s *Store) SaveRDB(filename string) error {
 	// Encode all entries
 	for _, e := range allEntries {
 		if err := writeEntry(file, e.key, e.entry); err != nil {
+			cleanup()
 			return fmt.Errorf("failed to write RDB entry: %w", err)
 		}
+	}
+
+	if err := file.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("failed to sync RDB file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tmpFilename)
+		return fmt.Errorf("failed to close RDB file: %w", err)
+	}
+	if err := os.Rename(tmpFilename, filename); err != nil {
+		_ = os.Remove(tmpFilename)
+		return fmt.Errorf("failed to rename RDB temp file: %w", err)
 	}
 
 	slog.Info("rdb snapshot saved", "keys", len(allEntries), "path", filename, "component", "rdb")
 	return nil
 }
 
+// encodeRDBValue serializes an entry value into its type byte and value bytes.
+// It is separated from writeEntry so the key/type/value framing is written
+// only after the value encoding has succeeded (no truncated records).
+func encodeRDBValue(entry *Entry) (typeByte byte, valueBytes []byte, err error) {
+	switch v := entry.Value.(type) {
+	case string:
+		return 0, []byte(v), nil
+	case int:
+		buf := make([]byte, 8)
+		binary.BigEndian.PutUint64(buf, uint64(int64(v)))
+		return 1, buf, nil
+	case int64:
+		buf := make([]byte, 8)
+		binary.BigEndian.PutUint64(buf, uint64(v))
+		return 1, buf, nil
+	case float64, float32, bool:
+		// Scalar non-integer/native values are stored as their canonical
+		// string form (type 0), matching the RESP string model.
+		return 0, []byte(formatAOFValue(v)), nil
+	case *Hash:
+		b, err := serializeHash(v)
+		if err != nil {
+			return 0, nil, err
+		}
+		return 2, b, nil
+	case *List:
+		elems := v.GetElements()
+		buf := new(bytes.Buffer)
+		if err := binary.Write(buf, binary.BigEndian, uint32(len(elems))); err != nil {
+			return 0, nil, err
+		}
+		for _, e := range elems {
+			eBytes := []byte(e)
+			if err := binary.Write(buf, binary.BigEndian, uint32(len(eBytes))); err != nil {
+				return 0, nil, err
+			}
+			buf.Write(eBytes)
+		}
+		return 3, buf.Bytes(), nil
+	default:
+		// Unknown types are still persisted as a string rather than skipping
+		// the record (which would corrupt the framed file).
+		return 0, []byte(formatAOFValue(entry.Value)), nil
+	}
+}
+
 func writeEntry(file *os.File, key string, entry *Entry) error {
+	typeByte, valueBytes, err := encodeRDBValue(entry)
+	if err != nil {
+		return err
+	}
+
 	// Write key
 	if err := binary.Write(file, binary.BigEndian, uint32(len(key))); err != nil {
 		return err
 	}
 	if _, err := file.WriteString(key); err != nil {
 		return err
-	}
-
-	// Determine type and serialize value
-	var typeByte byte
-	var valueBytes []byte
-	var err error
-
-	switch v := entry.Value.(type) {
-	case string:
-		typeByte = 0
-		valueBytes = []byte(v)
-	case int64:
-		typeByte = 1
-		buf := make([]byte, 8)
-		binary.BigEndian.PutUint64(buf, uint64(v))
-		valueBytes = buf
-	case *Hash:
-		typeByte = 2
-		valueBytes, err = serializeHash(v)
-		if err != nil {
-			return err
-		}
-	case *List:
-		typeByte = 3
-		elems := v.GetElements()
-		buf := new(bytes.Buffer)
-		if err := binary.Write(buf, binary.BigEndian, uint32(len(elems))); err != nil {
-			return err
-		}
-		for _, e := range elems {
-			eBytes := []byte(e)
-			if err := binary.Write(buf, binary.BigEndian, uint32(len(eBytes))); err != nil {
-				return err
-			}
-			buf.Write(eBytes)
-		}
-		valueBytes = buf.Bytes()
-	default:
-		// Skip unknown types
-		return nil
 	}
 
 	// Write type byte
@@ -141,7 +178,8 @@ func writeEntry(file *os.File, key string, entry *Entry) error {
 		return err
 	}
 
-	// Write expiry
+	// Write expiry: the absolute deadline as Unix nanoseconds. Restoring
+	// this timestamp preserves the exact remaining TTL across restart.
 	if entry.ExpiresAt != nil {
 		if _, err := file.Write([]byte{1}); err != nil {
 			return err

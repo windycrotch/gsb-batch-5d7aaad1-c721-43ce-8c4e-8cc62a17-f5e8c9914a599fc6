@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/pprof"
@@ -177,6 +180,8 @@ func (s *HTTPServer) setupRoutes() {
 	auth.GET("/v1/kv/:key", s.getValue)
 	auth.DELETE("/v1/kv/:key", s.deleteValue)
 	auth.POST("/v1/kv/:key/incr", s.incrValue)
+	auth.GET("/v1/kv/:key/ttl", s.getTTL)
+	auth.POST("/v1/kv/:key/expire", s.expireKey)
 
 	// Hash operations
 	auth.POST("/v1/hash/:key", s.setHashField)
@@ -229,14 +234,48 @@ func (s *HTTPServer) authMiddleware() gin.HandlerFunc {
 func (s *HTTPServer) setValue(c *gin.Context) {
 	start := time.Now()
 	key := c.Param("key")
-	var value interface{}
-	if err := c.BindJSON(&value); err != nil {
+
+	raw, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		s.metrics.errorRate.WithLabelValues("bind_error").Inc()
+		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read request body: " + err.Error()})
+		return
+	}
+
+	var decoded any
+	if len(bytes.TrimSpace(raw)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&decoded); err != nil {
+			s.metrics.errorRate.WithLabelValues("bind_error").Inc()
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON body: " + err.Error()})
+			return
+		}
+	}
+
+	// Envelope form: {"value": <any>, "ttl": <seconds>, ...}. A bare JSON
+	// body (scalar/array/object) is the value itself; this keeps the demo
+	// frontend's raw JSON-string POST working.
+	var envelope map[string]any
+	if m, ok := decoded.(map[string]any); ok {
+		if _, hasValue := m["value"]; hasValue {
+			envelope = m
+			decoded = m["value"]
+		}
+	}
+
+	// Normalize to the same string value model used by the RESP entry path,
+	// so TCP and HTTP writes produce identical in-memory and persisted state.
+	value := normalizeHTTPValue(decoded)
+
+	expiry, err := resolveExpiry(c, envelope)
+	if err != nil {
 		s.metrics.errorRate.WithLabelValues("bind_error").Inc()
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	if err := s.store.Set(key, value, nil); err != nil {
+	if err := s.store.Set(key, value, expiry); err != nil {
 		s.metrics.errorRate.WithLabelValues("set_error").Inc()
 		s.metrics.commandsTotal.WithLabelValues("set", "error").Inc()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -247,7 +286,12 @@ func (s *HTTPServer) setValue(c *gin.Context) {
 	s.metrics.commandLatency.WithLabelValues("set").Observe(time.Since(start).Seconds())
 	s.updateKeyspaceSize()
 
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	resp := gin.H{"status": "ok", "key": key}
+	if expiry != nil {
+		resp["ttl_ms"] = time.Until(*expiry).Milliseconds()
+		resp["expires_at_unix_ms"] = expiry.UnixMilli()
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // updateKeyspaceSize updates the keyspace size metric

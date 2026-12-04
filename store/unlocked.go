@@ -12,7 +12,9 @@ func (s *Store) SetUnlocked(key string, value interface{}, expiry *time.Time) er
 		Value:     value,
 		ExpiresAt: expiry,
 	}
-	s.logAOF([]string{"SET", key, fmt.Sprintf("%v", value)})
+	// Must mirror the locked Set path: record the absolute deadline so
+	// transactional writes survive restart with identical TTL semantics.
+	s.logAOF(EncodeSetCommand(key, formatAOFValue(value), expiry))
 	return nil
 }
 
@@ -87,13 +89,24 @@ func (s *Store) DelUnlocked(keys ...string) (int, error) {
 }
 
 func (s *Store) ExpireUnlocked(key string, duration time.Duration) bool {
+	return s.ExpireAtUnlocked(key, time.Now().Add(duration))
+}
+
+// ExpireAtUnlocked applies an absolute deadline while the caller holds all
+// shard locks (MULTI/EXEC). It records the deadline in the AOF.
+func (s *Store) ExpireAtUnlocked(key string, at time.Time) bool {
+	return s.expireAtLocked(key, at)
+}
+
+// PersistUnlocked removes a TTL while the caller holds all shard locks.
+func (s *Store) PersistUnlocked(key string) bool {
 	shard := s.getShard(key)
 	entry, ok := shard.data[key]
-	if !ok {
+	if !ok || entry.ExpiresAt == nil {
 		return false
 	}
-	expiresAt := time.Now().Add(duration)
-	entry.ExpiresAt = &expiresAt
+	entry.ExpiresAt = nil
+	s.logAOF([]string{"PERSIST", key})
 	return true
 }
 

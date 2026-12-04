@@ -24,6 +24,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hoangNguyenDev3/kache/resp"
@@ -57,11 +58,19 @@ type Shard struct {
 // increment, and optional AOF/RDB persistence.
 type Store struct {
 	shards [NumShards]*Shard
-	aof    *AOFWriter
-	config *StoreConfig
-	done   chan struct{}
-	rdbMu  sync.Mutex
-	aofMu  sync.Mutex
+	// aof is the active append-only writer. It is an atomic pointer so an AOF
+	// rewrite can publish a freshly opened writer without racing concurrent
+	// logAOF callers.
+	aof       atomic.Pointer[AOFWriter]
+	config    *StoreConfig
+	done      chan struct{}
+	stopOnce  sync.Once
+	rdbMu     sync.Mutex
+	aofMu     sync.Mutex
+	rewriteWG sync.WaitGroup
+	// replaying is set while LoadAOF replays history; replay must not log
+	// the replayed commands back into the AOF.
+	replaying atomic.Bool
 }
 
 // StoreConfig holds configuration for the store, including persistence paths
@@ -106,10 +115,15 @@ func (s *Store) getShard(key string) *Shard {
 }
 
 func (s *Store) logAOF(cmd []string) {
-	if s.aof != nil {
-		if err := s.aof.LogOperation(cmd); err != nil {
-			slog.Error("failed to log aof operation", "command", cmd, "error", err)
-		}
+	if s.replaying.Load() {
+		return
+	}
+	w := s.aof.Load()
+	if w == nil {
+		return
+	}
+	if err := w.LogOperation(cmd); err != nil {
+		slog.Error("failed to log aof operation", "command", cmd, "error", err)
 	}
 }
 
@@ -125,17 +139,9 @@ func (s *Store) Set(key string, value interface{}, expiry *time.Time) error {
 		ExpiresAt: expiry,
 	}
 
-	if s.aof != nil {
-		if expiry != nil {
-			seconds := int(time.Until(*expiry).Seconds())
-			if seconds < 1 {
-				seconds = 1
-			}
-			s.logAOF([]string{"SET", key, fmt.Sprintf("%v", value), "EX", strconv.Itoa(seconds)})
-		} else {
-			s.logAOF([]string{"SET", key, fmt.Sprintf("%v", value)})
-		}
-	}
+	// Persist the absolute expiration instant (PXAT) so a restart restores
+	// the exact deadline instead of resetting the TTL to its original value.
+	s.logAOF(EncodeSetCommand(key, formatAOFValue(value), expiry))
 
 	return nil
 }
@@ -250,21 +256,72 @@ func (s *Store) Del(keys ...string) (int, error) {
 	return count, nil
 }
 
-// Expire sets a TTL on an existing key. It returns true if the timeout
-// was set, or false if the key does not exist.
+// Expire sets a relative TTL on an existing key. It returns true if the
+// timeout was set, or false if the key does not exist. The resulting absolute
+// deadline is recorded in the AOF as PEXPIREAT so restart preserves the
+// remaining lifetime.
 func (s *Store) Expire(key string, duration time.Duration) bool {
+	return s.ExpireAt(key, time.Now().Add(duration))
+}
+
+// ExpireAt sets the absolute expiration instant of an existing key. It
+// returns true if the deadline was set, or false if the key does not exist.
+func (s *Store) ExpireAt(key string, at time.Time) bool {
+	shard := s.getShard(key)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	return s.expireAtLocked(key, at)
+}
+
+// expireAtLocked applies an absolute deadline. The caller must hold the write
+// lock of the key's shard (or all shard locks via LockAll, as in a MULTI/
+// EXEC transaction).
+func (s *Store) expireAtLocked(key string, at time.Time) bool {
+	shard := s.getShard(key)
+	entry, ok := shard.data[key]
+	if !ok {
+		return false
+	}
+	expiresAt := at
+	entry.ExpiresAt = &expiresAt
+	s.logAOF(EncodeExpireAtCommand(key, at))
+	return true
+}
+
+// Persist removes the expiration from a key. It returns true if the key had
+// an expiration that was removed, false if the key does not exist or already
+// has no TTL. The change is recorded in the AOF as PERSIST.
+func (s *Store) Persist(key string) bool {
 	shard := s.getShard(key)
 	shard.mu.Lock()
 	defer shard.mu.Unlock()
 
 	entry, ok := shard.data[key]
-	if !ok {
+	if !ok || entry.ExpiresAt == nil {
 		return false
 	}
-
-	expiresAt := time.Now().Add(duration)
-	entry.ExpiresAt = &expiresAt
+	entry.ExpiresAt = nil
+	s.logAOF([]string{"PERSIST", key})
 	return true
+}
+
+// ExpiresAt returns the absolute expiration instant of a key. It returns the
+// deadline and true when the key exists with a TTL, a nil pointer and true
+// when the key exists without expiry, and nil and false when the key does not
+// exist (or has already expired).
+func (s *Store) ExpiresAt(key string) (*time.Time, bool) {
+	shard := s.getShard(key)
+	shard.mu.RLock()
+	defer shard.mu.RUnlock()
+
+	entry, ok := shard.data[key]
+	if !ok {
+		return nil, false
+	}
+	if entry.ExpiresAt != nil && time.Now().After(*entry.ExpiresAt) {
+		return nil, false
+	}
+	return entry.ExpiresAt, true
 }
 
 // TTL returns the remaining time to live of a key.
@@ -391,12 +448,59 @@ func (s *Store) activeExpiry() {
 }
 
 // Stop signals background goroutines to exit and closes the AOF writer.
+// It is safe to call multiple times. Prefer ClosePersistence during graceful
+// shutdown because it also waits for an in-flight AOF rewrite to finish.
 func (s *Store) Stop() {
-	close(s.done)
-	if s.aof != nil {
-		if err := s.aof.Close(); err != nil {
+	s.stopOnce.Do(func() {
+		close(s.done)
+	})
+	if w := s.aof.Load(); w != nil {
+		if err := w.Close(); err != nil {
 			slog.Error("failed to close aof", "error", err)
 		}
+	}
+}
+
+// ClosePersistence performs the final persistence teardown used by graceful
+// shutdown: it stops the background expiry goroutine, waits for any
+// background AOF rewrite to reach completion (bounded by timeout), and then
+// flushes, fsyncs and closes the active AOF. It must be called only after
+// all network entries have stopped dispatching requests.
+func (s *Store) ClosePersistence() error {
+	s.stopOnce.Do(func() {
+		close(s.done)
+	})
+
+	if !s.WaitRewrite(15 * time.Second) {
+		slog.Warn("closing persistence while an AOF rewrite is still in progress")
+	}
+
+	if w := s.aof.Load(); w != nil {
+		if err := w.Close(); err != nil {
+			return fmt.Errorf("close aof: %w", err)
+		}
+	}
+	return nil
+}
+
+// WaitRewrite blocks until all background AOF rewrite goroutines have
+// finished, or until timeout elapses. It returns true when no rewrite was
+// still running at the end of the wait.
+func (s *Store) WaitRewrite(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		s.rewriteWG.Wait()
+		close(done)
+	}()
+	if timeout <= 0 {
+		<-done
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
 	}
 }
 
@@ -416,123 +520,167 @@ func (s *Store) SaveRDBBackground() {
 	}()
 }
 
-// RewriteAOF creates a new, compacted AOF file from the current dataset.
-// It writes a temporary file, syncs it to disk, then atomically replaces
-// the old AOF file via os.Rename. During the rewrite each shard is read
-// locked individually to minimize write disruption.
+// RewriteAOF creates a new, compacted AOF file from the current dataset and
+// atomically replaces the active AOF.
+//
+// Correctness protocol:
+//   - The compacted snapshot is written to "<aof>.tmp" using absolute
+//     expiration deadlines (PXAT/PEXPIREAT), so TTLs survive the rewrite and
+//     the subsequent restart unchanged.
+//   - Immediately before encoding the snapshot the store acquires write locks
+//     on ALL shards (LockAll) and keeps them until the file has been renamed
+//     and the new writer published. Every mutating path updates memory and
+//     appends its AOF record while holding its shard lock (transactions hold
+//     all shard locks), so the barrier gives a point-in-time consistent
+//     snapshot and guarantees no append is in flight during the swap.
+//   - Writes that arrive while the rewrite is in progress block on their
+//     shard lock; once the barrier releases they execute against the NEW AOF
+//     (the compacted snapshot + their record), so no command is lost and the
+//     replayed key set equals the in-memory key set at swap time.
+//
+// If any step fails before the swap, the old AOF stays active and untouched;
+// the temporary file is removed.
 func (s *Store) RewriteAOF() error {
-	if s.aof == nil {
+	w := s.aof.Load()
+	if w == nil {
 		return nil
 	}
 
-	tmpFile := s.aof.Filename() + ".tmp"
-	f, err := os.Create(tmpFile)
+	tmpPath := w.Filename() + ".tmp"
+	tmp, err := os.Create(tmpPath)
 	if err != nil {
 		return fmt.Errorf("failed to create temp AOF file: %w", err)
 	}
+	bw := bufio.NewWriterSize(tmp, 64*1024)
 
-	bw := bufio.NewWriter(f)
+	removeTmp := func() {
+		_ = bw.Flush()
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+
+	// Freeze the keyspace for the snapshot encode + file swap.
+	s.LockAll()
 
 	var writeErr error
+	encode := func(cmd []string) {
+		if writeErr != nil {
+			return
+		}
+		if _, err := bw.Write(resp.FormatCommand(cmd)); err != nil {
+			writeErr = fmt.Errorf("failed to write AOF entry: %w", err)
+		}
+	}
+
 	for _, shard := range s.shards {
-		shard.mu.RLock()
 		for key, entry := range shard.data {
 			if isExpired(entry.ExpiresAt) {
 				continue
 			}
 			switch v := entry.Value.(type) {
 			case string:
-				cmd := []string{"SET", key, v}
-				if entry.ExpiresAt != nil {
-					seconds := int(time.Until(*entry.ExpiresAt).Seconds())
-					if seconds < 1 {
-						seconds = 1
-					}
-					cmd = append(cmd, "EX", strconv.Itoa(seconds))
-				}
-				if _, err = bw.Write(resp.FormatCommand(cmd)); err != nil {
-					writeErr = err
-				}
+				encode(EncodeSetCommand(key, v, entry.ExpiresAt))
 			case int64:
-				cmd := []string{"SET", key, strconv.FormatInt(v, 10)}
-				if entry.ExpiresAt != nil {
-					seconds := int(time.Until(*entry.ExpiresAt).Seconds())
-					if seconds < 1 {
-						seconds = 1
-					}
-					cmd = append(cmd, "EX", strconv.Itoa(seconds))
-				}
-				if _, err = bw.Write(resp.FormatCommand(cmd)); err != nil {
-					writeErr = err
-				}
+				encode(EncodeSetCommand(key, strconv.FormatInt(v, 10), entry.ExpiresAt))
+			case int:
+				encode(EncodeSetCommand(key, strconv.Itoa(v), entry.ExpiresAt))
+			case float64, float32, bool:
+				encode(EncodeSetCommand(key, formatAOFValue(v), entry.ExpiresAt))
 			case *Hash:
 				fields := v.GetFields()
 				for field, val := range fields {
-					cmd := []string{"HSET", key, field, val}
-					if _, err = bw.Write(resp.FormatCommand(cmd)); err != nil {
-						writeErr = err
+					encode([]string{"HSET", key, field, val})
+					if writeErr != nil {
 						break
 					}
+				}
+				if entry.ExpiresAt != nil && writeErr == nil {
+					encode(EncodeExpireAtCommand(key, *entry.ExpiresAt))
 				}
 			case *List:
 				elements := v.GetElements()
 				if len(elements) > 0 {
-					cmd := append([]string{"RPUSH", key}, elements...)
-					if _, err = bw.Write(resp.FormatCommand(cmd)); err != nil {
-						writeErr = err
-					}
+					cmd := make([]string, 0, len(elements)+2)
+					cmd = append(cmd, "RPUSH", key)
+					cmd = append(cmd, elements...)
+					encode(cmd)
 				}
+				if entry.ExpiresAt != nil && writeErr == nil {
+					encode(EncodeExpireAtCommand(key, *entry.ExpiresAt))
+				}
+			default:
+				// Never silently drop an unknown value type from the rewrite.
+				encode(EncodeSetCommand(key, formatAOFValue(entry.Value), entry.ExpiresAt))
 			}
 			if writeErr != nil {
 				break
 			}
 		}
-		shard.mu.RUnlock()
 		if writeErr != nil {
 			break
 		}
 	}
+
 	if writeErr != nil {
-		f.Close()
-		return fmt.Errorf("failed to write AOF entry: %w", writeErr)
+		s.UnlockAll()
+		removeTmp()
+		return writeErr
 	}
 
-	if err = bw.Flush(); err != nil {
-		f.Close()
+	if err := bw.Flush(); err != nil {
+		s.UnlockAll()
+		removeTmp()
 		return fmt.Errorf("failed to flush temp AOF file: %w", err)
 	}
-	if err = f.Sync(); err != nil {
-		f.Close()
+	if err := tmp.Sync(); err != nil {
+		s.UnlockAll()
+		removeTmp()
 		return fmt.Errorf("failed to sync temp AOF file: %w", err)
 	}
-	if err = f.Close(); err != nil {
+	if err := tmp.Close(); err != nil {
+		s.UnlockAll()
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to close temp AOF file: %w", err)
 	}
 
-	// Close current AOF, rename, reopen
-	if err = s.aof.Close(); err != nil {
+	// Swap under the barrier: close the old writer (flush + fsync + stop its
+	// background fsync goroutine), atomically replace the file, reopen and
+	// publish the new writer. No mutator can append during this window.
+	if err := w.Close(); err != nil {
+		s.UnlockAll()
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to close current AOF: %w", err)
 	}
 
-	if err = os.Rename(tmpFile, s.aof.Filename()); err != nil {
+	if err := os.Rename(tmpPath, w.Filename()); err != nil {
+		s.UnlockAll()
 		return fmt.Errorf("failed to rename temp AOF file: %w", err)
 	}
 
-	newAof, err := NewAOFWriter(s.aof.Filename(), s.aof.FsyncPolicy())
+	newAof, err := NewAOFWriter(w.Filename(), w.FsyncPolicy())
 	if err != nil {
+		s.UnlockAll()
 		return fmt.Errorf("failed to reopen AOF file: %w", err)
 	}
-	s.aof = newAof
+	s.aof.Store(newAof)
+
+	s.UnlockAll()
+
+	slog.Info("aof rewrite completed", "path", w.Filename(), "component", "aof")
 	return nil
 }
 
 // RewriteAOFBackground launches RewriteAOF in a background goroutine.
-// If a rewrite is already in progress, the call is ignored.
+// If a rewrite is already in progress, the call is ignored. The running
+// rewrite is tracked by rewriteWG so graceful shutdown can wait for it.
 func (s *Store) RewriteAOFBackground() {
+	if !s.aofMu.TryLock() {
+		slog.Warn("aof rewrite already in progress, skipping request", "component", "aof")
+		return
+	}
+	s.rewriteWG.Add(1)
 	go func() {
-		if !s.aofMu.TryLock() {
-			return
-		}
+		defer s.rewriteWG.Done()
 		defer s.aofMu.Unlock()
 		if err := s.RewriteAOF(); err != nil {
 			slog.Error("background aof rewrite failed", "error", err)
