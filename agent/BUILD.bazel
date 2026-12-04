@@ -22,11 +22,14 @@ go_library(
 
 go_test(
     name = "agent_test",
-    srcs = ["agent_rpc_test.go"],
+    srcs = [
+        "agent_lifecycle_test.go",
+        "agent_rpc_test.go",
+    ],
     embed = [":agent"],
     deps = [
+        "//api",
         "//cache",
-        "@com_github_stretchr_testify//assert",
     ],
 )
 

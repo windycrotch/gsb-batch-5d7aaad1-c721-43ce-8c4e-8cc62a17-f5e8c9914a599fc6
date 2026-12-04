@@ -19,6 +19,9 @@ func New(path string) (Lockfile, error) {
 }
 
 func (l Lockfile) Close() error {
+	if l.file == nil {
+		return nil
+	}
 	// close might fail,
 	// but for our purposes it's fine to ignore the error
 	defer l.file.Close()
