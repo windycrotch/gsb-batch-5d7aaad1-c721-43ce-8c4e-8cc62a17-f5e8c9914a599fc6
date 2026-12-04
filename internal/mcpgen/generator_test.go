@@ -293,15 +293,17 @@ func TestRenderTemplate_WriteError(t *testing.T) {
 		t.Skip("skipping test in short mode")
 	}
 
-	// Create a readonly directory
-	tmpDir := t.TempDir()
-	readonlyDir := filepath.Join(tmpDir, "readonly")
-	if err := os.Mkdir(readonlyDir, 0555); err != nil {
-		t.Skip("failed to create readonly directory")
+	// Force the output write to fail in a cross-platform way: put a regular
+	// file where the output path's parent directory must be. Writing to
+	// "<file>/test.go" fails on POSIX with ENOTDIR and on Windows with
+	// ERROR_DIRECTORY ("The directory name is invalid"). A mode-0555
+	// directory does not reliably deny writes to its owner on Windows, so
+	// the previous readonly-directory setup passed spuriously there.
+	blocker := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("blocker"), 0644); err != nil {
+		t.Fatalf("failed to create blocker file: %v", err)
 	}
-	defer func() { _ = os.Chmod(readonlyDir, 0755) }()
-
-	outPath := filepath.Join(readonlyDir, "test.go")
+	outPath := filepath.Join(blocker, "test.go")
 
 	// Use a valid template with simple data
 	data := []ToolInfo{
@@ -311,6 +313,9 @@ func TestRenderTemplate_WriteError(t *testing.T) {
 	err := renderTemplate("templates/handlers.go.tmpl", outPath, data)
 	if err == nil {
 		t.Error("renderTemplate() should return error when write fails")
+	}
+	if err != nil && !strings.Contains(err.Error(), "failed to write output file") {
+		t.Errorf("expected a write-output error, got: %v", err)
 	}
 }
 

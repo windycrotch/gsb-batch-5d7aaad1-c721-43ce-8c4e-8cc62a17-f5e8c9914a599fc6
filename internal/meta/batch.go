@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/claytono/go-unifi-mcp/internal/resolve"
@@ -25,7 +24,18 @@ func callHandlerWithRecovery(ctx context.Context, req mcp.CallToolRequest, handl
 }
 
 // BatchHandler returns a handler that executes multiple tools in parallel.
+// Name resolution is shared with ExecuteHandler via the catalog; each call is
+// resolved and executed independently, so an invalid name for one call only
+// fails that call's result entry while the others run normally. Results are
+// returned in the same order as the submitted calls.
 func BatchHandler(client unifi.Client, registry map[string]generated.HandlerFunc, resolver *resolve.Resolver) server.ToolHandlerFunc {
+	return BatchHandlerWithCatalog(client, NewCatalog(nil, registry), resolver)
+}
+
+// BatchHandlerWithCatalog returns a batch handler resolving tool names through
+// catalog. RegisterMetaTools wires the same catalog instance into all three
+// meta-tools.
+func BatchHandlerWithCatalog(client unifi.Client, catalog *Catalog, resolver *resolve.Resolver) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := req.GetArguments()
 		calls, ok := args["calls"].([]any)
@@ -36,6 +46,15 @@ func BatchHandler(client unifi.Client, registry map[string]generated.HandlerFunc
 		results := make([]map[string]any, len(calls))
 		var wg sync.WaitGroup
 		var mu sync.Mutex
+
+		// setResult stores item result idx safely. Each goroutine owns its
+		// own result map and a distinct slice slot; the mutex keeps the
+		// shared slice writes race-free under -race.
+		setResult := func(idx int, result map[string]any) {
+			mu.Lock()
+			results[idx] = result
+			mu.Unlock()
+		}
 
 		for i, call := range calls {
 			wg.Add(1)
@@ -49,18 +68,14 @@ func BatchHandler(client unifi.Client, registry map[string]generated.HandlerFunc
 				callMap, ok := c.(map[string]any)
 				if !ok {
 					result["error"] = "invalid call format: expected object with 'tool' and 'arguments'"
-					mu.Lock()
-					results[idx] = result
-					mu.Unlock()
+					setResult(idx, result)
 					return
 				}
 
 				toolName, ok := callMap["tool"].(string)
 				if !ok || toolName == "" {
 					result["error"] = "tool name is required"
-					mu.Lock()
-					results[idx] = result
-					mu.Unlock()
+					setResult(idx, result)
 					return
 				}
 				result["tool"] = toolName
@@ -70,12 +85,12 @@ func BatchHandler(client unifi.Client, registry map[string]generated.HandlerFunc
 					toolArgs = make(map[string]any)
 				}
 
-				handlerFactory, ok := registry[toolName]
+				// Shared name resolution with execute. A missing name only
+				// affects this item; sibling calls continue.
+				handlerFactory, ok := catalog.Resolve(toolName)
 				if !ok {
 					result["error"] = "unknown tool: " + toolName
-					mu.Lock()
-					results[idx] = result
-					mu.Unlock()
+					setResult(idx, result)
 					return
 				}
 
@@ -84,16 +99,11 @@ func BatchHandler(client unifi.Client, registry map[string]generated.HandlerFunc
 				innerReq.Params.Name = toolName
 				innerReq.Params.Arguments = toolArgs
 
-				handler := handlerFactory(client)
-				if !strings.HasPrefix(toolName, "delete_") {
-					handler = resolve.WrapHandler(handler, resolver)
-				}
+				handler := buildToolHandler(client, resolver, toolName, handlerFactory)
 				toolResult, err := callHandlerWithRecovery(ctx, innerReq, handler)
 				if err != nil {
 					result["error"] = err.Error()
-					mu.Lock()
-					results[idx] = result
-					mu.Unlock()
+					setResult(idx, result)
 					return
 				}
 
@@ -111,9 +121,7 @@ func BatchHandler(client unifi.Client, registry map[string]generated.HandlerFunc
 					result["isError"] = toolResult.IsError
 				}
 
-				mu.Lock()
-				results[idx] = result
-				mu.Unlock()
+				setResult(idx, result)
 			}(i, call)
 		}
 
