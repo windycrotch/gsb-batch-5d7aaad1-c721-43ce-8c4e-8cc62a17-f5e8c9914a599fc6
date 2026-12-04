@@ -197,6 +197,31 @@ func TestIsTransactionEnd(t *testing.T) {
 	}
 }
 
+func TestIsSessionResetAll(t *testing.T) {
+	tests := []struct {
+		query    string
+		expected bool
+	}{
+		{"RESET ALL", true},
+		{"reset all", true},
+		{"  RESET ALL  ", true},
+		{"/* comment */ RESET ALL", true},
+		{"DISCARD ALL", true},
+		{"discard all", true},
+		{"RESET timezone", false},
+		{"SET search_path TO myschema", false},
+		{"SELECT 1", false},
+		{"DISCARD PLANS", false},
+		{"DISCARD TEMP", false},
+	}
+
+	for _, tt := range tests {
+		if got := IsSessionResetAll(tt.query); got != tt.expected {
+			t.Errorf("IsSessionResetAll(%q) = %v, want %v", tt.query, got, tt.expected)
+		}
+	}
+}
+
 func TestIsSessionModification(t *testing.T) {
 	tests := []struct {
 		query    string

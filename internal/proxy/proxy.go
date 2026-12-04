@@ -239,13 +239,39 @@ func (s *Session) Run() {
 	}
 }
 
+// pinnedToPrimary reports whether the session state forces all subsequent
+// queries to the primary: the session is inside a transaction or has
+// session-level variables set. Session state is the sole basis for routing.
+func (s *Session) pinnedToPrimary() bool {
+	return s.inTransaction || s.hasSessionVariables
+}
+
+// updateSessionState applies the session-state transitions caused by the
+// statements in query. It must be called after the routing decision for that
+// query has been made, so the statement itself is routed according to the
+// state that was in effect when it was issued.
+func (s *Session) updateSessionState(query string) {
+	if router.IsTransactionStart(query) {
+		s.inTransaction = true
+	}
+	if router.IsTransactionEnd(query) {
+		s.inTransaction = false
+	}
+	if router.IsSessionResetAll(query) {
+		// RESET ALL / DISCARD ALL clear every session variable.
+		s.hasSessionVariables = false
+	} else if router.IsSessionModification(query) {
+		s.hasSessionVariables = true
+	}
+}
+
 func (s *Session) handleSimpleQuery(fullMsg, msgBody []byte) error {
 	metrics.IncTotalQueries()
 	query := string(msgBody[:len(msgBody)-1])
 	log := logging.FromContext(s.ctx)
 	log.Debug("query", "sql", query)
 
-	dest := s.proxy.router.Route(query, s.inTransaction || s.hasSessionVariables)
+	dest := s.proxy.router.Route(query, s.pinnedToPrimary())
 	if dest == router.Primary {
 		metrics.IncPrimaryQueries()
 	} else {
@@ -278,15 +304,12 @@ func (s *Session) handleSimpleQuery(fullMsg, msgBody []byte) error {
 	}
 	metrics.ObserveQueryDuration(dest.String(), time.Since(start))
 
-	if router.IsTransactionStart(query) {
-		s.inTransaction = true
-	} else if router.IsTransactionEnd(query) {
-		s.inTransaction = false
-		s.releaseROIfSafe()
-	}
-
-	if router.IsSessionModification(query) {
-		s.hasSessionVariables = true
+	// Apply session-state transitions caused by this query, then release
+	// connections if the session no longer needs to be pinned.
+	s.updateSessionState(query)
+	if s.pinnedToPrimary() {
+		// While pinned, every query goes to the primary — a checked-out
+		// replica connection would sit unused, so return it now.
 		s.releaseROIfSafe()
 	}
 
@@ -302,17 +325,22 @@ func (s *Session) handleParse(fullMsg, msgBody []byte) error {
 	log := logging.FromContext(s.ctx)
 	log.Debug("parse", "sql", query)
 
-	s.extendedDest = s.proxy.router.Route(query, s.inTransaction || s.hasSessionVariables)
+	// The routing target is fixed at Parse time from the session state and
+	// must not change until the matching Sync completes.
+	s.extendedDest = s.proxy.router.Route(query, s.pinnedToPrimary())
 	if s.extendedDest == router.Primary {
 		metrics.IncPrimaryQueries()
 	} else {
 		metrics.IncReplicaQueries()
 	}
 
-	if router.IsSessionModification(query) {
-		s.hasSessionVariables = true
-		s.releaseROIfSafe()
+	// Apply session-state transitions (BEGIN/COMMIT/SET/RESET also arrive via
+	// the extended protocol). If the session is now pinned, this whole
+	// extended-protocol cycle must go to the primary.
+	s.updateSessionState(query)
+	if s.pinnedToPrimary() {
 		s.extendedDest = router.Primary
+		s.releaseROIfSafe()
 	}
 
 	conn, err := s.getBackendConn(s.extendedDest)
@@ -458,15 +486,17 @@ func (s *Session) handleBackendDisconnect(dest router.Destination, originalErr e
 	}
 
 	// Not in transaction — we can drop the broken connection and let
-	// the next query acquire a fresh one
+	// the next query acquire a fresh one. Discard keeps the pool's active
+	// connection count balanced (Get incremented it; a bare Close would leak
+	// the count).
 	if dest == router.Primary {
 		if s.backendRWConn != nil {
-			s.backendRWConn.Close()
+			s.proxy.poolManager.DiscardRW(s.backendRWConn)
 			s.backendRWConn = nil
 		}
 	} else {
 		if s.backendROConn != nil {
-			s.backendROConn.Close()
+			s.proxy.poolManager.DiscardRO(s.backendROConn, s.backendROPool)
 			s.backendROConn = nil
 			s.backendROPool = nil
 		}

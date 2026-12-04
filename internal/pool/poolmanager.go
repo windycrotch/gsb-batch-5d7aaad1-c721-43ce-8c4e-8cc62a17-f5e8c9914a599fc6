@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -108,12 +109,34 @@ func (pm *PoolManager) PutRO(conn net.Conn, pool *Pool) {
 	pool.Put(conn)
 }
 
+// DiscardRW closes a broken primary connection without returning it to the pool.
+func (pm *PoolManager) DiscardRW(conn net.Conn) {
+	pm.RWPool.Discard(conn)
+}
+
+// DiscardRO closes a broken replica connection without returning it to the pool.
+func (pm *PoolManager) DiscardRO(conn net.Conn, pool *Pool) {
+	pool.Discard(conn)
+}
+
 func (pm *PoolManager) Close() {
 	close(pm.done)
 	pm.RWPool.Close()
-	for _, p := range pm.ROPool {
+	pm.mu.Lock()
+	roPools := pm.ROPool
+	pm.mu.Unlock()
+	for _, p := range roPools {
 		p.Close()
 	}
+}
+
+// roPoolsSnapshot returns a copy of the current replica pool list.
+func (pm *PoolManager) roPoolsSnapshot() []*Pool {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	out := make([]*Pool, len(pm.ROPool))
+	copy(out, pm.ROPool)
+	return out
 }
 
 func (pm *PoolManager) healthCheckLoop() {
@@ -127,7 +150,7 @@ func (pm *PoolManager) healthCheckLoop() {
 		case <-ticker.C:
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			pm.RWPool.CheckHealth(ctx)
-			for _, p := range pm.ROPool {
+			for _, p := range pm.roPoolsSnapshot() {
 				if !p.CheckHealth(ctx) {
 					continue
 				}
@@ -181,7 +204,26 @@ func (pm *PoolManager) checkReplicaLag(p *Pool) {
 	}
 }
 
-func (pm *PoolManager) ReloadReplicas(addrs []string, replicaSize int, idleTimeout, cleanupInterval time.Duration, tlsCfg *tls.Config) {
+// ReloadReplicas swaps the replica pool set for the given addresses. Pools for
+// addresses that already exist are kept; pools for removed addresses are closed
+// (connections still checked out from them are closed safely when returned).
+// New sessions immediately see the new set; sessions holding connections from
+// removed pools may finish their current request.
+//
+// If the new address list is invalid, an error is returned and the existing
+// replica set is left untouched so service continues with the old pools.
+func (pm *PoolManager) ReloadReplicas(addrs []string, replicaSize int, idleTimeout, cleanupInterval time.Duration, tlsCfg *tls.Config) error {
+	seen := make(map[string]struct{}, len(addrs))
+	for _, addr := range addrs {
+		if strings.TrimSpace(addr) == "" {
+			return fmt.Errorf("invalid replica address %q: keeping existing replica set", addr)
+		}
+		if _, dup := seen[addr]; dup {
+			return fmt.Errorf("duplicate replica address %q: keeping existing replica set", addr)
+		}
+		seen[addr] = struct{}{}
+	}
+
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
 
@@ -207,7 +249,8 @@ func (pm *PoolManager) ReloadReplicas(addrs []string, replicaSize int, idleTimeo
 		}
 	}
 
-	// Close removed pools
+	// Close removed pools. Connections still checked out from these pools are
+	// closed by Pool.Put when sessions return them, so nothing leaks.
 	for _, p := range existing {
 		p.Close()
 	}
@@ -216,6 +259,7 @@ func (pm *PoolManager) ReloadReplicas(addrs []string, replicaSize int, idleTimeo
 	pm.nextRO = 0
 
 	logging.L().Info("replicas reloaded", "count", len(newPools))
+	return nil
 }
 
 // HealthStatus returns a summary of pool health for use in health check endpoints.

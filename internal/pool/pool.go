@@ -139,6 +139,10 @@ func (p *Pool) Get(ctx context.Context) (net.Conn, error) {
 		metrics.PoolGetDuration.WithLabelValues(p.role).Observe(time.Since(start).Seconds())
 	}()
 
+	if p.IsClosed() {
+		return nil, fmt.Errorf("pool %s is closed", p.address)
+	}
+
 	maxRetries := 3
 	var lastErr error
 
@@ -201,12 +205,36 @@ func (p *Pool) Get(ctx context.Context) (net.Conn, error) {
 	return nil, fmt.Errorf("failed to get connection after %d retries: %w", maxRetries, lastErr)
 }
 
+// decActive decrements the active connection count, never letting it go
+// negative. A decrement below zero indicates a double-return bug at the call
+// site; clamping keeps pool metrics and capacity accounting sane.
+func (p *Pool) decActive() {
+	for {
+		cur := p.activeCount.Load()
+		if cur <= 0 {
+			logging.L().Warn("active connection count would go negative, clamping",
+				"address", p.address, "role", p.role)
+			return
+		}
+		if p.activeCount.CompareAndSwap(cur, cur-1) {
+			return
+		}
+	}
+}
+
+// Put returns a connection to the pool. If the pool has been closed (e.g. the
+// replica was removed by a config reload), the connection is closed instead of
+// being added to the dead pool. The closed check and the handoff into the idle
+// channel are performed under the same lock as Close, so a connection can never
+// slip into the pool after Close drained it.
 func (p *Pool) Put(conn net.Conn) {
 	if conn == nil {
 		return
 	}
 
-	p.activeCount.Add(-1)
+	p.decActive()
+
+	pooled := &PooledConn{Conn: conn, lastUsed: time.Now()}
 
 	p.mu.Lock()
 	if p.closed {
@@ -215,15 +243,23 @@ func (p *Pool) Put(conn net.Conn) {
 		p.updateMetrics()
 		return
 	}
-	p.mu.Unlock()
-
-	pooled := &PooledConn{Conn: conn, lastUsed: time.Now()}
-
 	select {
 	case p.connections <- pooled:
 	default:
 		conn.Close()
 	}
+	p.mu.Unlock()
+	p.updateMetrics()
+}
+
+// Discard closes a broken connection without returning it to the pool, while
+// still balancing the active connection count that Get incremented.
+func (p *Pool) Discard(conn net.Conn) {
+	if conn == nil {
+		return
+	}
+	conn.Close()
+	p.decActive()
 	p.updateMetrics()
 }
 
@@ -278,7 +314,7 @@ func (p *Pool) cleanupIdleConnections() {
 			for i := 0; i < n; i++ {
 				select {
 				case pooled := <-p.connections:
-					if time.Since(pooled.lastUsed) > p.idleTimeout {
+					if time.Since(pooled.lastUsed) > p.idleTimeout || p.IsClosed() {
 						pooled.Conn.Close()
 					} else {
 						p.connections <- pooled

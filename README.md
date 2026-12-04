@@ -79,7 +79,7 @@ PgGate provides robust handling for the multi-message Extended Query protocol:
 ### Transaction and State Management
 Semantic correctness is maintained through precise state tracking:
 - **Transaction Blocks**: Detection of `BEGIN` blocks ensures that all subsequent operations within the transaction are atomically routed to the primary node.
-- **Session Variables**: Detection of session-modifying commands (e.g., `SET search_path`) triggers "session pinning," where the client is pinned to the primary node for the lifetime of the session to ensure global state consistency.
+- **Session Variables**: Detection of session-modifying commands (e.g., `SET search_path`) triggers "session pinning," where the client is pinned to the primary node until the transaction ends and the session variables are cleared (`RESET ALL` / `DISCARD ALL`), ensuring global state consistency. Pinning applies uniformly to the simple and extended query protocols: the target of an extended-protocol cycle is fixed at `Parse` time and never changes before the matching `Sync`.
 
 ## Monitoring and Observability
 

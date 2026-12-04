@@ -254,3 +254,128 @@ func TestPool_IdleCleanup(t *testing.T) {
 		t.Error("expected at least one idle connection")
 	}
 }
+
+// connIsClosed reports whether the connection has been closed locally.
+func connIsClosed(conn net.Conn) bool {
+	_ = conn.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+	_, err := conn.Write([]byte{0})
+	_ = conn.SetWriteDeadline(time.Time{})
+	return err != nil
+}
+
+func TestPool_PutAfterCloseClosesConnection(t *testing.T) {
+	ln := startMockBackend(t)
+	defer ln.Close()
+
+	p := NewPool(PoolConfig{
+		Address:         ln.Addr().String(),
+		Role:            "replica",
+		MaxSize:         5,
+		IdleTimeout:     1 * time.Minute,
+		CleanupInterval: 30 * time.Second,
+	})
+
+	ctx := context.Background()
+	conn, err := p.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ActiveCount() != 1 {
+		t.Fatalf("ActiveCount = %d, want 1", p.ActiveCount())
+	}
+
+	// Simulate the pool being removed by a config reload while a session
+	// still holds a checked-out connection.
+	p.Close()
+
+	p.Put(conn)
+
+	if !connIsClosed(conn) {
+		t.Error("connection returned to a closed pool must be closed, not pooled")
+	}
+	if got := p.ActiveCount(); got != 0 {
+		t.Errorf("ActiveCount after Put on closed pool = %d, want 0", got)
+	}
+	if got := p.IdleCount(); got != 0 {
+		t.Errorf("IdleCount after Put on closed pool = %d, want 0 (no leak into dead pool)", got)
+	}
+}
+
+func TestPool_DiscardBalancesActiveCount(t *testing.T) {
+	ln := startMockBackend(t)
+	defer ln.Close()
+
+	p := NewPool(PoolConfig{
+		Address:         ln.Addr().String(),
+		Role:            "primary",
+		MaxSize:         5,
+		IdleTimeout:     1 * time.Minute,
+		CleanupInterval: 30 * time.Second,
+	})
+	defer p.Close()
+
+	ctx := context.Background()
+	conn, err := p.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idleBefore := p.IdleCount()
+
+	p.Discard(conn)
+
+	if !connIsClosed(conn) {
+		t.Error("Discard must close the connection")
+	}
+	if got := p.ActiveCount(); got != 0 {
+		t.Errorf("ActiveCount after Discard = %d, want 0", got)
+	}
+	if got := p.IdleCount(); got != idleBefore {
+		t.Errorf("IdleCount after Discard = %d, want %d (discarded conn must not be pooled)", got, idleBefore)
+	}
+}
+
+func TestPool_DoublePutNeverNegative(t *testing.T) {
+	ln := startMockBackend(t)
+	defer ln.Close()
+
+	p := NewPool(PoolConfig{
+		Address:         ln.Addr().String(),
+		Role:            "primary",
+		MaxSize:         5,
+		IdleTimeout:     1 * time.Minute,
+		CleanupInterval: 30 * time.Second,
+	})
+	defer p.Close()
+
+	ctx := context.Background()
+	conn, err := p.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p.Put(conn)
+	// Buggy callers must not drive the active count negative.
+	p.Put(conn)
+
+	if got := p.ActiveCount(); got < 0 {
+		t.Errorf("ActiveCount = %d, must never be negative", got)
+	}
+}
+
+func TestPool_GetAfterCloseFails(t *testing.T) {
+	ln := startMockBackend(t)
+	defer ln.Close()
+
+	p := NewPool(PoolConfig{
+		Address:         ln.Addr().String(),
+		Role:            "primary",
+		MaxSize:         5,
+		IdleTimeout:     1 * time.Minute,
+		CleanupInterval: 30 * time.Second,
+	})
+	p.Close()
+
+	if _, err := p.Get(context.Background()); err == nil {
+		t.Error("Get on a closed pool should return an error")
+	}
+}

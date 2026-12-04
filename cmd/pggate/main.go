@@ -140,7 +140,10 @@ func main() {
 			for i, r := range newCfg.Backend.Replicas {
 				newReplicas[i] = r.Address
 			}
-			pm.ReloadReplicas(newReplicas, newCfg.Pool.ReplicaSize, newCfg.Pool.IdleTimeout, newCfg.Pool.CleanupInterval, backendTLS)
+			if err := pm.ReloadReplicas(newReplicas, newCfg.Pool.ReplicaSize, newCfg.Pool.IdleTimeout, newCfg.Pool.CleanupInterval, backendTLS); err != nil {
+				log.Error("replica reload failed, keeping existing replica set", "error", err)
+				continue
+			}
 
 			log.Info("configuration reloaded")
 			continue

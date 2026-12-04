@@ -146,13 +146,162 @@ func TestPoolManager_ReloadReplicas(t *testing.T) {
 	}
 
 	// Reload with 2 replicas
-	pm.ReloadReplicas(
+	if err := pm.ReloadReplicas(
 		[]string{ln2.Addr().String(), ln3.Addr().String()},
 		5, 60*time.Second, 30*time.Second, nil,
-	)
+	); err != nil {
+		t.Fatalf("ReloadReplicas() error: %v", err)
+	}
 
 	if len(pm.ROPool) != 2 {
 		t.Fatalf("expected 2 replicas after reload, got %d", len(pm.ROPool))
+	}
+}
+
+func TestPoolManager_ReloadRemovesPool_ReturnedConnClosed(t *testing.T) {
+	primary := startMockBackend(t)
+	defer primary.Close()
+	replica1 := startMockBackend(t)
+	defer replica1.Close()
+	replica2 := startMockBackend(t)
+	defer replica2.Close()
+
+	pm := NewPoolManager(PoolManagerConfig{
+		PrimaryAddr:     primary.Addr().String(),
+		ReplicaAddrs:    []string{replica1.Addr().String()},
+		PrimarySize:     5,
+		ReplicaSize:     5,
+		IdleTimeout:     60 * time.Second,
+		CleanupInterval: 30 * time.Second,
+	})
+	defer pm.Close()
+
+	ctx := context.Background()
+
+	// Old session checks out a connection from the current replica pool.
+	conn, oldPool, err := pm.GetRO(ctx)
+	if err != nil {
+		t.Fatalf("GetRO() error: %v", err)
+	}
+	if oldPool.Address() != replica1.Addr().String() {
+		t.Fatalf("expected connection from %s, got %s", replica1.Addr().String(), oldPool.Address())
+	}
+
+	// Reload swaps the replica set; the old pool is removed and closed.
+	if err := pm.ReloadReplicas(
+		[]string{replica2.Addr().String()},
+		5, 60*time.Second, 30*time.Second, nil,
+	); err != nil {
+		t.Fatalf("ReloadReplicas() error: %v", err)
+	}
+	if !oldPool.IsClosed() {
+		t.Fatal("removed replica pool should be closed after reload")
+	}
+
+	// The old session finishes its request and returns the connection. It must
+	// be closed, not added to the removed pool, and the count must balance.
+	pm.PutRO(conn, oldPool)
+
+	if !connIsClosed(conn) {
+		t.Error("connection returned to a removed pool must be closed")
+	}
+	if got := oldPool.ActiveCount(); got != 0 {
+		t.Errorf("removed pool ActiveCount = %d, want 0", got)
+	}
+	if got := oldPool.IdleCount(); got != 0 {
+		t.Errorf("removed pool IdleCount = %d, want 0 (connection leaked into dead pool)", got)
+	}
+
+	// New sessions use the new replica set.
+	conn2, newPool, err := pm.GetRO(ctx)
+	if err != nil {
+		t.Fatalf("GetRO() after reload error: %v", err)
+	}
+	if newPool.Address() != replica2.Addr().String() {
+		t.Errorf("expected new sessions to use %s, got %s", replica2.Addr().String(), newPool.Address())
+	}
+	pm.PutRO(conn2, newPool)
+}
+
+func TestPoolManager_ReloadInvalidKeepsOldSet(t *testing.T) {
+	primary := startMockBackend(t)
+	defer primary.Close()
+	replica := startMockBackend(t)
+	defer replica.Close()
+
+	pm := NewPoolManager(PoolManagerConfig{
+		PrimaryAddr:     primary.Addr().String(),
+		ReplicaAddrs:    []string{replica.Addr().String()},
+		PrimarySize:     5,
+		ReplicaSize:     5,
+		IdleTimeout:     60 * time.Second,
+		CleanupInterval: 30 * time.Second,
+	})
+	defer pm.Close()
+
+	oldPool := pm.ROPool[0]
+
+	// Empty address → reload fails, old set preserved.
+	if err := pm.ReloadReplicas([]string{""}, 5, 60*time.Second, 30*time.Second, nil); err == nil {
+		t.Error("ReloadReplicas with empty address should fail")
+	}
+	// Duplicate addresses → reload fails, old set preserved.
+	dup := replica.Addr().String()
+	if err := pm.ReloadReplicas([]string{dup, dup}, 5, 60*time.Second, 30*time.Second, nil); err == nil {
+		t.Error("ReloadReplicas with duplicate addresses should fail")
+	}
+
+	if len(pm.ROPool) != 1 || pm.ROPool[0] != oldPool {
+		t.Error("failed reload must keep the existing replica set")
+	}
+	if oldPool.IsClosed() {
+		t.Error("failed reload must not close the existing pools")
+	}
+
+	// The old set still serves traffic.
+	ctx := context.Background()
+	conn, p, err := pm.GetRO(ctx)
+	if err != nil {
+		t.Fatalf("GetRO() after failed reload error: %v", err)
+	}
+	if p != oldPool {
+		t.Error("GetRO() after failed reload should use the original pool")
+	}
+	pm.PutRO(conn, p)
+}
+
+func TestPoolManager_ReloadKeepsExistingPool(t *testing.T) {
+	primary := startMockBackend(t)
+	defer primary.Close()
+	replica1 := startMockBackend(t)
+	defer replica1.Close()
+	replica2 := startMockBackend(t)
+	defer replica2.Close()
+
+	pm := NewPoolManager(PoolManagerConfig{
+		PrimaryAddr:     primary.Addr().String(),
+		ReplicaAddrs:    []string{replica1.Addr().String()},
+		PrimarySize:     5,
+		ReplicaSize:     5,
+		IdleTimeout:     60 * time.Second,
+		CleanupInterval: 30 * time.Second,
+	})
+	defer pm.Close()
+
+	kept := pm.ROPool[0]
+
+	if err := pm.ReloadReplicas(
+		[]string{replica1.Addr().String(), replica2.Addr().String()},
+		5, 60*time.Second, 30*time.Second, nil,
+	); err != nil {
+		t.Fatalf("ReloadReplicas() error: %v", err)
+	}
+
+	if pm.ROPool[0] != kept {
+		t.Error("pool for an address that survives the reload should be reused")
+	}
+	if kept.IsClosed() {
+		t.Error("surviving pool must not be closed by reload")
 	}
 }
 

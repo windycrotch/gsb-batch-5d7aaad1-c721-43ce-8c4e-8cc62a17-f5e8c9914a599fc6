@@ -135,6 +135,31 @@ func IsSessionModification(query string) bool {
 	return false
 }
 
+// IsSessionResetAll reports whether the query clears all session-level state
+// (RESET ALL or DISCARD ALL). After such a statement, a session that is not
+// inside a transaction may be routed to replicas again.
+func IsSessionResetAll(query string) bool {
+	result, err := pg_query.Parse(query)
+	if err != nil {
+		q := strings.TrimSpace(strings.ToUpper(query))
+		return strings.HasPrefix(q, "RESET ALL") || strings.HasPrefix(q, "DISCARD ALL")
+	}
+
+	for _, stmt := range result.Stmts {
+		switch n := stmt.Stmt.Node.(type) {
+		case *pg_query.Node_VariableSetStmt:
+			if n.VariableSetStmt.Kind == pg_query.VariableSetKind_VAR_RESET_ALL {
+				return true
+			}
+		case *pg_query.Node_DiscardStmt:
+			if n.DiscardStmt.Target == pg_query.DiscardMode_DISCARD_ALL {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func IsTransactionStart(query string) bool {
 	result, err := pg_query.Parse(query)
 	if err != nil {
