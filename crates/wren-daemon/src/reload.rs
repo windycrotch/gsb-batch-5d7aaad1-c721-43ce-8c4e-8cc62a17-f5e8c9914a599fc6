@@ -22,6 +22,33 @@
 //! A restarted engine drops and re-forms its adjacencies (its routes are re-learned
 //! as it reconverges); no other engine, session or the daemon process is disturbed.
 //!
+//! ## Ordered generation handoff
+//!
+//! Every supervised engine is managed as a sequence of *generations*. A reload
+//! applies to one engine at a time and [`Supervisor::apply`] only returns once the
+//! engine's handoff has a definite, observable result:
+//!
+//! * **stop / restart** — the old generation receives its stop signal and its task
+//!   is awaited to completion (its channels and shutdown subscriptions are released
+//!   when its task ends) *before* a new generation is spawned. Two generations of
+//!   the same engine therefore never run concurrently, and a restart can never leave
+//!   an old generation's subscriptions behind. An engine that ignores its stop
+//!   signal is aborted after the stop timeout, so a hung generation cannot block a
+//!   reload forever and still cannot overlap its replacement.
+//! * **start** — a generation is spawned only when none is running; if its
+//!   configuration fails to resolve the spawn closure returns `None`, the slot stays
+//!   stopped and holds no generation resources, and a later SIGHUP retries.
+//!
+//! Because `apply` runs to completion inside the daemon's single reload event,
+//! consecutive SIGHUPs are naturally serialised: no second reload can start while a
+//! generation handoff is in flight.
+//!
+//! On daemon shutdown the global shutdown signal is relayed into every running
+//! generation (including ones spawned on a SIGHUP), and [`Supervisor::join_all`]
+//! awaits them within the graceful-shutdown window, aborting any that do not finish
+//! in time; the slot's `Drop` is a final backstop that aborts anything still present,
+//! so no task handle or subscription can ever outlive the supervisor.
+//!
 //! ## Limits of a restarted engine (deferred)
 //!
 //! An engine the [`Supervisor`] (re)starts on SIGHUP runs with a fresh set of
@@ -33,10 +60,17 @@
 //! documented deferrals, not silent failures — each is logged when it applies.
 
 use std::any::Any;
+use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
+
+/// Upper bound a reload waits for a stopped generation to observe its stop signal and
+/// finish on its own before its task is aborted. Real engines exit promptly (their
+/// `select!` loops are stop-aware); the timeout only protects a reload from a wedged
+/// generation and is injected (shortened) by tests.
+const DEFAULT_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One managed engine's *reload signature*: the parts of its configuration a SIGHUP
 /// compares to decide whether the engine must be (re)started. Restricted to what the
@@ -176,6 +210,35 @@ pub type Respawn =
 /// `main` alongside its [`Respawn`].
 pub type SigOf = Box<dyn Fn(&wren_config::Config) -> Sig + Send>;
 
+/// The definite result of applying one SIGHUP to a single managed engine, returned by
+/// [`Supervisor::apply`] so callers (and tests with an injected engine double) can
+/// observe the actual generation lifecycle rather than infer it from the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineResult {
+    /// Configuration unchanged — the running generation (if any) was left untouched.
+    Unchanged,
+    /// No generation was running and none was required (the protocol stays disabled).
+    RemainedStopped,
+    /// A new generation was spawned where none was running.
+    Started,
+    /// The running generation ended and was replaced by a freshly spawned one.
+    Restarted,
+    /// The running generation ended and no replacement was spawned.
+    Stopped,
+    /// A start/restart was required but the respawn closure could not build the engine
+    /// (unparseable configuration): the slot is stopped and holds no resources.
+    StartFailed,
+}
+
+/// One engine's outcome within an [`Supervisor::apply`] run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// The supervised engine's registered name.
+    pub name: &'static str,
+    /// What actually happened to it.
+    pub result: EngineResult,
+}
+
 /// One supervised engine's live state within the [`Supervisor`].
 struct Slot {
     /// Human name for logs (`"ospf"`, `"vrrp"`, …).
@@ -187,10 +250,11 @@ struct Slot {
     /// Owned cancellation handle; replacing/stopping the generation must not
     /// leave its daemon-wide shutdown subscription behind.
     relay: Option<JoinHandle<()>>,
-    /// Task handle of a generation *this supervisor* spawned (a reload restart). The
-    /// startup generation's handle lives in `main`'s `proto_handles` instead, so it is
-    /// awaited within the graceful-shutdown window; a reload-spawned generation is
-    /// detached and stopped via its `stop` signal on shutdown.
+    /// Task handle of the running generation. Startup-spawned generations hand their
+    /// handle to the supervisor via [`Supervisor::attach_handle`]; reload-spawned ones
+    /// are stored here directly. Owned here so a stop/restart can await the old
+    /// generation's exit before spawning its successor, and shutdown can await every
+    /// generation — however it was started — inside the grace window.
     join: Option<JoinHandle<()>>,
     /// Parked sender ends keeping the running generation's fresh channels open.
     parked: Vec<Parked>,
@@ -201,8 +265,12 @@ struct Slot {
 }
 
 impl Drop for Slot {
+    /// Best-effort last-resort cleanup. The normal paths ([`stop_generation`] on a
+    /// reload, [`Supervisor::join_all`] on shutdown) already await every generation;
+    /// this only guarantees an early-return or forgotten slot never leaves a task
+    /// handle or shutdown subscription behind.
     fn drop(&mut self) {
-        stop_slot(self);
+        detach_generation(self);
     }
 }
 
@@ -216,6 +284,8 @@ pub struct Supervisor {
     /// that a small relay flips when this fires, so an engine still emits its protocol
     /// goodbye on Ctrl-C exactly as a startup-spawned one does.
     global: watch::Sender<bool>,
+    /// How long a stop/restart waits for the old generation to exit before aborting it.
+    stop_timeout: Duration,
 }
 
 impl Supervisor {
@@ -224,6 +294,18 @@ impl Supervisor {
         Supervisor {
             slots: Vec::new(),
             global,
+            stop_timeout: DEFAULT_STOP_TIMEOUT,
+        }
+    }
+
+    /// Same as [`new`](Supervisor::new) but with an explicit per-generation stop
+    /// timeout — used by tests that need handoffs to resolve quickly.
+    #[cfg(test)]
+    pub fn with_stop_timeout(global: watch::Sender<bool>, stop_timeout: Duration) -> Self {
+        Supervisor {
+            slots: Vec::new(),
+            global,
+            stop_timeout,
         }
     }
 
@@ -258,13 +340,14 @@ impl Supervisor {
     /// Record that a startup-spawned engine is running under `sig`, returning the stop
     /// receiver `main` must hand that engine in place of a direct `shutdown` subscribe.
     /// The returned receiver flips when either the daemon shuts down (relayed here) or a
-    /// SIGHUP stops/restarts this engine. The startup generation's `JoinHandle` stays in
-    /// `main`'s `proto_handles` for the graceful-shutdown window.
+    /// SIGHUP stops/restarts this engine. The startup task's `JoinHandle` must be given
+    /// to the supervisor with [`attach_handle`](Supervisor::attach_handle) so its exit
+    /// can be awaited as part of an ordered handoff and of graceful shutdown.
     pub fn mark_started(&mut self, name: &'static str, sig: Sig) -> watch::Receiver<bool> {
         let (stop_tx, stop_rx) = watch::channel(false);
         let relay = spawn_shutdown_relay(&self.global, stop_tx.clone());
         if let Some(slot) = self.slot_mut(name) {
-            stop_slot(slot);
+            detach_generation(slot);
             slot.running = Some(sig);
             slot.stop = Some(stop_tx);
             slot.relay = Some(relay);
@@ -284,62 +367,180 @@ impl Supervisor {
         stop_rx
     }
 
-    /// Apply a freshly-read configuration to every managed engine: start newly-enabled
-    /// ones, stop newly-disabled ones, and restart ones whose interface set changed.
-    /// Non-blocking — it only signals and spawns; a restarted engine reconverges on its
-    /// own. Unaffected engines are left completely untouched.
-    pub fn apply(&mut self, cfg: &wren_config::Config) {
+    /// Hand over the `JoinHandle` of the startup-spawned generation that previously
+    /// called [`mark_started`](Supervisor::mark_started). From here on the supervisor
+    /// owns the task: it is awaited (or aborted after the stop timeout) on a reload
+    /// handoff and awaited again within the graceful-shutdown window, so a
+    /// startup-spawned engine has exactly the same lifecycle guarantees as one spawned
+    /// by a SIGHUP.
+    pub fn attach_handle(&mut self, name: &str, join: JoinHandle<()>) {
+        let slot = self
+            .slot_mut(name)
+            .unwrap_or_else(|| panic!("attach_handle for unregistered engine {name:?}"));
+        slot.join = Some(join);
+    }
+
+    /// Apply a freshly-read configuration to every managed engine, one engine at a
+    /// time. A stopped or restarted engine's old generation is fully torn down — stop
+    /// signal sent and its task awaited, so its channels and shutdown subscriptions are
+    /// released — before any replacement is spawned; generations of one engine can
+    /// therefore never overlap, even across consecutive SIGHUPs (each `apply` completes
+    /// before the reload event can run again). Returns the per-engine outcome so the
+    /// caller can log/report what actually happened; an engine whose configuration could
+    /// not be resolved is reported as [`EngineResult::StartFailed`], never as running.
+    pub async fn apply(&mut self, cfg: &wren_config::Config) -> Vec<Outcome> {
         // `global` is cloned out so each slot can be borrowed mutably in the loop while
         // the relay helper still reads the daemon shutdown signal.
         let global = self.global.clone();
+        let stop_timeout = self.stop_timeout;
+        let mut outcomes = Vec::with_capacity(self.slots.len());
         for slot in &mut self.slots {
             let new_sig = (slot.sig_of)(cfg);
-            match plan_action(slot.running.as_ref(), &new_sig) {
-                Action::None => {}
+            let result = match plan_action(slot.running.as_ref(), &new_sig) {
+                Action::None => {
+                    if slot.running.is_some() {
+                        EngineResult::Unchanged
+                    } else {
+                        EngineResult::RemainedStopped
+                    }
+                }
                 Action::Stop => {
-                    stop_slot(slot);
+                    stop_generation(slot, stop_timeout).await;
                     info!(protocol = slot.name, "stopped (removed from configuration)");
+                    EngineResult::Stopped
                 }
                 Action::Start => {
                     if spawn_generation(&global, slot, cfg) {
                         slot.running = Some(new_sig);
                         info!(protocol = slot.name, "started (task spawn)");
+                        EngineResult::Started
+                    } else {
+                        warn!(
+                            protocol = slot.name,
+                            "start failed; engine remains stopped and holds no resources"
+                        );
+                        EngineResult::StartFailed
                     }
                 }
                 Action::Restart => {
-                    stop_slot(slot);
+                    // Ordered handoff: the old generation must be completely gone (task
+                    // finished or aborted, channels and subscriptions released) before
+                    // the successor is spawned.
+                    stop_generation(slot, stop_timeout).await;
                     if spawn_generation(&global, slot, cfg) {
                         slot.running = Some(new_sig);
                         info!(protocol = slot.name, "reloaded (task restart)");
+                        EngineResult::Restarted
+                    } else {
+                        warn!(
+                            protocol = slot.name,
+                            "old generation stopped but replacement failed to start; \
+                             engine remains stopped and holds no resources"
+                        );
+                        EngineResult::StartFailed
                     }
                 }
-            }
+            };
+            outcomes.push(Outcome {
+                name: slot.name,
+                result,
+            });
         }
+        outcomes
     }
 
-    /// Await every reload-spawned generation's task within the graceful-shutdown
-    /// deadline (the daemon-wide shutdown signal has already been flipped, so each has
-    /// been asked to stop). Startup generations are awaited by `main` via
-    /// `proto_handles`; this covers the ones the supervisor spawned on a later SIGHUP.
+    /// Await every running generation's task within the graceful-shutdown deadline (the
+    /// daemon-wide shutdown signal has already been flipped and relayed into each
+    /// per-engine stop, so every generation — whether spawned at startup or on a later
+    /// SIGHUP — has been asked to stop). Handles that do not finish in time are aborted;
+    /// when this returns, no slot holds a task handle, stop sender, parked channel or
+    /// shutdown relay subscription.
     pub async fn join_all(&mut self, deadline: tokio::time::Instant) {
         for slot in &mut self.slots {
-            if let Some(join) = slot.join.take() {
-                let _ = tokio::time::timeout_at(deadline, join).await;
+            if let Some(stop) = slot.stop.take() {
+                let _ = stop.send(true);
             }
+            if let Some(relay) = slot.relay.take() {
+                relay.abort();
+                let _ = relay.await;
+            }
+            if let Some(join) = slot.join.as_mut() {
+                if tokio::time::timeout_at(deadline, join).await.is_err() {
+                    // The deadline passed and the engine is still running: abort it and
+                    // await the termination rather than detach it, so no task (or the
+                    // channels/subscriptions it owns) outlives the supervisor.
+                    warn!(
+                        protocol = slot.name,
+                        "graceful-shutdown window elapsed; aborting engine task"
+                    );
+                    let mut handle = slot.join.take().expect("handle present above");
+                    handle.abort();
+                    let _ = (&mut handle).await;
+                } else {
+                    slot.join = None;
+                }
+            }
+            slot.parked.clear();
+            slot.running = None;
         }
     }
 }
 
-/// Flip a slot's running generation off: signal its stop, drop (detach) its task handle
-/// and its parked channels. The task ends on its own once it observes the stop.
-fn stop_slot(slot: &mut Slot) {
+/// Signal a slot's running generation and wait for its task to actually finish, so the
+/// generation has released every channel and shutdown subscription before control
+/// returns. A task that does not observe its stop within `timeout` is aborted. Leaves
+/// the slot with no generation of any kind.
+async fn stop_generation(slot: &mut Slot, timeout: Duration) {
+    if let Some(stop) = slot.stop.take() {
+        let _ = stop.send(true);
+    }
+    if let Some(relay) = slot.relay.take() {
+        // The relay's only job was to forward shutdown into this generation's stop;
+        // tear it down deterministically so its global subscription is released here
+        // rather than whenever the runtime happens to drop the finished task.
+        relay.abort();
+        let _ = relay.await;
+    }
+    if let Some(join) = slot.join.as_mut() {
+        match tokio::time::timeout(timeout, &mut *join).await {
+            Ok(Ok(())) => slot.join = None,
+            Ok(Err(e)) => {
+                warn!(protocol = slot.name, error = %e, "engine task panicked");
+                slot.join = None;
+            }
+            Err(_) => {
+                // The engine ignored its stop signal long enough to endanger the
+                // handoff: abort it, then await its actual termination so every
+                // resource it owns (channels, subscriptions, in-task guards) is
+                // released before a successor generation can start. An aborted task
+                // resolves at its next await point, so this completes promptly.
+                warn!(
+                    protocol = slot.name,
+                    "engine did not stop in time; aborting its task"
+                );
+                let mut handle = slot.join.take().expect("handle present above");
+                handle.abort();
+                let _ = (&mut handle).await;
+            }
+        }
+    }
+    slot.parked.clear();
+    slot.running = None;
+}
+
+/// Signal and tear down a generation without waiting: used by [`Slot::drop`] and when
+/// [`Supervisor::mark_started`] replaces a placeholder. Aborts the relay and any
+/// running task so nothing is ever detached.
+fn detach_generation(slot: &mut Slot) {
     if let Some(stop) = slot.stop.take() {
         let _ = stop.send(true);
     }
     if let Some(relay) = slot.relay.take() {
         relay.abort();
     }
-    slot.join = None;
+    if let Some(join) = slot.join.take() {
+        join.abort();
+    }
     slot.parked.clear();
     slot.running = None;
 }
@@ -347,7 +548,9 @@ fn stop_slot(slot: &mut Slot) {
 /// Spawn a fresh generation for a slot: mint a per-engine stop, relay the daemon
 /// shutdown into it, and call the slot's respawn closure. Returns whether a generation
 /// actually started (the closure returns `None` when the protocol is disabled or its
-/// config failed to resolve — already logged).
+/// config failed to resolve — already logged). On failure the freshly-minted stop
+/// sender is dropped without anything subscribing to it, so a failed start leaves no
+/// task, relay or subscription behind.
 fn spawn_generation(
     global: &watch::Sender<bool>,
     slot: &mut Slot,
@@ -362,10 +565,7 @@ fn spawn_generation(
             slot.parked = out.parked;
             true
         }
-        None => {
-            warn!(protocol = slot.name, "not (re)started; keeping it stopped");
-            false
-        }
+        None => false,
     }
 }
 
@@ -402,9 +602,12 @@ fn spawn_shutdown_relay(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     async fn subscriptions(global: &watch::Sender<bool>, expected: usize) {
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        tokio::time::timeout(Duration::from_secs(1), async {
             while global.receiver_count() != expected {
                 tokio::task::yield_now().await;
             }
@@ -413,56 +616,463 @@ mod tests {
         .expect("shutdown relay subscription leaked");
     }
 
+    /// Observability harness for an injected engine double: records how many
+    /// generations were ever spawned, how many are live at once, and every spawned
+    /// task's [`AbortHandle`] so a test can prove a wedged generation is aborted
+    /// rather than detached. Each generation optionally delays its exit after
+    /// observing stop, or ignores the stop entirely.
+    #[derive(Clone)]
+    struct Harness {
+        spawned: Arc<AtomicUsize>,
+        live: Arc<AtomicUsize>,
+        peak_live: Arc<AtomicUsize>,
+        abort_handles: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
+        stop_delay: Duration,
+        ignore_stop: bool,
+    }
+
+    impl Harness {
+        fn new(stop_delay: Duration, ignore_stop: bool) -> Self {
+            Harness {
+                spawned: Arc::new(AtomicUsize::new(0)),
+                live: Arc::new(AtomicUsize::new(0)),
+                peak_live: Arc::new(AtomicUsize::new(0)),
+                abort_handles: Arc::new(Mutex::new(Vec::new())),
+                stop_delay,
+                ignore_stop,
+            }
+        }
+
+        fn spawned(&self) -> usize {
+            self.spawned.load(Ordering::SeqCst)
+        }
+
+        fn live(&self) -> usize {
+            self.live.load(Ordering::SeqCst)
+        }
+
+        fn peak_live(&self) -> usize {
+            self.peak_live.load(Ordering::SeqCst)
+        }
+
+        /// Every spawned generation's abort handle, in spawn order.
+        fn abort_handles(&self) -> Vec<tokio::task::AbortHandle> {
+            self.abort_handles.lock().unwrap().drain(..).collect()
+        }
+
+        fn respawn(self) -> Respawn {
+            Box::new(move |_cfg, mut stop| {
+                self.spawned.fetch_add(1, Ordering::SeqCst);
+                let live = self.live.fetch_add(1, Ordering::SeqCst) + 1;
+                self.peak_live.fetch_max(live, Ordering::SeqCst);
+                let live_counter = self.live.clone();
+                let delay = self.stop_delay;
+                let ignore = self.ignore_stop;
+                let join = tokio::spawn(async move {
+                    let _guard = LiveGuard(live_counter.clone());
+                    loop {
+                        if *stop.borrow_and_update() {
+                            if ignore {
+                                // Never exit on stop: only an abort ends this task.
+                                std::future::pending::<()>().await;
+                            }
+                            tokio::time::sleep(delay).await;
+                            break;
+                        }
+                        if stop.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                });
+                // Keep an observer's copy of the abort handle (AbortHandle is clonable
+                // and refers to the same task) so the test can prove a wedged
+                // generation is aborted while the supervisor owns the JoinHandle.
+                self.abort_handles.lock().unwrap().push(join.abort_handle());
+                Some(SpawnOut {
+                    join,
+                    parked: vec![],
+                })
+            })
+        }
+    }
+
+    /// Decrements the shared live-generation count when a generation task ends for
+    /// any reason (normal return or abort).
+    struct LiveGuard(Arc<AtomicUsize>);
+
+    impl Drop for LiveGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    fn enabled_cfg(rid: &str) -> wren_config::Config {
+        wren_config::Config {
+            router_id: Some(rid.to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn disabled_cfg() -> wren_config::Config {
+        wren_config::Config::default()
+    }
+
+    fn register_harness(supervisor: &mut Supervisor, h: Harness) {
+        supervisor.register(
+            "test-engine",
+            Box::new(|cfg| Sig::new(cfg.router_id.is_some(), cfg.router_id.iter().cloned())),
+            h.respawn(),
+        );
+    }
+
     #[tokio::test]
     async fn repeated_generations_release_their_shutdown_relays() {
+        let (global, _) = watch::channel(false);
+        let mut supervisor = Supervisor::new(global.clone());
+        register_harness(
+            &mut supervisor,
+            Harness::new(Duration::from_millis(5), false),
+        );
+        for cycle in 0..100 {
+            let mut cfg = enabled_cfg(&format!("192.0.2.{}", cycle + 1));
+            supervisor.apply(&cfg).await;
+            subscriptions(&global, 1).await;
+            cfg.router_id = Some(format!("198.51.100.{}", cycle + 1));
+            supervisor.apply(&cfg).await;
+            subscriptions(&global, 1).await;
+            supervisor.apply(&disabled_cfg()).await;
+            subscriptions(&global, 0).await;
+        }
+        supervisor.apply(&enabled_cfg("192.0.2.1")).await;
+        let mut engine = supervisor.slots[0].stop.as_ref().unwrap().subscribe();
+        global.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), engine.wait_for(|stop| *stop))
+            .await
+            .unwrap()
+            .unwrap();
+        supervisor
+            .join_all(tokio::time::Instant::now() + Duration::from_secs(1))
+            .await;
+        subscriptions(&global, 0).await;
+    }
+
+    #[tokio::test]
+    async fn restart_waits_for_old_generation_before_spawning_replacement() {
+        let (global, _) = watch::channel(false);
+        // A generation takes 80 ms to wind down after its stop signal.
+        let h = Harness::new(Duration::from_millis(80), false);
+        let mut supervisor = Supervisor::new(global.clone());
+        register_harness(&mut supervisor, h.clone());
+
+        supervisor.apply(&enabled_cfg("192.0.2.1")).await;
+        assert_eq!(h.spawned(), 1);
+        assert_eq!(h.live(), 1);
+
+        let start = tokio::time::Instant::now();
+        let outcomes = supervisor.apply(&enabled_cfg("192.0.2.2")).await;
+        let elapsed = start.elapsed();
+
+        // The handoff blocked until the old generation actually exited.
+        assert!(elapsed >= Duration::from_millis(70));
+        assert_eq!(h.spawned(), 2);
+        assert_eq!(h.live(), 1);
+        assert_eq!(h.peak_live(), 1, "two generations must never overlap");
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].result, EngineResult::Restarted);
+        subscriptions(&global, 1).await;
+    }
+
+    #[tokio::test]
+    async fn rapid_reloads_never_overlap_generations_or_leak_subscriptions() {
+        let (global, _) = watch::channel(false);
+        let h = Harness::new(Duration::from_millis(10), false);
+        let mut supervisor = Supervisor::new(global.clone());
+        register_harness(&mut supervisor, h.clone());
+
+        // Fifty back-to-back SIGHUPs, each a different interface set (hence a
+        // restart), applied serially as the daemon's reload event does.
+        for n in 0..50 {
+            let outcomes = supervisor
+                .apply(&enabled_cfg(&format!("192.0.2.{}", n)))
+                .await;
+            assert_eq!(h.peak_live(), 1);
+            assert_eq!(h.live(), 1);
+            if n == 0 {
+                assert_eq!(outcomes[0].result, EngineResult::Started);
+            } else {
+                assert_eq!(outcomes[0].result, EngineResult::Restarted);
+            }
+            subscriptions(&global, 1).await;
+        }
+        assert_eq!(h.spawned(), 50);
+
+        supervisor.apply(&disabled_cfg()).await;
+        assert_eq!(h.live(), 0);
+        subscriptions(&global, 0).await;
+    }
+
+    #[tokio::test]
+    async fn wedged_generation_is_aborted_and_never_overlaps_its_replacement() {
+        let (global, _) = watch::channel(false);
+        let h = Harness::new(Duration::from_millis(10), true);
+        let mut supervisor =
+            Supervisor::with_stop_timeout(global.clone(), Duration::from_millis(50));
+        register_harness(&mut supervisor, h.clone());
+
+        supervisor.apply(&enabled_cfg("192.0.2.1")).await;
+        let mut old_aborts = h.abort_handles();
+        assert_eq!(old_aborts.len(), 1);
+
+        let outcomes = supervisor.apply(&enabled_cfg("192.0.2.2")).await;
+        assert_eq!(outcomes[0].result, EngineResult::Restarted);
+        assert_eq!(h.peak_live(), 1);
+
+        // The old, stop-ignoring task must have been aborted rather than detached.
+        // Give the runtime a moment to deliver the abort, then the handle is finished.
+        let old = old_aborts.remove(0);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !old.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("aborted task handle must finish");
+        assert!(old.is_finished());
+        assert_eq!(h.live(), 1);
+        subscriptions(&global, 1).await;
+    }
+
+    #[tokio::test]
+    async fn successor_is_spawned_only_after_predecessor_fully_exited() {
+        // The strongest ordering check available from an injected double: a
+        // generation marks an exit counter (via a Drop guard) when its task ends for
+        // any reason, and the respawn closure records that counter at the instant the
+        // successor is built. Every successor must therefore see one more completed
+        // predecessor than the generation before it — proving no replacement is built
+        // before the old task has actually run its teardown.
+        let (global, _) = watch::channel(false);
+        let mut supervisor = Supervisor::with_stop_timeout(global.clone(), Duration::from_secs(2));
+        let exited = Arc::new(AtomicUsize::new(0));
+        let exited_for_spawn = exited.clone();
+        let exited_for_tasks = exited.clone();
+        let exited_at_spawn = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let spawn_log = exited_at_spawn.clone();
+        supervisor.register(
+            "test-engine",
+            Box::new(|cfg| Sig::new(cfg.router_id.is_some(), cfg.router_id.iter().cloned())),
+            Box::new(move |_cfg, stop| {
+                spawn_log
+                    .lock()
+                    .unwrap()
+                    .push(exited_for_spawn.load(Ordering::SeqCst));
+                let task_counter = exited_for_tasks.clone();
+                let join = tokio::spawn(async move {
+                    let _guard = ExitGuard(task_counter);
+                    let mut stop = stop;
+                    while !*stop.borrow_and_update() {
+                        if stop.changed().await.is_err() {
+                            return;
+                        }
+                    }
+                    // Wind-down after observing stop, like a real engine flushing its
+                    // goodbye, before the Drop guard runs.
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                });
+                Some(SpawnOut {
+                    join,
+                    parked: vec![],
+                })
+            }),
+        );
+
+        supervisor.apply(&enabled_cfg("192.0.2.1")).await;
+        supervisor.apply(&enabled_cfg("192.0.2.2")).await;
+        supervisor.apply(&enabled_cfg("192.0.2.3")).await;
+
+        let at_spawn = exited_at_spawn.lock().unwrap().clone();
+        assert_eq!(at_spawn, vec![0, 1, 2]);
+
+        // Stopping leaves the final generation exited as well, and nothing live.
+        supervisor.apply(&disabled_cfg()).await;
+        assert_eq!(exited.load(Ordering::SeqCst), 3);
+        subscriptions(&global, 0).await;
+    }
+
+    /// Increments a shared counter when the generation task ends (normal or aborted).
+    struct ExitGuard(Arc<AtomicUsize>);
+
+    impl Drop for ExitGuard {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn shutdown_aborts_a_task_that_ignores_the_grace_window() {
+        let (global, _) = watch::channel(false);
+        let h = Harness::new(Duration::from_millis(10), true);
+        let mut supervisor =
+            Supervisor::with_stop_timeout(global.clone(), Duration::from_millis(50));
+        register_harness(&mut supervisor, h.clone());
+        supervisor.apply(&enabled_cfg("192.0.2.1")).await;
+        assert_eq!(h.live(), 1);
+
+        // Shutdown flips the global signal; the stop-ignoring task would never end on
+        // its own. join_all must abort it inside (or just after) the deadline.
+        global.send(true).unwrap();
+        let already_past = tokio::time::Instant::now() + Duration::from_millis(60);
+        let finished =
+            tokio::time::timeout(Duration::from_secs(2), supervisor.join_all(already_past)).await;
+        assert!(finished.is_ok(), "join_all must return after aborting");
+        assert_eq!(h.live(), 0);
+        for slot in &supervisor.slots {
+            assert!(slot.join.is_none());
+            assert!(slot.stop.is_none());
+            assert!(slot.relay.is_none());
+            assert!(slot.parked.is_empty());
+            assert!(slot.running.is_none());
+        }
+        subscriptions(&global, 0).await;
+    }
+
+    #[tokio::test]
+    async fn failed_spawn_keeps_engine_stopped_and_a_later_reload_retries() {
         let (global, _) = watch::channel(false);
         let mut supervisor = Supervisor::new(global.clone());
         supervisor.register(
             "test-engine",
             Box::new(|cfg| Sig::new(cfg.router_id.is_some(), cfg.router_id.iter().cloned())),
-            Box::new(|_, mut stop| {
-                Some(SpawnOut {
-                    join: tokio::spawn(async move {
-                        while !*stop.borrow_and_update() {
-                            if stop.changed().await.is_err() {
-                                break;
-                            }
-                        }
-                    }),
-                    parked: vec![],
-                })
+            Box::new(|_, _| None),
+        );
+
+        // Required to run, but the configuration cannot be resolved: no generation.
+        let outcomes = supervisor.apply(&enabled_cfg("192.0.2.1")).await;
+        assert_eq!(outcomes[0].result, EngineResult::StartFailed);
+        assert!(supervisor.slots[0].running.is_none());
+        assert!(supervisor.slots[0].join.is_none());
+        assert!(supervisor.slots[0].stop.is_none());
+        assert!(supervisor.slots[0].relay.is_none());
+        subscriptions(&global, 0).await;
+
+        // Another SIGHUP while still unparseable is reported the same way and
+        // still leaves nothing behind.
+        let outcomes = supervisor.apply(&enabled_cfg("192.0.2.2")).await;
+        assert_eq!(outcomes[0].result, EngineResult::StartFailed);
+        subscriptions(&global, 0).await;
+
+        // Replace the broken builder with a working one and retry on SIGHUP.
+        register_harness(
+            &mut supervisor,
+            Harness::new(Duration::from_millis(5), false),
+        );
+        let outcomes = supervisor.apply(&enabled_cfg("192.0.2.3")).await;
+        assert_eq!(outcomes[0].result, EngineResult::Started);
+        assert!(supervisor.slots[0].running.is_some());
+        subscriptions(&global, 1).await;
+    }
+
+    #[tokio::test]
+    async fn outcomes_track_unchanged_remained_stopped_and_stopped() {
+        let (global, _) = watch::channel(false);
+        let mut supervisor = Supervisor::new(global.clone());
+        register_harness(
+            &mut supervisor,
+            Harness::new(Duration::from_millis(5), false),
+        );
+
+        // Disabled and stays disabled.
+        let outcomes = supervisor.apply(&disabled_cfg()).await;
+        assert_eq!(outcomes[0].result, EngineResult::RemainedStopped);
+
+        // Enabled: starts.
+        let outcomes = supervisor.apply(&enabled_cfg("192.0.2.1")).await;
+        assert_eq!(outcomes[0].result, EngineResult::Started);
+
+        // Same signature: untouched.
+        let outcomes = supervisor.apply(&enabled_cfg("192.0.2.1")).await;
+        assert_eq!(outcomes[0].result, EngineResult::Unchanged);
+
+        // Disabled again: stopped, and the slot really is empty afterwards.
+        let outcomes = supervisor.apply(&disabled_cfg()).await;
+        assert_eq!(outcomes[0].result, EngineResult::Stopped);
+        assert!(supervisor.slots[0].running.is_none());
+        assert!(supervisor.slots[0].join.is_none());
+        assert!(supervisor.slots[0].stop.is_none());
+        assert!(supervisor.slots[0].relay.is_none());
+        subscriptions(&global, 0).await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_awaits_reload_spawned_generation_and_releases_everything() {
+        let (global, _) = watch::channel(false);
+        let h = Harness::new(Duration::from_millis(20), false);
+        let mut supervisor = Supervisor::new(global.clone());
+        register_harness(&mut supervisor, h.clone());
+
+        // Start on one SIGHUP, restart on a second: the running generation is a
+        // reload-spawned one that shutdown must still await.
+        supervisor.apply(&enabled_cfg("192.0.2.1")).await;
+        supervisor.apply(&enabled_cfg("192.0.2.2")).await;
+        assert_eq!(h.live(), 1);
+
+        global.send(true).unwrap();
+        supervisor
+            .join_all(tokio::time::Instant::now() + Duration::from_secs(1))
+            .await;
+
+        assert_eq!(h.live(), 0);
+        for slot in &supervisor.slots {
+            assert!(slot.join.is_none());
+            assert!(slot.stop.is_none());
+            assert!(slot.relay.is_none());
+            assert!(slot.parked.is_empty());
+            assert!(slot.running.is_none());
+        }
+        subscriptions(&global, 0).await;
+    }
+
+    #[tokio::test]
+    async fn startup_spawned_generation_is_awaited_on_reload_and_shutdown() {
+        let (global, _) = watch::channel(false);
+        let h = Harness::new(Duration::from_millis(20), false);
+        let mut supervisor = Supervisor::new(global.clone());
+        register_harness(&mut supervisor, h.clone());
+
+        // Simulate main's startup path: mark_started + attach_handle.
+        let stop = supervisor.mark_started("test-engine", Sig::new(true, ["eth0"]));
+        let live_counter = h.live.clone();
+        let peak = h.peak_live.clone();
+        h.spawned.fetch_add(1, Ordering::SeqCst);
+        live_counter.fetch_add(1, Ordering::SeqCst);
+        peak.fetch_max(1, Ordering::SeqCst);
+        supervisor.attach_handle(
+            "test-engine",
+            tokio::spawn(async move {
+                let _guard = LiveGuard(live_counter);
+                let mut stop = stop;
+                while !*stop.borrow_and_update() {
+                    if stop.changed().await.is_err() {
+                        break;
+                    }
+                }
             }),
         );
-        for cycle in 0..100 {
-            let mut cfg = wren_config::Config {
-                router_id: Some(format!("192.0.2.{}", cycle + 1)),
-                ..Default::default()
-            };
-            supervisor.apply(&cfg);
-            subscriptions(&global, 1).await;
-            cfg.router_id = Some(format!("198.51.100.{}", cycle + 1));
-            supervisor.apply(&cfg);
-            subscriptions(&global, 1).await;
-            cfg.router_id = None;
-            supervisor.apply(&cfg);
-            subscriptions(&global, 0).await;
-        }
-        supervisor.apply(&wren_config::Config {
-            router_id: Some("192.0.2.1".into()),
-            ..Default::default()
-        });
-        let mut engine = supervisor.slots[0].stop.as_ref().unwrap().subscribe();
+        assert_eq!(global.receiver_count(), 1);
+
+        // A SIGHUP with a changed signature must stop the *startup* generation first
+        // (awaiting its handle) before spawning its successor via the respawn closure.
+        let outcomes = supervisor.apply(&enabled_cfg("192.0.2.9")).await;
+        assert_eq!(outcomes[0].result, EngineResult::Restarted);
+        assert_eq!(h.peak_live(), 1);
+        assert_eq!(h.live(), 1);
+        subscriptions(&global, 1).await;
+
+        // Shutdown then awaits the reload-spawned successor.
         global.send(true).unwrap();
-        tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            engine.wait_for(|stop| *stop),
-        )
-        .await
-        .unwrap()
-        .unwrap();
         supervisor
-            .join_all(tokio::time::Instant::now() + std::time::Duration::from_secs(1))
+            .join_all(tokio::time::Instant::now() + Duration::from_secs(1))
             .await;
+        assert_eq!(h.live(), 0);
         subscriptions(&global, 0).await;
     }
 
@@ -479,7 +1089,14 @@ mod tests {
             Box::new(|_| Sig::new(true, ["eth1"])),
             Box::new(|_, _| None),
         );
-        supervisor.apply(&wren_config::Config::default());
+        // The signature says the engine should run, but the respawn closure cannot
+        // build it: report the failed start honestly and keep the slot empty.
+        let outcomes = supervisor.apply(&wren_config::Config::default()).await;
+        assert_eq!(outcomes[0].result, EngineResult::StartFailed);
+        assert!(supervisor.slots[0].running.is_none());
+        assert!(supervisor.slots[0].join.is_none());
+        assert!(supervisor.slots[0].stop.is_none());
+        assert!(supervisor.slots[0].relay.is_none());
         subscriptions(&global, 0).await;
     }
 
@@ -498,13 +1115,10 @@ mod tests {
         let (global, _) = watch::channel(true);
         let mut supervisor = Supervisor::new(global.clone());
         let mut engine = supervisor.mark_started("test-engine", Sig::new(true, ["eth0"]));
-        tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            engine.wait_for(|stop| *stop),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), engine.wait_for(|stop| *stop))
+            .await
+            .unwrap()
+            .unwrap();
         subscriptions(&global, 0).await;
     }
 

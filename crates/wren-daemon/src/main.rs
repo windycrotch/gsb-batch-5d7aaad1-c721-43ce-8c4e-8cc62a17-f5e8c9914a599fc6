@@ -656,7 +656,7 @@ async fn main() -> Result<()> {
                 let qrx = vrrp_queries_rx.take().expect("vrrp queries rx taken once");
                 let shutdown = supervisor.mark_started("vrrp", vrrp_sig(&cfg));
                 let ha = cfg.ha.clone();
-                proto_handles.push(tokio::spawn(async move {
+                let handle = tokio::spawn(async move {
                     let result = if let Some(ha) = ha {
                         vrrp::run_ha(instances, ha, qrx, shutdown).await
                     } else {
@@ -665,7 +665,10 @@ async fn main() -> Result<()> {
                     if let Err(e) = result {
                         error!(error = format_args!("{e:#}"), "VRRP engine stopped");
                     }
-                }));
+                });
+                // Owned by the supervisor so a SIGHUP handoff can await this startup
+                // generation's exit and graceful shutdown covers it like any other.
+                supervisor.attach_handle("vrrp", handle);
             }
             Err(e) => error!(error = %e, "VRRP not started"),
         }
@@ -715,7 +718,7 @@ async fn main() -> Result<()> {
         let bnotify = rip_bfd_tx.clone();
         let bdrx = rip_bfd_rx.take().expect("rip bfd rx taken once");
         let sd = supervisor.mark_started("rip", rip_sig(&cfg));
-        proto_handles.push(tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             if let Err(e) = rip::run(
                 interfaces,
                 rip_table,
@@ -733,7 +736,8 @@ async fn main() -> Result<()> {
             {
                 error!(error = %e, "RIP engine stopped");
             }
-        }));
+        });
+        supervisor.attach_handle("rip", handle);
     }
 
     // Spawn the RIPng (IPv6) engine if it is configured.
@@ -771,13 +775,14 @@ async fn main() -> Result<()> {
             .take()
             .expect("ripng queries rx taken once");
         let sd = supervisor.mark_started("ripng", ripng_sig(&cfg));
-        proto_handles.push(tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             if let Err(e) =
                 ripng::run(interfaces, tx, redist_rx, redistribute_metric, qrx, sd).await
             {
                 error!(error = %e, "RIPng engine stopped");
             }
-        }));
+        });
+        supervisor.attach_handle("ripng", handle);
     }
 
     // Spawn the OSPFv2 engine if it is configured.
@@ -816,13 +821,14 @@ async fn main() -> Result<()> {
                 let bnotify = ospf_bfd_tx.clone();
                 let bdrx = ospf_bfd_rx.take().expect("ospf bfd rx taken once");
                 let sd = supervisor.mark_started("ospf", ospf_sig(&cfg));
-                proto_handles.push(tokio::spawn(async move {
+                let handle = tokio::spawn(async move {
                     if let Err(e) =
                         ospf::run(run_cfg, tx, redist_rx, qrx, breg, bnotify, bdrx, sd).await
                     {
                         error!(error = %e, "OSPF engine stopped");
                     }
-                }));
+                });
+                supervisor.attach_handle("ospf", handle);
             }
             Err(e) => error!(error = %e, "OSPF not started"),
         }
@@ -860,13 +866,14 @@ async fn main() -> Result<()> {
                 let bnotify = ospf3_bfd_tx.clone();
                 let bdrx = ospf3_bfd_rx.take().expect("ospf3 bfd rx taken once");
                 let sd = supervisor.mark_started("ospf3", ospf3_sig(&cfg));
-                proto_handles.push(tokio::spawn(async move {
+                let handle = tokio::spawn(async move {
                     if let Err(e) =
                         ospf3::run(run_cfg, tx, redist_rx, qrx, breg, bnotify, bdrx, sd).await
                     {
                         error!(error = %e, "OSPFv3 engine stopped");
                     }
-                }));
+                });
+                supervisor.attach_handle("ospf3", handle);
             }
             Err(e) => error!(error = %e, "OSPFv3 not started"),
         }
@@ -1069,13 +1076,14 @@ async fn main() -> Result<()> {
                 let bnotify = babel_bfd_tx.clone();
                 let bdrx = babel_bfd_rx.take().expect("babel bfd rx taken once");
                 let sd = supervisor.mark_started("babel", babel_sig(&cfg));
-                proto_handles.push(tokio::spawn(async move {
+                let handle = tokio::spawn(async move {
                     if let Err(e) =
                         babel::run(run_cfg, tx, redist_rx, qrx, breg, bnotify, bdrx, sd).await
                     {
                         error!(error = %e, "Babel engine stopped");
                     }
-                }));
+                });
+                supervisor.attach_handle("babel", handle);
             }
             Err(e) => error!(error = %e, "Babel not started"),
         }
@@ -1182,13 +1190,14 @@ async fn main() -> Result<()> {
                 let bnotify = isis_bfd_tx.clone();
                 let bdrx = isis_bfd_rx.take().expect("isis bfd rx taken once");
                 let sd = supervisor.mark_started("isis", isis_sig(&cfg));
-                proto_handles.push(tokio::spawn(async move {
+                let handle = tokio::spawn(async move {
                     if let Err(e) =
                         isis::run(run_cfg, tx, redist_rx, qrx, breg, bnotify, bdrx, sd).await
                     {
                         error!(error = %e, "IS-IS engine stopped");
                     }
-                }));
+                });
+                supervisor.attach_handle("isis", handle);
             }
             Err(e) => error!(error = %e, "IS-IS not started"),
         }
@@ -1569,7 +1578,7 @@ async fn main() -> Result<()> {
                     && deferred_reload.as_ref().is_some_and(|(generation, _)| *generation == progress.generation) {
                     let (_, reloaded) = deferred_reload.take().expect("checked pending generation");
                     apply_protocol_reload(reloaded, &bgp_reload_tx, bgp_reconfig_enabled,
-                        &mut known_bgp_peers, &mut supervisor);
+                        &mut known_bgp_peers, &mut supervisor).await;
                 }
             }
             r = async {
@@ -2271,7 +2280,11 @@ fn begin_reload(
 
 /// Existing protocol reload consumers run only after routing reconciliation.
 /// Their adjacency convergence is deliberately outside the routing receipt.
-fn apply_protocol_reload(
+///
+/// Async because the engine supervisor's generation handoff is ordered: a stopped or
+/// restarted engine's old task is awaited before its successor spawns, so the call
+/// only returns once every affected engine has a definite result.
+async fn apply_protocol_reload(
     reloaded: ReloadedConfig,
     bgp_reload_tx: &mpsc::Sender<bgp::BgpReconfig>,
     bgp_reconfig_enabled: bool,
@@ -2310,8 +2323,23 @@ fn apply_protocol_reload(
         }
     }
     // Dynamic protocol engines (OSPF/OSPFv3, RIP/RIPng, Babel, IS-IS, VRRP): start,
-    // stop, or restart just the ones whose enable flag or interface set changed.
-    supervisor.apply(&reloaded.cfg);
+    // stop, or restart just the ones whose enable flag or interface set changed. The
+    // supervisor completes each engine's ordered generation handoff (old generation
+    // fully exited before a successor spawns) before returning; log the definite
+    // outcome per engine so a failed start is never recorded as running.
+    for outcome in supervisor.apply(&reloaded.cfg).await {
+        use reload::EngineResult::*;
+        match outcome.result {
+            Unchanged | RemainedStopped => {}
+            Started => info!(protocol = outcome.name, "reload outcome: started"),
+            Restarted => info!(protocol = outcome.name, "reload outcome: restarted"),
+            Stopped => info!(protocol = outcome.name, "reload outcome: stopped"),
+            StartFailed => warn!(
+                protocol = outcome.name,
+                "reload outcome: kept stopped (configuration could not be resolved)"
+            ),
+        }
+    }
 }
 
 /// Resolve each VRF's `import` / `export` route-maps to compiled filters, keyed by the
