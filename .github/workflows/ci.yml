@@ -1,0 +1,260 @@
+name: CI
+
+# Two speeds:
+#
+#   every push and pull request — clippy, the workspace tests, shell hygiene,
+#   and a curated handful of the rootless convergence smokes. Minutes, not tens
+#   of minutes, so it can gate a merge.
+#
+#   nightly — `scripts/run-all-tests.sh`, which is the workspace tests plus
+#   every one of the ~90 smokes. That run takes 25-40 minutes because half the
+#   protocols in it converge on their own timers (OSPF, IS-IS, Babel, BFD), and
+#   waiting that long for every push is how a suite stops being run at all.
+#   Nightly is the compromise: a regression in a protocol the curated subset
+#   does not touch is caught within a day, by name, without anybody remembering
+#   to run anything.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+# Cancel superseded runs on the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege by default; no job here writes anything back to the repo.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  test:
+    name: fmt + clippy + test (stable)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatting (workspace)
+        run: cargo fmt --all --check
+
+      - name: Clippy (all targets, warnings are errors)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # The unit/integration tests are pure and need no privileges. The
+      # convergence smoke scripts under scripts/ need CAP_NET_RAW + network
+      # namespaces and run in the `smokes` job below.
+      - name: Test (workspace)
+        run: cargo test --workspace --locked
+
+  # Formatting and source hygiene are enforced independently.
+  hygiene:
+    name: source hygiene + shellcheck
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Whitespace
+        run: |
+          set -uo pipefail
+          fail=0
+          mapfile -t files < <(git ls-files '*.rs')
+          if bad=$(grep -lP '\t' -- "${files[@]}"); then
+            echo "::error::tab indentation (this project indents with spaces):"
+            awk '{print "  " $0}' <<< "$bad"
+            fail=1
+          fi
+          if bad=$(grep -nP '[ \t]+$' -- "${files[@]}"); then
+            echo "::error::trailing whitespace:"
+            awk '{print "  " $0}' <<< "$bad"
+            fail=1
+          fi
+          for f in "${files[@]}"; do
+            if [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ]; then
+              echo "::error file=$f::no newline at end of file"
+              fail=1
+            fi
+          done
+          echo "checked ${#files[@]} files"
+          exit $fail
+
+      # The smokes are the live proof this project leans on, and they are shell.
+      # `--severity=error` only: the scripts are clean at that level today, and
+      # the 100-odd style suggestions below it are opinions, not defects.
+      - name: Shellcheck the smoke scripts
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error
+
+  # The rootless `unshare -Urn` convergence smokes — the "live-verified" proof
+  # that the protocol runners actually form adjacencies and install routes. They
+  # need only unprivileged user + network namespaces (CAP_NET_RAW/ADMIN are held
+  # by the netns-root inside `unshare -Urn`), which GitHub-hosted runners allow.
+  # A curated, representative subset — one per major protocol path — so the job
+  # stays a few minutes; the nightly job below runs all of them.
+  smokes:
+    name: rootless netns smokes
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The smoke scripts invoke ./target/debug/wren (and build it themselves if
+      # missing); build it once up front so each script just runs.
+      - name: Build the daemon (debug)
+        run: cargo build -p wren-daemon --locked
+
+      # GitHub's ubuntu-24.04 runners ship AppArmor's
+      # `kernel.apparmor_restrict_unprivileged_userns=1`, which blocks the rootless
+      # `unshare -Urn` the smokes rely on. Relax it (passwordless sudo is available
+      # on the runner) and then insist it worked — a "green" run that skipped every
+      # smoke is worse than a red one.
+      - name: Allow unprivileged user namespaces
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          if ! unshare -Urn true; then
+            echo "::error::unprivileged user namespaces are unavailable on this runner — the smokes cannot run."
+            exit 1
+          fi
+          echo "unprivileged user + network namespaces work."
+
+      # A user namespace may *use* a network device type; it may not make the
+      # kernel load the module for one. Autoloading is refused to unprivileged
+      # namespaces, so on a runner where nothing has loaded `vrf` yet, the
+      # `ip link add … type vrf` every VRF smoke starts with answers "Unknown
+      # device type" — six smokes failing on a module rather than on routing.
+      # Load them here, where there is sudo, and prove it from inside a
+      # namespace rather than from `lsmod`, which says nothing about what an
+      # unprivileged namespace is actually allowed to make.
+      - name: Load the netdev modules the smokes create
+        run: |
+          sudo modprobe -a veth dummy || true
+          # `vrf` is not in the runner's kernel at all: Ubuntu's cloud kernels
+          # keep it in linux-modules-extra, which the image does not install, so
+          # `modprobe vrf` answers "Module vrf not found". Fetch that package
+          # before deciding anything.
+          if ! sudo modprobe vrf 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe vrf
+          fi
+          # Proved from inside a namespace, not from lsmod: lsmod says what the
+          # host has, not what an unprivileged namespace is allowed to make —
+          # and autoloading is refused there, which is why the module has to be
+          # loaded out here first.
+          if ! unshare -Urn ip link add blue type vrf table 100; then
+            echo "::error::a vrf device cannot be made inside a user namespace, so every VRF smoke would fail on the device rather than on the routing."
+            exit 1
+          fi
+          echo "veth, dummy and vrf can be made inside a user namespace."
+
+      - name: Run rootless convergence smokes
+        run: |
+          set -uo pipefail
+          # A representative subset — one per major protocol path — kept small so
+          # CI stays fast. The rest run nightly.
+          smokes=(
+            netlink-kernel-smoke.sh        # IPv4/v6 next hops + ECMP replacement
+            bgp-redistribute-smoke.sh      # BGP
+            ospf-redistribute-smoke.sh     # OSPFv2
+            ospf3-show-smoke.sh            # OSPFv3
+            rip-redistribute-smoke.sh      # RIPv2
+            ripng-redistribute-smoke.sh    # RIPng
+            config-hotreload-smoke.sh      # full-config SIGHUP hot-reload
+            pim-sm-smoke.sh                # PIM-SM sparse-mode multicast
+          )
+          failed=()
+          for s in "${smokes[@]}"; do
+            echo "::group::$s"
+            if bash "scripts/$s"; then
+              echo "PASS: $s"
+            else
+              echo "FAIL: $s"
+              failed+=("$s")
+            fi
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} )); then
+            echo "Failed smokes: ${failed[*]}"
+            exit 1
+          fi
+          echo "All ${#smokes[@]} smokes passed."
+
+  # Everything: the workspace tests and all ~90 smokes, through the same runner
+  # a maintainer uses by hand. It prints a pass/fail table and exits non-zero if
+  # anything failed, so the job needs no logic of its own.
+  full-suite:
+    name: whole suite (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # Its own estimate is 25-40 minutes; the ceiling is generous because a
+    # protocol that fails to converge fails by timing out, and a job killed at
+    # the default six hours reports nothing at all.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Allow unprivileged user namespaces
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          if ! unshare -Urn true; then
+            echo "::error::unprivileged user namespaces are unavailable on this runner — the smokes cannot run."
+            exit 1
+          fi
+
+      # A user namespace may *use* a network device type; it may not make the
+      # kernel load the module for one. Autoloading is refused to unprivileged
+      # namespaces, so on a runner where nothing has loaded `vrf` yet, the
+      # `ip link add … type vrf` every VRF smoke starts with answers "Unknown
+      # device type" — six smokes failing on a module rather than on routing.
+      # Load them here, where there is sudo, and prove it from inside a
+      # namespace rather than from `lsmod`, which says nothing about what an
+      # unprivileged namespace is actually allowed to make.
+      - name: Load the netdev modules the smokes create
+        run: |
+          sudo modprobe -a veth dummy || true
+          # `vrf` is not in the runner's kernel at all: Ubuntu's cloud kernels
+          # keep it in linux-modules-extra, which the image does not install, so
+          # `modprobe vrf` answers "Module vrf not found". Fetch that package
+          # before deciding anything.
+          if ! sudo modprobe vrf 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe vrf
+          fi
+          # Proved from inside a namespace, not from lsmod: lsmod says what the
+          # host has, not what an unprivileged namespace is allowed to make —
+          # and autoloading is refused there, which is why the module has to be
+          # loaded out here first.
+          if ! unshare -Urn ip link add blue type vrf table 100; then
+            echo "::error::a vrf device cannot be made inside a user namespace, so every VRF smoke would fail on the device rather than on the routing."
+            exit 1
+          fi
+          echo "veth, dummy and vrf can be made inside a user namespace."
+
+      - name: scripts/run-all-tests.sh
+        run: bash scripts/run-all-tests.sh
