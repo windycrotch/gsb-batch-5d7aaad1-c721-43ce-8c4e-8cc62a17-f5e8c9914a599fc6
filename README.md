@@ -82,6 +82,68 @@ Example configuration:
 proxy: direct  # or nginx, traefik, envoy, haproxy, kong
 ```
 
+### Rate limiting, white-list hot reload and graceful shutdown
+
+The HTTP layer keeps one token bucket per source IP (`http.rate.tps` /
+`http.rate.size`). Buckets are reclaimed when idle, so memory no longer grows
+with the number of IPs that have ever connected:
+
+* `runtime.rate-bucket-idle-ttl` (default `5m`) — a bucket with no request
+  activity is eligible for removal.
+* `runtime.rate-bucket-sweep-interval` (default `30s`) — how often the
+  reclamation sweep runs.
+* While a request is being processed its bucket is leased and pinned; the
+  sweep never removes a bucket in concurrent use. When the IP returns after
+  reclamation, a fresh bucket starts counting from zero.
+
+The IP white list (`http.rate.white-list`, exact addresses and CIDR
+networks) is reloadable at runtime without restarting the service:
+
+* The configuration file passed with `-c/--config` is polled every
+  `runtime.whitelist-reload-interval` (default `10s`). On Unix, `SIGHUP`
+  triggers an immediate reload as well.
+* A successful reload builds the new list and atomically swaps the active
+  snapshot; new requests are judged against the new list immediately, while
+  requests already in flight keep using the snapshot they loaded.
+* If the file cannot be read, parsed or validated (including an invalid IP
+  entry), the previous white list stays in service and the failure is logged.
+
+On `SIGINT`/`SIGTERM` the service shuts down gracefully:
+
+1. Background white-list polling and bucket-sweep workers are canceled and
+   joined first, so no reload or reclamation runs during shutdown.
+2. The listener is closed, stopping new connections.
+3. In-flight requests are drained for `runtime.shutdown-drain-timeout`
+   (default `15s`); requests finishing inside the window return normally.
+4. Connections still active when the window expires are force-closed.
+
+Durations accept Go duration strings (`250ms`, `30s`, `5m`) or a plain
+number of seconds. See [config/service_config.yml](config/service_config.yml)
+for the documented production sample and
+[config/verify_service_config.yml](config/verify_service_config.yml) for a
+fast-cycle sample tuned for local verification.
+
+### Local verification
+
+Run the unit/integration suite (the HTTP package covers bucket
+re-counting after reclamation, white-list failure retention, concurrent
+reload/request interleaving and shutdown draining):
+
+```sh
+go test ./...
+go test -race ./...
+```
+
+For an end-to-end check against a running binary, the verification script
+builds the service, generates a throwaway key pair with OpenSSL, starts it
+with the fast-cycle sample and drives the reclamation and hot-reload
+scenarios with `curl`:
+
+```sh
+scripts/verify_local.sh          # defaults to port 18081
+scripts/verify_local.sh 19090    # optional port override
+```
+
 ## Examples
 Examples are available under the [examples](examples) folder.
 

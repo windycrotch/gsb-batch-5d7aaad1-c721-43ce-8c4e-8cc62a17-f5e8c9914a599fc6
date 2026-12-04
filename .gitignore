@@ -4,3 +4,5 @@
 /secrets/cert.pem
 /secrets/privkey.pem
 /cmd/auth/auth
+/.verify/
+/.tools/

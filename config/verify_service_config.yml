@@ -1,0 +1,45 @@
+---
+# Fast-cycle configuration for local verification of:
+#   * idle bucket reclamation and re-counting,
+#   * runtime white-list hot reload (success and parse-failure retention),
+#   * concurrent reload/request interleaving,
+#   * graceful shutdown draining.
+#
+# Run from the repository root:
+#   scripts/verify_local.sh
+# or manually:
+#   go run ./cmd/auth -c config/verify_service_config.yml
+#
+# The white-list starts empty so loopback clients are rate limited. The
+# verification script rewrites this file (a copy under .verify/) to exercise
+# reloads.
+signing-method: RS256
+proxy: direct
+repository: local
+
+http:
+  host: 127.0.0.1
+  port: 18081
+  rate:
+    # Small burst/token rate makes bucket re-counting observable quickly.
+    tps: 1
+    size: 1
+    white-list: [ ]
+
+secret:
+  private-path: secrets/privkey.pem
+  public-path: secrets/cert.pem
+
+logger:
+  level: INFO
+  format: PLAIN
+
+runtime:
+  config-path: config/verify_service_config.yml
+  # Poll aggressively so edits are observed within ~1s.
+  whitelist-reload-interval: 500ms
+  # Buckets become reclaimable after 2s of idleness and sweeps run every 1s.
+  rate-bucket-idle-ttl: 2s
+  rate-bucket-sweep-interval: 1s
+  # Drain window used by signal-driven shutdown.
+  shutdown-drain-timeout: 5s

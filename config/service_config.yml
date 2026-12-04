@@ -16,6 +16,13 @@ http:
   rate:
     tps: 1024
     size: 1024
+    # IPs/CIDRs exempt from per-IP rate limiting. Changes to this list are
+    # picked up at runtime without restarting the service (see runtime below).
+    # Examples:
+    #   white-list:
+    #     - 127.0.0.1
+    #     - 10.0.0.0/8
+    #     - 2001:db8::/32
     white-list: [ ]
 
 # Secret configuration
@@ -27,3 +34,24 @@ secret:
 logger:
   level: INFO
   format: PLAIN
+
+# Runtime lifecycle and hot-reload tuning.
+# Durations accept Go duration strings ("250ms", "30s", "5m") or a plain
+# number of seconds. Every value must be greater than zero; the whole
+# section is optional and falls back to the defaults shown below.
+runtime:
+  # Configuration file polled for white-list changes. The --config/-c flag
+  # path takes precedence when the service is started from the CLI.
+  config-path: config/service_config.yml
+  # How often the configuration file is checked and the white list reloaded.
+  # A failed parse/reload keeps the previous white list and logs the error.
+  whitelist-reload-interval: 10s
+  # Idle time after which a per-IP rate-limit bucket is reclaimed.
+  rate-bucket-idle-ttl: 5m
+  # How often idle buckets are scanned for reclamation.
+  rate-bucket-sweep-interval: 30s
+  # Finite drain window for in-flight requests on SIGINT/SIGTERM. Requests
+  # finishing inside the window are returned normally; connections still
+  # active after the window are closed. Background reload/sweep workers are
+  # stopped before the drain begins.
+  shutdown-drain-timeout: 15s

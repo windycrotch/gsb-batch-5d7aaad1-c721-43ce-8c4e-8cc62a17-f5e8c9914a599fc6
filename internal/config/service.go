@@ -30,12 +30,13 @@ var validSigningMethods = []string{signingMethodRS256, signingMethodRS384, signi
 
 // Service contains the entire service configuration.
 type Service struct {
-	SigningMethod      string  `yaml:"signing-method,omitempty" json:"signing-method,omitempty"`
-	ProxyProvider      string  `yaml:"proxy,omitempty" json:"proxy,omitempty"`
-	RepositoryProvider string  `yaml:"repository,omitempty" json:"repository,omitempty"`
-	HTTP               *HTTP   `yaml:"http,omitempty" json:"http,omitempty"`
-	Secret             *Secret `yaml:"secret,omitempty" json:"secret,omitempty"`
-	Logger             *Logger `yaml:"logger,omitempty" json:"logger,omitempty"`
+	SigningMethod      string   `yaml:"signing-method,omitempty" json:"signing-method,omitempty"`
+	ProxyProvider      string   `yaml:"proxy,omitempty" json:"proxy,omitempty"`
+	RepositoryProvider string   `yaml:"repository,omitempty" json:"repository,omitempty"`
+	HTTP               *HTTP    `yaml:"http,omitempty" json:"http,omitempty"`
+	Secret             *Secret  `yaml:"secret,omitempty" json:"secret,omitempty"`
+	Logger             *Logger  `yaml:"logger,omitempty" json:"logger,omitempty"`
+	Runtime            *Runtime `yaml:"runtime,omitempty" json:"runtime,omitempty"`
 }
 
 // NewServiceDefault returns a new Service config with default values.
@@ -47,6 +48,7 @@ func NewServiceDefault() *Service {
 		HTTP:               NewHTTPDefault(),
 		Secret:             NewSecretDefault(),
 		Logger:             NewLoggerDefault(),
+		Runtime:            NewRuntimeDefault(),
 	}
 }
 
@@ -108,6 +110,9 @@ func (c *Service) Validate() error {
 		return err
 	}
 	if err := c.Logger.validate(); err != nil {
+		return err
+	}
+	if err := c.Runtime.validate(); err != nil {
 		return err
 	}
 	return nil

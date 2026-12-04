@@ -43,10 +43,14 @@ func run() int {
 		}
 		slog.SetDefault(slog.New(slogHandler))
 		// start http server
-		server, err := http.NewServer(version, keys, config)
+		server, err := http.NewServer(version, keys, config,
+			http.WithConfigPath(configFilePath))
 		if err != nil {
 			return err
 		}
+		// Trigger an immediate white-list reload on SIGHUP (Unix); the
+		// configuration file is also polled periodically on every platform.
+		watchReloadSignal(server)
 		slog.Info("Starting service", "config", config)
 		return server.Start()
 	}
