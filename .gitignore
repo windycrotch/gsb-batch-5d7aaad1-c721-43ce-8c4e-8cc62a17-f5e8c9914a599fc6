@@ -1,0 +1,60 @@
+# Local configuration. Never commit.
+.env
+.env.*
+!.env.example
+
+# Local secrets
+secrets/
+monitoring/secrets/
+
+# Go binaries and test artifacts
+*.exe
+*.test
+coverage.out
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Benchmark harness output
+# JSON per-run files are exploratory; only the summary report
+# and the harness itself are version-controlled.
+bench/results/*.json
+bench/results/summary.md
+
+# PyPI credentials â€” never commit
+.pypi-token
+.pypirc
+.netrc
+
+# Node.js dependencies
+node_modules/
+sdk-node/node_modules/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+sdk-python/**/__pycache__/
+
+# Go test binaries
+sdk-go/*.test
+sdk-node/dist/
+
+
+# Session scratch files (do not commit)
+issue-bodies/
+*-review.md
+comment-*.md
+msg-*.md
+issue-81-*.md
+pr-*.md
+relay-issues.ps1
+deliveries-index-*.txt
+.env
+
+# CLI build output and local test artifacts
+/bin/
+payload.json
+compat.json
+receiver.py

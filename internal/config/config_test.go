@@ -1,0 +1,442 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func setValidEnvironment(t *testing.T) {
+	t.Helper()
+
+	values := map[string]string{
+		"APP_ENV":                      "development",
+		"PORT":                         "8080",
+		"MONGODB_URI":                  "mongodb://localhost:27017",
+		"MONGODB_DATABASE":             "relay",
+		"RELAY_API_KEY":                "0123456789abcdef0123456789abcdef",
+		"RELAY_LEGACY_TENANT_ID":       "test-tenant",
+		"RELAY_WEBHOOK_URL":            "",
+		"RELAY_WORKER_POLL_SECONDS":    "2",
+		"RELAY_WORKER_CONCURRENCY":     "4",
+		"RELAY_MAX_DELIVERY_ATTEMPTS":  "8",
+		"RELAY_WEBHOOK_SIGNING_SECRET": "",
+	}
+
+	for key, value := range values {
+		t.Setenv(key, value)
+	}
+}
+
+func TestLoadValidConfiguration(t *testing.T) {
+	setValidEnvironment(t)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned unexpected error: %v", err)
+	}
+
+	if cfg.Environment != "development" {
+		t.Errorf("Environment = %q, want development", cfg.Environment)
+	}
+	if cfg.Port != "8080" {
+		t.Errorf("Port = %q, want 8080", cfg.Port)
+	}
+	if cfg.MongoDatabase != "relay" {
+		t.Errorf("MongoDatabase = %q, want relay", cfg.MongoDatabase)
+	}
+	if cfg.WorkerPollSeconds != 2 {
+		t.Errorf("WorkerPollSeconds = %d, want 2", cfg.WorkerPollSeconds)
+	}
+	if cfg.WorkerConcurrency != 4 {
+		t.Errorf("WorkerConcurrency = %d, want 4", cfg.WorkerConcurrency)
+	}
+	if cfg.MaxDeliveryAttempts != 8 {
+		t.Errorf("MaxDeliveryAttempts = %d, want 8", cfg.MaxDeliveryAttempts)
+	}
+}
+
+func TestLoadDefaultsEmptyDatabaseName(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("MONGODB_DATABASE", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned unexpected error: %v", err)
+	}
+	if cfg.MongoDatabase != "relay" {
+		t.Errorf("MongoDatabase = %q, want relay", cfg.MongoDatabase)
+	}
+}
+
+func TestLoadDefaultsWorkerConcurrency(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("RELAY_WORKER_CONCURRENCY", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned unexpected error: %v", err)
+	}
+	if cfg.WorkerConcurrency != 4 {
+		t.Errorf(
+			"WorkerConcurrency = %d, want default 4",
+			cfg.WorkerConcurrency,
+		)
+	}
+}
+
+func TestLoadDefaultsWorkerPollSeconds(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("RELAY_WORKER_POLL_SECONDS", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned unexpected error: %v", err)
+	}
+	if cfg.WorkerPollSeconds != 2 {
+		t.Errorf(
+			"WorkerPollSeconds = %d, want default 2",
+			cfg.WorkerPollSeconds,
+		)
+	}
+}
+
+func TestLoadAcceptsExplicitWorkerPollSeconds(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("RELAY_WORKER_POLL_SECONDS", "5")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned unexpected error: %v", err)
+	}
+	if cfg.WorkerPollSeconds != 5 {
+		t.Errorf("WorkerPollSeconds = %d, want 5", cfg.WorkerPollSeconds)
+	}
+}
+
+func TestLoadWorkerConcurrencyBoundaries(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  int
+	}{
+		{name: "minimum accepted", value: "1", want: 1},
+		{name: "maximum accepted", value: "32", want: 32},
+		{name: "typical value", value: "8", want: 8},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setValidEnvironment(t)
+			t.Setenv("RELAY_WORKER_CONCURRENCY", tt.value)
+
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load() returned unexpected error: %v", err)
+			}
+			if cfg.WorkerConcurrency != tt.want {
+				t.Errorf(
+					"WorkerConcurrency = %d, want %d",
+					cfg.WorkerConcurrency,
+					tt.want,
+				)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidConfiguration(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func()
+	}{
+		{
+			name: "missing MongoDB URI",
+			change: func() {
+				t.Setenv("MONGODB_URI", "")
+			},
+		},
+		{
+			name: "invalid port text",
+			change: func() {
+				t.Setenv("PORT", "not-a-port")
+			},
+		},
+		{
+			name: "port below minimum",
+			change: func() {
+				t.Setenv("PORT", "0")
+			},
+		},
+		{
+			name: "port above maximum",
+			change: func() {
+				t.Setenv("PORT", "65536")
+			},
+		},
+		{
+			name: "API key too short",
+			change: func() {
+				t.Setenv("RELAY_API_KEY", "short")
+				t.Setenv("RELAY_LEGACY_TENANT_ID", "test-tenant")
+			},
+		},
+		{
+			name: "invalid environment",
+			change: func() {
+				t.Setenv("APP_ENV", "staging")
+			},
+		},
+		{
+			name: "malformed webhook URL",
+			change: func() {
+				t.Setenv("RELAY_WEBHOOK_URL", "not-a-url")
+			},
+		},
+		{
+			name: "unsupported webhook scheme",
+			change: func() {
+				t.Setenv("RELAY_WEBHOOK_URL", "ftp://example.com/hook")
+			},
+		},
+		{
+			name: "webhook URL contains credentials",
+			change: func() {
+				t.Setenv("RELAY_WEBHOOK_URL", "https://user:pass@example.com/hook")
+			},
+		},
+		{
+			name: "production webhook requires HTTPS",
+			change: func() {
+				t.Setenv("APP_ENV", "production")
+				t.Setenv("RELAY_WEBHOOK_URL", "http://example.com/hook")
+			},
+		},
+		{
+			name: "poll interval below minimum",
+			change: func() {
+				t.Setenv("RELAY_WORKER_POLL_SECONDS", "0")
+			},
+		},
+		{
+			name: "poll interval above maximum",
+			change: func() {
+				t.Setenv("RELAY_WORKER_POLL_SECONDS", "61")
+			},
+		},
+		{
+			name: "invalid poll interval text",
+			change: func() {
+				t.Setenv("RELAY_WORKER_POLL_SECONDS", "invalid")
+			},
+		},
+		{
+			name: "concurrency below minimum",
+			change: func() {
+				t.Setenv("RELAY_WORKER_CONCURRENCY", "0")
+			},
+		},
+		{
+			name: "concurrency above maximum",
+			change: func() {
+				t.Setenv("RELAY_WORKER_CONCURRENCY", "33")
+			},
+		},
+		{
+			name: "invalid concurrency text",
+			change: func() {
+				t.Setenv("RELAY_WORKER_CONCURRENCY", "invalid")
+			},
+		},
+		{
+			name: "negative concurrency",
+			change: func() {
+				t.Setenv("RELAY_WORKER_CONCURRENCY", "-1")
+			},
+		},
+		{
+			name: "delivery attempts below minimum",
+			change: func() {
+				t.Setenv("RELAY_MAX_DELIVERY_ATTEMPTS", "0")
+			},
+		},
+		{
+			name: "delivery attempts above maximum",
+			change: func() {
+				t.Setenv("RELAY_MAX_DELIVERY_ATTEMPTS", "21")
+			},
+		},
+		{
+			name: "invalid delivery attempts text",
+			change: func() {
+				t.Setenv("RELAY_MAX_DELIVERY_ATTEMPTS", "invalid")
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setValidEnvironment(t)
+			tt.change()
+
+			if _, err := Load(); err == nil {
+				t.Fatal("Load() expected an error, got nil")
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsHTTPSWebhookInProduction(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("RELAY_WEBHOOK_URL", "https://example.com/webhook")
+	// Phase 6 policy: production with a webhook URL requires a signing
+	// secret. Provide one so this test exercises the HTTPS-accepted path.
+	t.Setenv(
+		"RELAY_WEBHOOK_SIGNING_SECRET",
+		"0123456789abcdef0123456789abcdef",
+	)
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() rejected valid production configuration: %v", err)
+	}
+}
+
+func TestLoadRejectsInvalidSigningConfiguration(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func()
+	}{
+		{
+			name: "signing secret too short",
+			change: func() {
+				t.Setenv("RELAY_WEBHOOK_URL", "https://example.com/hook")
+				t.Setenv("RELAY_WEBHOOK_SIGNING_SECRET", "short")
+			},
+		},
+		{
+			name: "signing secret without webhook URL",
+			change: func() {
+				t.Setenv("RELAY_WEBHOOK_URL", "")
+				t.Setenv(
+					"RELAY_WEBHOOK_SIGNING_SECRET",
+					"0123456789abcdef0123456789abcdef",
+				)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setValidEnvironment(t)
+			tt.change()
+
+			if _, err := Load(); err == nil {
+				t.Fatal("Load() expected an error, got nil")
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsValidSigningConfiguration(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("RELAY_WEBHOOK_URL", "https://example.com/hook")
+	t.Setenv(
+		"RELAY_WEBHOOK_SIGNING_SECRET",
+		"0123456789abcdef0123456789abcdef",
+	)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned unexpected error: %v", err)
+	}
+	if cfg.WebhookSigningSecret == "" {
+		t.Fatal("expected signing secret to be loaded")
+	}
+}
+
+func TestLoadRejectsPrivateWebhookURL(t *testing.T) {
+	tests := []struct {
+		name string
+		url  string
+	}{
+		{name: "loopback IPv4", url: "https://127.0.0.1/hook"},
+		{name: "loopback IPv6", url: "https://[::1]/hook"},
+		{name: "RFC1918 10.x", url: "https://10.0.0.5/hook"},
+		{name: "RFC1918 172.16.x", url: "https://172.16.0.1/hook"},
+		{name: "RFC1918 192.168.x", url: "https://192.168.1.1/hook"},
+		{name: "link-local", url: "https://169.254.169.254/hook"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setValidEnvironment(t)
+			t.Setenv("RELAY_WEBHOOK_URL", tt.url)
+
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load() accepted private URL %q, expected error", tt.url)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsPrivateWebhookURLWhenAllowed(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("RELAY_WEBHOOK_URL", "https://127.0.0.1/hook")
+	t.Setenv("RELAY_WEBHOOK_URL_ALLOW_PRIVATE", "true")
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() rejected private URL with allow_private: %v", err)
+	}
+}
+
+func TestLoadRejectsProductionWebhookWithoutSigning(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("RELAY_WEBHOOK_URL", "https://example.com/hook")
+	t.Setenv("RELAY_WEBHOOK_SIGNING_SECRET", "")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() accepted production webhook without signing secret")
+	}
+}
+
+func TestLoadAcceptsProductionWebhookWithSigning(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("RELAY_WEBHOOK_URL", "https://example.com/hook")
+	t.Setenv("RELAY_WEBHOOK_SIGNING_SECRET", "0123456789abcdef0123456789abcdef")
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() rejected valid production config: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------
+// PR #172: legacy tenant mapping (RFC #76)
+// ---------------------------------------------------------------
+
+func TestLoadRequiresLegacyTenantIDWhenAPIKeySet(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("RELAY_LEGACY_TENANT_ID", "")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("expected error when RELAY_API_KEY set without RELAY_LEGACY_TENANT_ID")
+	}
+	if !strings.Contains(err.Error(), "RELAY_LEGACY_TENANT_ID") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestLoadAcceptsLegacyTenantID(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("RELAY_LEGACY_TENANT_ID", "legacy")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LegacyTenantIDValue != "legacy" {
+		t.Fatalf("LegacyTenantIDValue = %q, want legacy", cfg.LegacyTenantIDValue)
+	}
+}
