@@ -310,17 +310,19 @@ func (w *watcher) removeWindowsWatch(wp *watchedPath) error {
 	path := wp.path
 	pathMap := w.streams["pathMap"].(map[uintptr]*watchedPath)
 
-	// Try to cancel any pending I/O operations
-	if err := windows.CancelIoEx(wp.handle, &wp.overlapped); err != nil && err != windows.ERROR_NOT_FOUND {
+	// Try to cancel any pending I/O operations. A CancelIoEx failure is logged
+	// but must not skip the close below: otherwise the handle leaks and the
+	// path stays registered even though DropPath reported an error.
+	if err := windows.CancelIoEx(wp.handle, &wp.overlapped); err != nil && err != windows.ERROR_NOT_FOUND && err != windows.ERROR_INVALID_HANDLE {
 		w.logWarn("Failed to cancel I/O", "path", path, "error", err)
-		// If we can't cancel the I/O, the state is uncertain abort
-		return err
 	}
 
-	// Close the handle
-	closeErr := windows.Close(wp.handle)
-	if closeErr != nil {
-		w.logWarn("Failed to close handle", "path", path, "error", closeErr)
+	// Close the handle. An already-invalid handle means the OS released it
+	// earlier (for example after the directory was deleted), which is the
+	// desired end state rather than a failure.
+	if err := windows.Close(wp.handle); err != nil && err != windows.ERROR_INVALID_HANDLE {
+		w.logError("Failed to close handle", "path", path, "error", err)
+		return err
 	}
 
 	// Clean up internal state
@@ -328,7 +330,7 @@ func (w *watcher) removeWindowsWatch(wp *watchedPath) error {
 	delete(w.streams, path)
 	w.logInfo("Removed watch", "path", path)
 
-	return closeErr
+	return nil
 }
 
 // readChanges issues an asynchronous ReadDirectoryChangesW call

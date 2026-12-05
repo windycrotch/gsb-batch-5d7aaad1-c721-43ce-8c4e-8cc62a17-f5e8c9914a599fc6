@@ -113,6 +113,12 @@ type watcher struct {
 	pathMu       sync.RWMutex
 	opsMu        sync.Mutex
 
+	// Optional runtime overrides for the platform add/remove operations. They
+	// mirror fanotify.markFn: nil in production, injected by tests to make
+	// platform-layer failures deterministic across operating systems.
+	watchAddFn    func(*WatchPath) error
+	watchRemoveFn func(string) error
+
 	// Synchronization and logs
 	logMu   sync.Mutex
 	logPath string
@@ -412,25 +418,73 @@ func (w *watcher) AddPath(path string, options ...PathOption) error {
 		w.pathMu.Unlock()
 		return newError("AddPath", wp.Path, errors.New("path is already being watched"))
 	}
-	// Reserve first so concurrent AddPath calls for the same path are deterministic
+	// Reserve the root, alias and index entry before touching the platform so
+	// concurrent AddPath calls for the same path are deterministic and a failed
+	// mount can be rolled back as one unit.
 	w.watchedPaths[wp.Path] = wp
+	w.watchAliases[wp.requestedPath] = wp.Path
 	w.rebuildRootIndexLocked()
 	w.pathMu.Unlock()
 
 	w.hiddenAttributeCache.invalidateAll()
-	if err := w.addWatch(wp); err != nil {
-		w.pathMu.Lock()
-		delete(w.watchedPaths, wp.Path)
-		w.rebuildRootIndexLocked()
-		w.pathMu.Unlock()
-		_ = w.removeWatch(wp.Path)
+	if err := w.platformAddWatch(wp); err != nil {
+		if rollbackErr := w.rollbackAddPath(wp); rollbackErr != nil {
+			return newError("AddPath", wp.Path, errors.Join(err, fmt.Errorf("rollback watch: %w", rollbackErr)))
+		}
 		return err
 	}
-	w.pathMu.Lock()
-	w.watchAliases[wp.requestedPath] = wp.Path
-	w.pathMu.Unlock()
+
+	// Close/cancel can race with an in-flight mount. The platform backend cannot
+	// release this watch until opsMu is released, so detect that shutdown began
+	// while the mount was running and undo the reservation instead of returning
+	// success for a root the backend is about to tear down.
+	if w.isShuttingDown.Load() || (w.scanCtx != nil && w.scanCtx.Err() != nil) {
+		if rollbackErr := w.rollbackAddPath(wp); rollbackErr != nil {
+			w.logError("Failed to roll back watch added during shutdown", "path", wp.Path, "error", rollbackErr)
+		}
+		return newError("AddPath", path, errors.New("watcher is not running"))
+	}
 
 	w.logInfo("Successfully added new watch path", "path", wp.Path, "depth", wp.Depth)
+	return nil
+}
+
+// platformAddWatch attaches a native watch, honoring an injected test override.
+func (w *watcher) platformAddWatch(wp *WatchPath) error {
+	if w.watchAddFn != nil {
+		return w.watchAddFn(wp)
+	}
+	return w.addWatch(wp)
+}
+
+// platformRemoveWatch releases a native watch, honoring an injected test override.
+func (w *watcher) platformRemoveWatch(path string) error {
+	if w.watchRemoveFn != nil {
+		return w.watchRemoveFn(path)
+	}
+	return w.removeWatch(path)
+}
+
+// rollbackAddPath undoes a provisional AddPath registration, restoring the
+// path registry and platform watch to the state before AddPath was called.
+// The caller must hold opsMu.
+func (w *watcher) rollbackAddPath(wp *WatchPath) error {
+	w.pathMu.Lock()
+	if current, exists := w.watchedPaths[wp.Path]; exists && current == wp {
+		delete(w.watchedPaths, wp.Path)
+		for alias, canonical := range w.watchAliases {
+			if canonical == wp.Path {
+				delete(w.watchAliases, alias)
+			}
+		}
+		w.rebuildRootIndexLocked()
+	}
+	w.pathMu.Unlock()
+	w.hiddenAttributeCache.invalidateAll()
+	if err := w.platformRemoveWatch(wp.Path); err != nil {
+		w.logWarn("Platform backend failed to roll back watch", "path", wp.Path, "error", err)
+		return err
+	}
 	return nil
 }
 
@@ -460,7 +514,11 @@ func (w *watcher) DropPath(path string) error {
 	}
 	w.pathMu.Unlock()
 
-	if err := w.removeWatch(wp.Path); err != nil {
+	if err := w.platformRemoveWatch(wp.Path); err != nil {
+		// Keep the entry in watchedPaths/aliases/rootIndex so the path is still
+		// considered watched: the platform backend retained it (or at least did
+		// not release it cleanly), so Paths() must keep reporting it and its
+		// events must continue to be delivered.
 		w.logError("Platform backend failed to remove watch", "path", wp.Path, "error", err)
 		return err
 	}

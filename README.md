@@ -209,8 +209,8 @@ Once you have a `Watcher` instance from `New()`, you can use the following metho
 | :--- | :--- |
 | `Watch(ctx)` | Starts the watcher. Blocking — runs until the context is canceled. Run in a goroutine. A watcher instance is single-use: after `Watch()` returns, create a new watcher with `New()` |
 | `Events()` | Returns a read-only channel (`<-chan WatchEvent`) for receiving file system events |
-| `AddPath(path, options...)` | Adds a new directory to monitor at runtime. Accepts the same `PathOption` values as `WithPath`. Safe to call concurrently with `DropPath()` |
-| `DropPath(path)` | Stops monitoring a directory at runtime. Accepts the original alias even after that alias is removed. Safe to call concurrently with `AddPath()` |
+| `AddPath(path, options...)` | Adds a new directory to monitor at runtime. Accepts the same `PathOption` values as `WithPath`. Safe to call concurrently with `DropPath()`. If the native watch cannot be installed, the registry, alias table, root index and platform watch are rolled back together and the path can be added again |
+| `DropPath(path)` | Stops monitoring a directory at runtime. Accepts the original alias even after that alias is removed. Safe to call concurrently with `AddPath()`. If the native watch cannot be removed, the path stays registered and keeps delivering events |
 | `Close()` | Initiates a graceful shutdown — alternative to canceling the context |
 | `IsRunning()` | Returns `true` if `Watch()` is currently running |
 | `Paths()` | Returns the canonical absolute paths of configured roots |
@@ -218,7 +218,7 @@ Once you have a `Watcher` instance from `New()`, you can use the following metho
 | `Dropped()` | Returns a read-only channel for events dropped because the main `Events()` channel was full |
 | `Log(level, message, args...)` | Writes through the configured logger using a `Severity` level and structured arguments |
 
-`Close()` requests shutdown and returns immediately. Before `Watch()` returns, FSWatcher flushes pending aggregation, joins its delivery workers, closes its own event channels, and leaves custom channels open. Wait for this return before releasing caller-owned resources. If a ready channel is supplied, wait for either readiness or the result of `Watch()` so a startup failure cannot leave the caller waiting indefinitely.
+`Close()` requests shutdown and returns immediately. Before `Watch()` returns, FSWatcher flushes pending aggregation, joins its delivery workers, closes its own event channels, and leaves custom channels open. Once `Close()` or context cancellation takes effect, no further `AddPath()`/`DropPath()` calls are accepted; one that was already mid-flight either completes before shutdown proceeds or is rolled back. Wait for `Watch()` to return before releasing caller-owned resources. If a ready channel is supplied, wait for either readiness or the result of `Watch()` so a startup failure cannot leave the caller waiting indefinitely.
 
 Removing an overlapping root preserves native watches still needed by other roots. On Windows, deleting one watched root releases that root's native watch while the other roots continue to run; `DropPath()` can remove the deleted root from the configured paths.
 

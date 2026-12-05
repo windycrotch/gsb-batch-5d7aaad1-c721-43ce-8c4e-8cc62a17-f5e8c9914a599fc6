@@ -4,6 +4,11 @@ Notable changes are recorded here starting with version 2.0.0. Earlier release n
 
 ## [Unreleased]
 
+### Fixed
+
+- Make runtime path changes transactional. A failed `AddPath` now rolls back the route registry, alias table, root index and native watch so `Paths()` reports the pre-call state and the same path can be added again; a failed `DropPath` keeps the path registered and delivering events. An `AddPath` that completes while shutdown is already underway is rolled back instead of returning success.
+- Release a Windows watch handle even when `CancelIoEx` fails, and treat an already-invalid handle as successfully released, so a failed removal cannot leave the handle and registration behind.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added
