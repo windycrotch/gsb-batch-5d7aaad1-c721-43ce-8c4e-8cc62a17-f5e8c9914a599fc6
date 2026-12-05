@@ -70,6 +70,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`target + "" = target`), letting a probe classify the URL it is handed rather than a
   fixed sub-path. Probe validation updated accordingly.
 
+### Fixed
+
+- **Failed probes are no longer cached as final responses.** Connection errors,
+  timeouts and body-read failures used to be stored in the response cache alongside
+  successful responses, so one network blip poisoned every later probe against that
+  URL. Failures are now shared only with callers already waiting on the same in-flight
+  request and are never retained; a later probe retries the request. Concurrent
+  callers for the same request still share a single network call, and successful
+  responses are still cached and reused.
+- **Per-target results are collapsed by service name** (highest specificity wins, ties
+  keep the earliest probe) and ordered deterministically, so a target reports the same
+  services in the same order regardless of `--concurrency`. Previously results were
+  ordered only by specificity with ties resolved by goroutine completion order.
+
 ## [0.2.1] - 2026-04-02
 
 ### Fixed (Probes) — False Positive Audit

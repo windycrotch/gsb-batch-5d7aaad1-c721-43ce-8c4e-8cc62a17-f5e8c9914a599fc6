@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -993,6 +994,317 @@ func TestCacheKeyIncludesBody(t *testing.T) {
 	_, _, _ = s.doHTTPRequest(server.URL, "POST", "/v1/chat", `{"b":2}`, nil)
 
 	assert.Equal(t, int32(2), requestCount.Load(), "different bodies should not be cached together")
+}
+
+// A network failure must not be retained as the final answer for a request: the
+// next probe for the same URL has to hit the server again and can succeed.
+func TestFailedRequestIsNotCached(t *testing.T) {
+	const path = "/v1/models"
+
+	var (
+		attempts atomic.Int32
+		fail     atomic.Bool
+	)
+	fail.Store(true)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		if fail.Load() {
+			// Kill the connection without a response to simulate a network blip.
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Errorf("hijacking connection: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
+	}))
+	defer server.Close()
+
+	s := NewScanner(WithTimeout(5 * time.Second))
+
+	_, _, err := s.doHTTPRequest(server.URL, "GET", path, "", nil)
+	require.Error(t, err, "first attempt should fail")
+	assert.Equal(t, int32(1), attempts.Load())
+
+	fail.Store(false)
+	resp, body, err := s.doHTTPRequest(server.URL, "GET", path, "", nil)
+	require.NoError(t, err, "a failed request must be retried, not replayed from cache")
+	require.NotNil(t, resp)
+	assert.Equal(t, int32(2), attempts.Load(), "the failure should not have been cached")
+	assert.Contains(t, string(body), "object")
+
+	// The retry's success is cached as before.
+	_, _, err = s.doHTTPRequest(server.URL, "GET", path, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), attempts.Load(), "successful responses should still be reused")
+}
+
+// A timeout is a failure too: the target's later probe must get a fresh
+// network call rather than the recorded timeout.
+func TestTimedOutRequestIsNotCached(t *testing.T) {
+	const path = "/slow"
+
+	var (
+		attempts atomic.Int32
+		block    = make(chan struct{})
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		<-block
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	defer close(block)
+
+	s := NewScanner(WithTimeout(150 * time.Millisecond))
+
+	_, _, err := s.doHTTPRequest(server.URL, "GET", path, "", nil)
+	require.Error(t, err, "first attempt should time out")
+	var netErr net.Error
+	require.ErrorAs(t, err, &netErr)
+	assert.True(t, netErr.Timeout(), "expected a timeout error")
+
+	_, _, err = s.doHTTPRequest(server.URL, "GET", path, "", nil)
+	require.Error(t, err, "a later probe re-issues the request, so it should time out again")
+	assert.Equal(t, int32(2), attempts.Load(), "the timeout should not have been cached")
+}
+
+// A body-read failure is also a failed attempt and must not be served from the
+// cache afterwards.
+func TestBodyReadFailureIsNotCached(t *testing.T) {
+	const path = "/broken"
+
+	var (
+		attempts atomic.Int32
+		fail     atomic.Bool
+	)
+	fail.Store(true)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		if fail.Load() {
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(http.StatusOK)
+			// Write fewer bytes than advertised, then hang up: the client's
+			// body read fails with an unexpected EOF.
+			_, _ = w.Write([]byte("short"))
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Errorf("hijacking connection: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`ok`))
+	}))
+	defer server.Close()
+
+	s := NewScanner(WithTimeout(5 * time.Second))
+
+	_, _, err := s.doHTTPRequest(server.URL, "GET", path, "", nil)
+	require.Error(t, err, "truncated body should fail the request")
+
+	fail.Store(false)
+	_, _, err = s.doHTTPRequest(server.URL, "GET", path, "", nil)
+	require.NoError(t, err, "body-read failure must not be cached")
+	assert.Equal(t, int32(2), attempts.Load())
+}
+
+// While a failing request is in flight, concurrent callers for the same
+// request share that single network call and all observe the same failure.
+func TestConcurrentCallersShareInFlightFailure(t *testing.T) {
+	const (
+		path    = "/flaky"
+		callers = 5
+	)
+
+	var attempts atomic.Int32
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Errorf("hijacking connection: %v", err)
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer server.Close()
+
+	s := NewScanner(WithTimeout(5 * time.Second))
+
+	type outcome struct {
+		body []byte
+		err  error
+	}
+	outcomes := make([]outcome, callers)
+
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, body, err := s.doHTTPRequest(server.URL, "GET", path, "", nil)
+			outcomes[i] = outcome{body: body, err: err}
+		}(i)
+	}
+
+	// Wait until one caller has actually reached the server, then release it.
+	// The other callers were queued on singleflight and share this attempt.
+	<-started
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	assert.Equal(t, int32(1), attempts.Load(), "concurrent callers must share one network call, even on failure")
+
+	var firstErr error
+	for i, o := range outcomes {
+		require.Error(t, o.err, "caller %d should see the failure", i)
+		assert.Nil(t, o.body, "caller %d should not receive a body", i)
+		if firstErr == nil {
+			firstErr = o.err
+		} else {
+			assert.ErrorIs(t, o.err, firstErr,
+				"every waiting caller should observe the same failure as the caller that issued it")
+		}
+	}
+}
+
+// A scan at any concurrency level must report the same set of services in the
+// same order for a given target, even when several probes match the same
+// response and the target is probed repeatedly.
+func TestScan_DeduplicatesByServiceAndIsConcurrencyStable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
+	}))
+	defer server.Close()
+
+	// Every request matches; each service appears twice, with one
+	// high-specificity probe and one generic probe.
+	probes := []*types.Probe{
+		{Name: "alpha", Category: "a", Specificity: 75, Requests: []types.Request{{Path: "/a1", RawMatch: []rules.RawRule{{Type: "status", Value: 200}}}}},
+		{Name: "beta", Category: "b", Specificity: 90, Requests: []types.Request{{Path: "/b1", RawMatch: []rules.RawRule{{Type: "status", Value: 200}}}}},
+		{Name: "alpha", Category: "generic", Specificity: 25, Requests: []types.Request{{Path: "/a2", RawMatch: []rules.RawRule{{Type: "status", Value: 200}}}}},
+		{Name: "gamma", Category: "c", Specificity: 50, Requests: []types.Request{{Path: "/g1", RawMatch: []rules.RawRule{{Type: "status", Value: 200}}}}},
+		{Name: "beta", Category: "generic", Specificity: 25, Requests: []types.Request{{Path: "/b2", RawMatch: []rules.RawRule{{Type: "status", Value: 200}}}}},
+	}
+
+	var baseline []types.Result
+	for round, conc := range []int{1, 2, 5, 10, 20} {
+		s := NewScanner(WithTimeout(5*time.Second), WithConcurrency(conc))
+		results := s.Scan(server.URL, probes, false)
+
+		require.Len(t, results, 3, "concurrency=%d: each service should appear exactly once", conc)
+		assert.Equal(t, []string{"beta", "alpha", "gamma"},
+			[]string{results[0].Service, results[1].Service, results[2].Service},
+			"concurrency=%d: results should be ordered by specificity, highest first", conc)
+
+		// Deduplication keeps the most specific match for each service.
+		assert.Equal(t, 90, results[0].Specificity, "concurrency=%d: beta should keep its specific probe", conc)
+		assert.Equal(t, "/b1", results[0].MatchedRequest)
+		assert.Equal(t, 75, results[1].Specificity, "concurrency=%d: alpha should keep its specific probe", conc)
+		assert.Equal(t, "/a1", results[1].MatchedRequest)
+		assert.Equal(t, 50, results[2].Specificity)
+
+		if round == 0 {
+			baseline = results
+		} else {
+			assert.Equal(t, baseline, results, "concurrency=%d: output should match the single-threaded run", conc)
+		}
+	}
+}
+
+// When two probes for the same service share the top specificity, the one that
+// appears first in the probe list wins, regardless of which goroutine finishes
+// first.
+func TestScan_DuplicateServiceTieKeepsFirstProbe(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Delay one probe far longer than the other so completion order would
+		// favour the later probe if ordering depended on timing.
+		if r.URL.Path == "/early" {
+			time.Sleep(80 * time.Millisecond)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`ok`))
+	}))
+	defer server.Close()
+
+	probes := []*types.Probe{
+		{Name: "same-service", Category: "first", Specificity: 60, Requests: []types.Request{{Path: "/early", RawMatch: []rules.RawRule{{Type: "status", Value: 200}}}}},
+		{Name: "same-service", Category: "second", Specificity: 60, Requests: []types.Request{{Path: "/late", RawMatch: []rules.RawRule{{Type: "status", Value: 200}}}}},
+	}
+
+	s := NewScanner(WithTimeout(5*time.Second), WithConcurrency(2))
+	results := s.Scan(server.URL, probes, false)
+
+	require.Len(t, results, 1, "duplicate service names should collapse to one result")
+	assert.Equal(t, "first", results[0].Category, "a specificity tie should keep the first probe in input order")
+	assert.Equal(t, "/early", results[0].MatchedRequest)
+}
+
+// A transient failure during a scan must not prevent a later probe that hits
+// the same URL from matching: within one target, the retry reaches the server.
+func TestScan_RetriesAfterFailedRequest(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		failures int
+	)
+	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		failures++
+		first := failures == 1
+		mu.Unlock()
+		if first {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Errorf("hijacking connection: %v", err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
+	}))
+	defer flaky.Close()
+
+	s := NewScanner(WithTimeout(5 * time.Second))
+
+	// First probe fails (the endpoint drops the connection), second probe
+	// hitting the same URL succeeds because the failure was not cached.
+	probes := []*types.Probe{
+		{Name: "service", Category: "llm", Specificity: 75, Requests: []types.Request{{
+			Path:     "/v1/models",
+			Method:   "GET",
+			RawMatch: []rules.RawRule{{Type: "status", Value: 200}},
+		}}},
+	}
+
+	results := s.Scan(flaky.URL, probes, false)
+	// The only probe failed its first request and did not match; Scan itself
+	// makes one attempt per request, so this target yields no rows.
+	assert.Empty(t, results, "a failed request alone does not match")
+
+	// Re-scanning the same scanner re-issues the request (no cached failure)
+	// and now matches, proving the failure was not retained across scans.
+	results = s.Scan(flaky.URL, probes, false)
+	require.Len(t, results, 1, "the retry should reach the server and match")
+	assert.Equal(t, "service", results[0].Service)
 }
 
 // ============================================================================

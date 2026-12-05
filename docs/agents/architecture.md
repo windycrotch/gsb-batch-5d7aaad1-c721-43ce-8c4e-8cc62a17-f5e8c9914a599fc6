@@ -22,9 +22,13 @@ generic fallback `probes/openai-compatible.yaml` (specificity 1). The earlier
 2. Probes are loaded (embedded YAML + optional filesystem probes) and sorted so
    probes whose `port_hint` matches the target port run first
 3. Scanner sends HTTP requests with response caching (`singleflight` + MD5
-   dedup, see `pkg/scanner/cache.go`)
+   dedup, see `pkg/scanner/cache.go`). Only successful responses are cached:
+   failures are shared with callers already in flight for the same request but
+   are never retained, so a later probe retries them.
 4. Rules match against HTTP responses (status, body, headers)
-5. Results are ranked by specificity (1-100, higher = more specific match)
+5. Results are ranked by specificity (1-100, higher = more specific match); a
+   target's results are collapsed to one row per service name (highest
+   specificity wins, ties keep the earliest probe) and ordered deterministically
 6. Models are optionally extracted via JQ expressions (gojq)
 
 ### Key Packages

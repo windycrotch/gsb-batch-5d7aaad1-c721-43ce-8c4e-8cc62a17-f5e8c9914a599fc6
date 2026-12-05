@@ -60,14 +60,14 @@ func (s *Scanner) ScanAll(targets []string, probes []*types.Probe, augustus bool
 
 func (s *Scanner) Scan(target string, probes []*types.Probe, augustus bool) []types.Result {
 	var (
-		results   []types.Result
-		resultsMu sync.Mutex
+		matches   []probeMatch
+		matchesMu sync.Mutex
 	)
 
 	g, ctx := errgroup.WithContext(context.Background())
 	g.SetLimit(s.concurrency)
 
-	for _, p := range probes {
+	for i, p := range probes {
 		g.Go(func() error {
 			select {
 			case <-ctx.Done():
@@ -101,9 +101,9 @@ func (s *Scanner) Scan(target string, probes []*types.Probe, augustus bool) []ty
 				result.GeneratorConfigs = p.BuildGeneratorConfigs(target, result.Models)
 			}
 
-			resultsMu.Lock()
-			results = append(results, result)
-			resultsMu.Unlock()
+			matchesMu.Lock()
+			matches = append(matches, probeMatch{index: i, result: result})
+			matchesMu.Unlock()
 
 			return nil
 		})
@@ -111,11 +111,51 @@ func (s *Scanner) Scan(target string, probes []*types.Probe, augustus bool) []ty
 
 	_ = g.Wait()
 
-	// Sort by specificity (highest first)
-	sort.SliceStable(results, func(i, j int) bool {
-		return results[i].Specificity > results[j].Specificity
+	// Probes run concurrently, so completion order is non-deterministic; the
+	// probe's position in the input slice is what defines "first" for ties.
+	return collapseMatches(matches)
+}
+
+// probeMatch pairs a matched result with the index of the probe that
+// produced it. The index keeps tie-breaking independent of goroutine
+// scheduling.
+type probeMatch struct {
+	index  int
+	result types.Result
+}
+
+// collapseMatches reduces per-probe matches to one result per service name,
+// keeping the highest-specificity match and, when specificities tie, the
+// match from the earliest probe in input order. The output is sorted by
+// specificity descending with ties broken by probe order, so the same target
+// yields the same rows (and the same order) at any concurrency level.
+func collapseMatches(matches []probeMatch) []types.Result {
+	best := make(map[string]probeMatch, len(matches))
+	for _, m := range matches {
+		current, ok := best[m.result.Service]
+		if !ok ||
+			m.result.Specificity > current.result.Specificity ||
+			(m.result.Specificity == current.result.Specificity && m.index < current.index) {
+			best[m.result.Service] = m
+		}
+	}
+
+	kept := make([]probeMatch, 0, len(best))
+	for _, m := range best {
+		kept = append(kept, m)
+	}
+
+	sort.Slice(kept, func(i, j int) bool {
+		if kept[i].result.Specificity != kept[j].result.Specificity {
+			return kept[i].result.Specificity > kept[j].result.Specificity
+		}
+		return kept[i].index < kept[j].index
 	})
 
+	results := make([]types.Result, len(kept))
+	for i := range kept {
+		results[i] = kept[i].result
+	}
 	return results
 }
 
