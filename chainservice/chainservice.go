@@ -77,61 +77,42 @@ func (c *ChainService) Connect(ctx context.Context, chain apolloTypes.Chain) (*C
 	return c, nil
 }
 
-// Start handles the schema. For every query
-// * it calls Connect to connect the client and block dater
-// * it determines the start and end blocks (using BlockDater), and run that
-// query concurrently.
-func (c *ChainService) Start(ctx context.Context, schema *dsl.DynamicSchema, opts apolloTypes.ApolloOpts, out chan<- apolloTypes.CallResult) error {
-	queryChannels := make(map[string]chan apolloTypes.CallResult, len(schema.QuerySchemas))
+// ConnectClient makes sure a client and block dater exist for the chain. It is
+// a no-op when a connection has already been established, so multiple queries
+// on the same chain share a single client.
+func (c *ChainService) ConnectClient(ctx context.Context, chain apolloTypes.Chain) error {
+	if _, ok := c.clients[chain]; ok {
+		return nil
+	}
+
+	_, err := c.Connect(ctx, chain)
+	return err
+}
+
+// RunLegacy keeps the channel based execution for query types that are not
+// covered by the resumable historical event runner: contract method queries
+// and every realtime query. It blocks until the queries finish and closes out
+// when done. The caller is responsible for draining and writing the results.
+func (c *ChainService) RunLegacy(
+	ctx context.Context,
+	schema *dsl.DynamicSchema,
+	opts apolloTypes.ApolloOpts,
+	jobs []LegacyJob,
+	out chan<- apolloTypes.CallResult,
+) {
+	queryChannels := make(map[string]chan apolloTypes.CallResult, len(jobs))
 	c.startTime = time.Now()
 
-	c.logger.Info().Msgf("running with %d queries", len(schema.QuerySchemas))
-	for i, query := range schema.QuerySchemas {
-		// Change query name into something that is guaranteed to be unique
-		// If we already have a client for this chain, don't create a new one
-		if _, ok := c.clients[query.Chain]; !ok {
-			if _, err := c.Connect(ctx, query.Chain); err != nil {
-				return err
-			}
-		}
+	c.logger.Info().Msgf("running %d legacy queries", len(jobs))
 
-		query.StartBlock = schema.StartBlock
-		query.EndBlock = schema.EndBlock
-		query.BlockInterval = schema.BlockInterval
-
-		// If we're running in realtime mode we don't need all this
-		if !opts.Realtime {
-			// Fill in start, end and interval blocks per query, since these can differ
-			if schema.StartBlock == 0 && schema.StartTime != 0 {
-				query.StartBlock, err = c.BlockByTimestamp(ctx, query.Chain, schema.StartTime)
-				if err != nil {
-					return err
-				}
-			}
-
-			if schema.EndBlock == 0 && schema.EndTime != 0 {
-				query.EndBlock, err = c.BlockByTimestamp(ctx, query.Chain, schema.EndTime)
-				if err != nil {
-					return err
-				}
-			}
-
-			if schema.BlockInterval == 0 && schema.TimeInterval != 0 {
-				query.BlockInterval, err = c.SecondsToBlockInterval(ctx, query.Chain, schema.TimeInterval)
-				if err != nil {
-					return err
-				}
-			}
-		}
-
-		queryKey := fmt.Sprintf("%d-%s", i, query.Name)
+	for _, job := range jobs {
+		query := job.Query
+		queryKey := fmt.Sprintf("%d-%s", job.Index, query.Name)
 		ch := c.handleQuery(query, opts)
-		// Problem, can't just use query.Name here since these are not always unique,
-		// in a loop for example. We need the loop variable to
 		queryChannels[queryKey] = ch
 	}
 
-	// Keep looping until all query channels are expired
+	// Keep looping until all query channels are expired.
 	for len(queryChannels) > 0 {
 		for query, ch := range queryChannels {
 			select {
@@ -143,8 +124,6 @@ func (c *ChainService) Start(ctx context.Context, schema *dsl.DynamicSchema, opt
 					continue
 				}
 
-				// msg.QueryName = strings.Split(msg.QueryName, "-")[1]
-				// fmt.Printf("%+v\n", msg)
 				out <- msg
 			default:
 			}
@@ -153,8 +132,12 @@ func (c *ChainService) Start(ctx context.Context, schema *dsl.DynamicSchema, opt
 
 	c.processingTime = time.Since(c.startTime)
 	close(out)
+}
 
-	return nil
+// LegacyJob pairs a query with its schema index for the legacy execution path.
+type LegacyJob struct {
+	Index int
+	Query *dsl.QuerySchema
 }
 
 // handleQuery is a non-blocking function that handles an individual query. It returns a channel

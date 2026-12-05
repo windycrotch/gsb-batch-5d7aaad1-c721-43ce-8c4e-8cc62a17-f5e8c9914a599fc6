@@ -26,6 +26,10 @@ type ApolloOpts struct {
 	Chain      string
 	LogLevel   int
 	LogParts   int
+	// WindowSize is the number of blocks fetched per eth_getLogs request in
+	// historical event collection. It is also the granularity at which
+	// progress can be durably advanced between flushes.
+	WindowSize uint64
 }
 
 type ResultType int
@@ -52,7 +56,11 @@ type CallResult struct {
 	Timestamp uint64
 	TxSender  common.Address
 	TxIndex   uint
-	TxHash    common.Hash
-	Inputs    map[string]any
-	Outputs   map[string]any
+	// LogIndex is the index of the log inside its block. It is used to sort
+	// events deterministically, so that re-collecting a block produces the
+	// exact same output order as the first run.
+	LogIndex uint
+	TxHash   common.Hash
+	Inputs   map[string]any
+	Outputs  map[string]any
 }

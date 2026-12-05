@@ -108,6 +108,37 @@ apollo --stdout
 ```
 The default mode is historical mode.
 
+#### Resumable progress (historical events)
+Historical event collection tracks its progress **per block and per query**, so a run
+can be interrupted and resumed without producing duplicate or missing rows.
+
+* Progress lives in `progress/progress.json` inside the apollo config directory and is
+  written atomically (temp file + rename). A block is only marked complete after **every
+  event in that block has been successfully written to every configured output**.
+* Progress only moves forward. On the next run, collection resumes at the first
+  unconfirmed block; confirmed blocks are never fetched or written again.
+* Each query keeps independent progress, keyed by a hash of its definition (chain,
+  contract addresses, events, outputs and block range). Changing a query's definition
+  starts that query fresh instead of resuming against stale progress. One query failing
+  never affects another query's confirmed progress.
+* On `SIGINT`/`SIGTERM`, the block currently being written is finished, confirmed
+  progress is flushed to disk and the process exits cleanly. If an output write or an
+  RPC call fails, that block stays unconfirmed and the error is returned with a non-zero
+  exit code; re-running re-collects the block in full.
+* Progress is flushed at every window boundary and on shutdown (plus a short background
+  timer), so a normal completion, a fetch failure or an interrupt never leaves progress
+  and output out of sync. A hard `SIGKILL`/power loss can only re-collect blocks from the
+  window that was in flight when the process died; those blocks are simply written again
+  on the next run.
+* Events are emitted in a deterministic order (block number, transaction index, log
+  index), so a re-collected block produces output identical to the first successful run.
+* CSV files are opened in append mode (an existing file is kept, not truncated) and
+  Postgres tables are created with `CREATE TABLE IF NOT EXISTS`, so confirmed output is
+  preserved across runs.
+* Use `--window-size` to control how many blocks each `eth_getLogs` request covers.
+
+Realtime queries and contract-method queries keep their previous, non-resumable behavior.
+
 ## Output
 There are 3 output options:
 * `stdout`: this will just print the results to your terminal.

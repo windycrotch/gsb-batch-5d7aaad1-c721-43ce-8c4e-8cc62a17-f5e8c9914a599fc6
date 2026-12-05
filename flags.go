@@ -46,5 +46,11 @@ func BuildFlags(opts *types.ApolloOpts) []cli.Flag {
 			Destination: &opts.LogParts,
 			Value:       50,
 		},
+		&cli.Uint64Flag{
+			Name:        "window-size",
+			Usage:       "Number of blocks to fetch per request in historical event collection",
+			Destination: &opts.WindowSize,
+			Value:       10000,
+		},
 	}
 }

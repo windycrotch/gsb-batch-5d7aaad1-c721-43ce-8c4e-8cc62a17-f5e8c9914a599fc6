@@ -2,7 +2,10 @@ package generate
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/zclconf/go-cty/cty"
 )
 
 // func TestGenerateColumns(t *testing.T) {
@@ -57,4 +60,45 @@ func TestGenerateInsertSQL(t *testing.T) {
 	ddl := GenerateInsertSQL("eth_usdc_swaps", m)
 
 	fmt.Println(ddl)
+}
+
+func TestGenerateCreateDDLDoesNotDropTable(t *testing.T) {
+	cols := map[string]cty.Value{
+		"blocknumber": cty.NumberIntVal(1),
+		"tx_hash":     cty.StringVal("0xabc"),
+	}
+
+	ddl, err := GenerateCreateDDL("eth_usdc_swaps", cols)
+	if err != nil {
+		t.Fatalf("GenerateCreateDDL: %v", err)
+	}
+
+	// Resumable runs must never wipe previously confirmed rows.
+	if strings.Contains(strings.ToUpper(ddl), "DROP TABLE") {
+		t.Fatalf("DDL must not drop an existing table, got:\n%s", ddl)
+	}
+
+	if !strings.Contains(ddl, "CREATE TABLE IF NOT EXISTS eth_usdc_swaps") {
+		t.Fatalf("DDL should use CREATE TABLE IF NOT EXISTS, got:\n%s", ddl)
+	}
+}
+
+func TestGenerateCreateDDLIdempotentShape(t *testing.T) {
+	cols := map[string]cty.Value{
+		"blocknumber": cty.NumberIntVal(1),
+	}
+
+	first, err := GenerateCreateDDL("q", cols)
+	if err != nil {
+		t.Fatalf("first DDL: %v", err)
+	}
+
+	second, err := GenerateCreateDDL("q", cols)
+	if err != nil {
+		t.Fatalf("second DDL: %v", err)
+	}
+
+	if first != second {
+		t.Fatalf("DDL generation must be deterministic:\n%s\n---\n%s", first, second)
+	}
 }

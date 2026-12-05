@@ -122,12 +122,52 @@ func (c *CachedClient) FilterLogs(ctx context.Context, query ethereum.FilterQuer
 	return c.client.FilterLogs(ctx, query)
 }
 
-// SmartFilterLogs splits up the range in equally large parts. It will concurrently try to get all the logs for the parts,
-// but if one fails because the response was too large, it will split them up in smaller parts and do the same thing.
-// NOTE: this is now  done serially, because when doing it concurrently on an Erigon archive node for a lot of events,
-// my (big) machine almost crashed. A reasonable improvement we can make here is to use a small amount of concurrency,
-// e.g. 2 - 4 concurrent `eth_getLogs` requests. If this fails (context timeouts), we can both increase the block range (parts)
-// and decrease the number of concurrent requests.
+// SmartFilterLogs splits up the inclusive [fromBlock, toBlock] range in equally
+// large parts. It will try to get all the logs for the parts, but if one fails
+// because the response was too large, it will split them up in smaller parts
+// and do the same thing.
+//
+// The passed context is honored: when it is canceled (e.g. the process received
+// an interrupt signal) in-flight requests are aborted and the context error is
+// returned, instead of retrying forever.
+//
+// NOTE: this is done serially, because when doing it concurrently on an Erigon
+// archive node for a lot of events, my (big) machine almost crashed. A reasonable
+// improvement we can make here is to use a small amount of concurrency,
+// e.g. 2 - 4 concurrent `eth_getLogs` requests. If this fails (context timeouts),
+// we can both increase the block range (parts) and decrease the number of
+// concurrent requests.
+// blockRange is an inclusive [from, to] interval of block numbers.
+type blockRange struct {
+	from int64
+	to   int64
+}
+
+// splitBlockRange partitions the inclusive [from, to] range into at most parts
+// contiguous, non-overlapping, gap-free sub-ranges. Every block number from
+// `from` through `to` appears in exactly one sub-range, which is what prevents
+// both duplicate fetches and missing blocks at window boundaries.
+func splitBlockRange(from, to, parts int64) []blockRange {
+	if to < from || parts <= 0 {
+		return nil
+	}
+
+	// The span counts block numbers, not the distance: n blocks span n+1 numbers.
+	chunk := (to-from)/parts + 1
+	ranges := make([]blockRange, 0, parts)
+
+	for i := from; i <= to; i += chunk {
+		end := i + chunk - 1
+		if end > to {
+			end = to
+		}
+
+		ranges = append(ranges, blockRange{from: i, to: end})
+	}
+
+	return ranges
+}
+
 func (c *CachedClient) SmartFilterLogs(ctx context.Context, addresses []common.Address, topics [][]common.Hash, fromBlock, toBlock *big.Int) ([]types.Log, error) {
 	var logs []types.Log
 
@@ -136,42 +176,49 @@ func (c *CachedClient) SmartFilterLogs(ctx context.Context, addresses []common.A
 	to := toBlock.Int64()
 
 	retry := func(parts int64) ([]types.Log, error) {
-		chunk := (to - from) / parts
-		part := 1
-		for i := from; i < to; i += chunk {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
-			defer cancel()
-			// Don't go over the end
-			if i+chunk > to {
-				chunk = to - i
+		// Build the inclusive block ranges first so the splitting rule is
+		// explicit and testable on its own.
+		for _, r := range splitBlockRange(from, to, parts) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
 
-			res, err := c.FilterLogs(ctx, ethereum.FilterQuery{
+			reqCtx, cancel := context.WithTimeout(ctx, time.Second*30)
+			res, err := c.FilterLogs(reqCtx, ethereum.FilterQuery{
 				Addresses: addresses,
 				Topics:    topics,
-				FromBlock: big.NewInt(i),
-				ToBlock:   big.NewInt(i + chunk),
+				FromBlock: big.NewInt(r.from),
+				ToBlock:   big.NewInt(r.to),
 			})
+			cancel()
 
-			c.logger.Debug().Int("n_logs", len(res)).Str("progress", fmt.Sprintf("%.2f%%", float64(part)/float64(parts)*100)).Msg("got logs")
+			c.logger.Debug().Int("n_logs", len(res)).Str("range", fmt.Sprintf("[%d,%d]", r.from, r.to)).Msg("got logs")
 
 			if err != nil {
 				return nil, err
 			}
 
 			logs = append(logs, res...)
-			part++
 		}
 
 		return logs, nil
 	}
 
 	// Keep looping until we get a result. That's the only time this loop will break,
-	// otherwise it will just keep retrying by increasing the parts.
+	// otherwise it will just keep retrying by increasing the parts. A canceled
+	// context breaks out immediately.
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		c.logger.Debug().Int64("parts", parts).Msg("smart filter logs")
 		logs, err := retry(parts)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+
 			c.logger.Debug().Msg(err.Error())
 			parts *= 2
 

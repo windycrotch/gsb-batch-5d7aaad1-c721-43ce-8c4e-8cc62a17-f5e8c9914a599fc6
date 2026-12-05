@@ -6,3 +6,6 @@ abi/
 schema.hcl
 config.yml
 dist/
+
+# Resumable collection progress (runtime state, not source).
+progress/

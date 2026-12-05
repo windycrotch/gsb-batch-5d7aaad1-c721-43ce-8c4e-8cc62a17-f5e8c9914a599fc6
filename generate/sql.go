@@ -14,16 +14,16 @@ type Column struct {
 	Final bool // utility flag for setting types, finalized when type is known
 }
 
-// GenerateCreateDDL creates CREATE statements based on the tableName and the columns.
+// GenerateCreateDDL creates a CREATE TABLE IF NOT EXISTS statement based on the
+// tableName and the columns. The table is never dropped: resuming a run must
+// preserve the rows of blocks that were already confirmed.
 func GenerateCreateDDL(tableName string, cols map[string]cty.Value) (string, error) {
 	columns, err := GenerateColumns(cols)
 	if err != nil {
 		return "", err
 	}
 
-	ddl := fmt.Sprintf("DROP TABLE IF EXISTS %s;\n", tableName)
-
-	ddl += fmt.Sprintf("CREATE TABLE %s (\n\tid SERIAL PRIMARY KEY,\n", tableName)
+	ddl := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (\n\tid SERIAL PRIMARY KEY,\n", tableName)
 	for _, col := range columns {
 		ddl += fmt.Sprintf("\t%s %s,\n", col.Name, col.Type)
 	}
