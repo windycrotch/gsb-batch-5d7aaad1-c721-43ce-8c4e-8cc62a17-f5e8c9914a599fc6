@@ -96,11 +96,11 @@ func TestRepositories_Smoke(t *testing.T) {
 		t.Errorf("expected active status, got %s", gotLoan.Status(time.Now().UTC()))
 	}
 
-	if err := store.Loans.MarkReturned(ctx, loan.ID, time.Now().UTC()); err != nil {
+	if err := store.Loans.MarkReturned(ctx, loan.ID, loan.Version, time.Now().UTC()); err != nil {
 		t.Fatalf("mark returned: %v", err)
 	}
-	if err := store.Loans.MarkReturned(ctx, loan.ID, time.Now().UTC()); err != ErrAlreadyReturned {
-		t.Errorf("expected ErrAlreadyReturned on double-return, got %v", err)
+	if err := store.Loans.MarkReturned(ctx, loan.ID, loan.Version, time.Now().UTC()); !errors.Is(err, ErrLoanNotOpen) {
+		t.Errorf("expected ErrLoanNotOpen on double-return, got %v", err)
 	}
 	if err := store.Books.IncrementAvailable(ctx, book.ID); err != nil {
 		t.Fatalf("increment available: %v", err)

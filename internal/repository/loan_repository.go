@@ -16,7 +16,7 @@ type LoanRepository struct{ db Querier }
 func NewLoanRepository(db Querier) *LoanRepository { return &LoanRepository{db: db} }
 
 const loanSelectJoined = `
-	SELECT l.id, l.book_id, b.title, l.borrower_id, br.name, l.borrowed_at, l.due_at, l.returned_at, l.created_at
+	SELECT l.id, l.book_id, b.title, l.borrower_id, br.name, l.borrowed_at, l.due_at, l.returned_at, l.closed_at, l.created_at, l.version
 	FROM loans l
 	JOIN books b ON b.id = l.book_id
 	JOIN borrowers br ON br.id = l.borrower_id`
@@ -24,7 +24,7 @@ const loanSelectJoined = `
 func scanLoan(row interface{ Scan(...any) error }) (models.Loan, error) {
 	var l models.Loan
 	err := row.Scan(&l.ID, &l.BookID, &l.BookTitle, &l.BorrowerID, &l.BorrowerName,
-		&l.BorrowedAt, &l.DueAt, &l.ReturnedAt, &l.CreatedAt)
+		&l.BorrowedAt, &l.DueAt, &l.ReturnedAt, &l.ClosedAt, &l.CreatedAt, &l.Version)
 	return l, err
 }
 
@@ -83,13 +83,15 @@ func (r *LoanRepository) List(ctx context.Context, filter LoanFilter, limit, off
 	}
 	switch filter.Status {
 	case models.LoanStatusActive:
-		where = append(where, "l.returned_at IS NULL AND l.due_at >= ?")
+		where = append(where, "l.returned_at IS NULL AND l.closed_at IS NULL AND l.due_at >= ?")
 		args = append(args, time.Now().UTC())
 	case models.LoanStatusOverdue:
-		where = append(where, "l.returned_at IS NULL AND l.due_at < ?")
+		where = append(where, "l.returned_at IS NULL AND l.closed_at IS NULL AND l.due_at < ?")
 		args = append(args, time.Now().UTC())
 	case models.LoanStatusReturned:
 		where = append(where, "l.returned_at IS NOT NULL")
+	case models.LoanStatusLost:
+		where = append(where, "l.closed_at IS NOT NULL")
 	}
 	whereClause := strings.Join(where, " AND ")
 
@@ -117,15 +119,20 @@ func (r *LoanRepository) List(ctx context.Context, filter LoanFilter, limit, off
 	return loans, total, rows.Err()
 }
 
-// MarkReturned sets returned_at, but only for a loan that isn't already
-// returned — the WHERE clause makes this idempotent under a race (two
-// concurrent "return this loan" requests): only the first affects a row,
-// the second gets ErrAlreadyReturned instead of silently overwriting the
-// original return timestamp.
-func (r *LoanRepository) MarkReturned(ctx context.Context, loanID int64, returnedAt time.Time) error {
+// MarkReturned sets returned_at, but only for a loan that is still open
+// and still at the version the caller read. Two guards make this safe
+// under a race: returned_at/closed_at IS NULL rejects any loan already in
+// a terminal state, while version = ? is the optimistic-concurrency token
+// that rejects a request whose snapshot went stale (a concurrent renew,
+// return, or closure committed first). Either way the loser affects zero
+// rows (or hits a SQLITE_BUSY_SNAPSHOT, see IsSnapshotConflict) instead of
+// silently overwriting the original timestamp or crediting a lost copy
+// back into the available pool.
+func (r *LoanRepository) MarkReturned(ctx context.Context, loanID int64, expectedVersion int64, returnedAt time.Time) error {
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE loans SET returned_at = ? WHERE id = ? AND returned_at IS NULL`,
-		returnedAt, loanID,
+		`UPDATE loans SET returned_at = ?, version = version + 1
+		 WHERE id = ? AND returned_at IS NULL AND closed_at IS NULL AND version = ?`,
+		returnedAt, loanID, expectedVersion,
 	)
 	if err != nil {
 		return fmt.Errorf("mark loan %d returned: %w", loanID, err)
@@ -135,15 +142,78 @@ func (r *LoanRepository) MarkReturned(ctx context.Context, loanID int64, returne
 		return fmt.Errorf("read rows affected: %w", err)
 	}
 	if n == 0 {
-		// Distinguish "loan doesn't exist" from "loan exists but is
-		// already returned" — the caller (service layer) maps these to
-		// different, more useful error messages.
+		// Distinguish "loan doesn't exist" from "loan exists but is no
+		// longer open (or moved to a newer version)" — the caller (service
+		// layer) maps these to different, more useful error messages.
 		if _, getErr := r.GetByID(ctx, loanID); errors.Is(getErr, ErrNotFound) {
 			return ErrNotFound
 		}
-		return ErrAlreadyReturned
+		return ErrLoanNotOpen
 	}
 	return nil
 }
 
-var ErrAlreadyReturned = errors.New("loan has already been returned")
+// RenewDue moves the due date to newDueAt, but only while the loan is
+// still open and still at the version the caller read. The version
+// compare-and-swap is what makes two concurrent renew requests safe: the
+// first commit bumps version, so the second's WHERE matches no row (or its
+// stale snapshot is rejected with SQLITE_BUSY_SNAPSHOT) and it gets
+// ErrLoanNotRenewable instead of silently renewing twice. A renew racing a
+// return or a lost-book closure loses for the same reason. The "not yet
+// overdue" rule is enforced by the service's pre-check before this runs;
+// an overdue loan never reaches this method.
+func (r *LoanRepository) RenewDue(ctx context.Context, loanID int64, expectedVersion int64, newDueAt time.Time) error {
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE loans SET due_at = ?, version = version + 1
+		 WHERE id = ? AND returned_at IS NULL AND closed_at IS NULL AND version = ?`,
+		newDueAt, loanID, expectedVersion,
+	)
+	if err != nil {
+		return fmt.Errorf("renew loan %d: %w", loanID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read rows affected: %w", err)
+	}
+	if n == 0 {
+		if _, getErr := r.GetByID(ctx, loanID); errors.Is(getErr, ErrNotFound) {
+			return ErrNotFound
+		}
+		return ErrLoanNotRenewable
+	}
+	return nil
+}
+
+// MarkLost closes a loan as a lost book, but only while it is still open
+// and still at the version the caller read. As with MarkReturned, the open
+// state and version guards serialize the terminal transitions: a closure
+// racing a return/renew, or a second closure attempt, affects zero rows (or
+// trips the stale-snapshot check) and the caller maps that to a conflict.
+// It never touches books.available_copies — the lost copy stays out of the
+// pool.
+func (r *LoanRepository) MarkLost(ctx context.Context, loanID int64, expectedVersion int64, closedAt time.Time) error {
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE loans SET closed_at = ?, version = version + 1
+		 WHERE id = ? AND returned_at IS NULL AND closed_at IS NULL AND version = ?`,
+		closedAt, loanID, expectedVersion,
+	)
+	if err != nil {
+		return fmt.Errorf("close loan %d as lost: %w", loanID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read rows affected: %w", err)
+	}
+	if n == 0 {
+		if _, getErr := r.GetByID(ctx, loanID); errors.Is(getErr, ErrNotFound) {
+			return ErrNotFound
+		}
+		return ErrLoanNotOpen
+	}
+	return nil
+}
+
+var (
+	ErrLoanNotOpen      = errors.New("loan is not open")
+	ErrLoanNotRenewable = errors.New("loan cannot be renewed")
+)

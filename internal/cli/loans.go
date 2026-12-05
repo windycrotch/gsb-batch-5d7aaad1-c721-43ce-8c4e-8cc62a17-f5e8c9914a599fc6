@@ -72,6 +72,45 @@ func (c *Client) Return(id string) (*Loan, error) {
 	return &out.Data, nil
 }
 
+// Renew extends an open loan's due date. days <= 0 means the server's
+// default period (14 days); an empty JSON object is sent so the optional
+// body still parses as valid JSON.
+func (c *Client) Renew(id string, days int) (*Loan, error) {
+	body := map[string]interface{}{}
+	if days > 0 {
+		body["loanPeriodDays"] = days
+	}
+	resp, err := c.do(http.MethodPost, "/api/v1/loans/"+id+"/renew", body, nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.status != http.StatusOK {
+		return nil, resp.err()
+	}
+	var out dataEnvelope[Loan]
+	if err := resp.decode(&out); err != nil {
+		return nil, err
+	}
+	return &out.Data, nil
+}
+
+// ReportLost closes a loan as a lost book; its copy is not returned to
+// the available pool.
+func (c *Client) ReportLost(id string) (*Loan, error) {
+	resp, err := c.do(http.MethodPost, "/api/v1/loans/"+id+"/report-lost", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.status != http.StatusOK {
+		return nil, resp.err()
+	}
+	var out dataEnvelope[Loan]
+	if err := resp.decode(&out); err != nil {
+		return nil, err
+	}
+	return &out.Data, nil
+}
+
 func printLoansTable(loans []Loan) {
 	// Formatted separately from renderTable (rather than reusing it) so
 	// the trailing STATUS column can also be colorized by value — same
@@ -114,9 +153,10 @@ func colorizeLoanRow(line string) string {
 func newLoansCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "loans",
-		Short: "Manage loans (list, get, borrow, return)",
+		Short: "Manage loans (list, get, borrow, return, renew, report-lost)",
 	}
-	cmd.AddCommand(newLoansListCmd(), newLoansGetCmd(), newLoansBorrowCmd(), newLoansReturnCmd())
+	cmd.AddCommand(newLoansListCmd(), newLoansGetCmd(), newLoansBorrowCmd(), newLoansReturnCmd(),
+		newLoansRenewCmd(), newLoansReportLostCmd())
 	return cmd
 }
 
@@ -190,6 +230,41 @@ func newLoansReturnCmd() *cobra.Command {
 				return err
 			}
 			fmt.Println(ok(fmt.Sprintf("Returned loan %s", cyan("#"+args[0]))))
+			return printJSON(loan)
+		},
+	}
+}
+
+func newLoansRenewCmd() *cobra.Command {
+	var days int
+	c := &cobra.Command{
+		Use:   "renew <id>",
+		Short: "Renew an open, non-overdue loan (extends its due date)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			loan, err := clientFromFlags().Renew(args[0], days)
+			if err != nil {
+				return err
+			}
+			fmt.Println(ok(fmt.Sprintf("Renewed loan %s — new due date %s", cyan("#"+args[0]), yellow(loan.DueAt))))
+			return printJSON(loan)
+		},
+	}
+	c.Flags().IntVar(&days, "days", 14, "new loan period in days")
+	return c
+}
+
+func newLoansReportLostCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "report-lost <id>",
+		Short: "Close an open loan as a lost book (the copy is not returned to the shelf)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			loan, err := clientFromFlags().ReportLost(args[0])
+			if err != nil {
+				return err
+			}
+			fmt.Println(ok(fmt.Sprintf("Closed loan %s as lost", cyan("#"+args[0]))))
 			return printJSON(loan)
 		},
 	}

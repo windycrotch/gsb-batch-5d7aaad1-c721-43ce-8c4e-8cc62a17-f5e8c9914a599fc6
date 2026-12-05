@@ -115,7 +115,8 @@ components:
         borrowedAt: { type: string, format: date-time }
         dueAt: { type: string, format: date-time }
         returnedAt: { type: string, format: date-time, nullable: true }
-        status: { type: string, enum: [active, overdue, returned], readOnly: true }
+        closedAt: { type: string, format: date-time, nullable: true, description: "Set when the loan is closed as a lost book." }
+        status: { type: string, enum: [active, overdue, returned, lost], readOnly: true }
         createdAt: { type: string, format: date-time }
 
   parameters:
@@ -524,7 +525,7 @@ paths:
         - $ref: '#/components/parameters/pageSizeParam'
         - { name: bookId, in: query, schema: { type: integer, format: int64 } }
         - { name: borrowerId, in: query, schema: { type: integer, format: int64 } }
-        - { name: status, in: query, schema: { type: string, enum: [active, overdue, returned] } }
+        - { name: status, in: query, schema: { type: string, enum: [active, overdue, returned, lost] } }
       responses:
         "200":
           description: Paginated loan list
@@ -601,7 +602,62 @@ paths:
         "401": { $ref: '#/components/responses/Unauthorized' }
         "404": { $ref: '#/components/responses/NotFound' }
         "409":
-          description: Loan has already been returned
+          description: Loan is no longer open (already returned, closed as lost, or modified concurrently)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/loans/{id}/renew:
+    parameters:
+      - $ref: '#/components/parameters/idParam'
+    post:
+      tags: [Loans]
+      summary: Renew an open, non-overdue loan (recompute its due date from now)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                loanPeriodDays: { type: integer, default: 14, minimum: 1, maximum: 365, description: "New loan period in days; defaults to 14 when omitted." }
+      responses:
+        "200":
+          description: Renewed — the loan stays active and its copy remains claimed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: '#/components/schemas/Loan' } }
+        "400": { $ref: '#/components/responses/ValidationError' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409":
+          description: Loan is returned, closed as lost, overdue, or was modified concurrently
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/loans/{id}/report-lost:
+    parameters:
+      - $ref: '#/components/parameters/idParam'
+    post:
+      tags: [Loans]
+      summary: Close an open loan as a lost book (the copy is NOT returned to the catalog)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Closed as lost — the loan becomes a terminal "lost" state and its copy stays unreturned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { data: { $ref: '#/components/schemas/Loan' } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409":
+          description: Loan is no longer open (already returned or closed), or was modified concurrently
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

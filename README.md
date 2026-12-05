@@ -104,7 +104,9 @@ Full detail in [`openapi.yaml`](./openapi.yaml). Every response is wrapped in a 
 | `PUT` | `.../{id}` | **Bearer JWT** | Update |
 | `DELETE` | `.../{id}` | **Bearer JWT** | Delete (fails with `409` if referenced by other rows, e.g. an author with books) |
 | `POST` | `/api/v1/loans` | **Bearer JWT** | Borrow: `{bookId, borrowerId, loanPeriodDays?}` — `409` if no copies are available |
-| `POST` | `/api/v1/loans/{id}/return` | **Bearer JWT** | Return — `409` if already returned |
+| `POST` | `/api/v1/loans/{id}/return` | **Bearer JWT** | Return — `409` if the loan is no longer open |
+| `POST` | `/api/v1/loans/{id}/renew` | **Bearer JWT** | Renew an open, non-overdue loan: optional `{loanPeriodDays?}` (default 14); due date recomputed from now, copies unchanged — `409` if returned, lost, or overdue |
+| `POST` | `/api/v1/loans/{id}/report-lost` | **Bearer JWT** | Close an open loan as a lost book (terminal `lost` state); the copy is **not** returned to the pool — `409` if the loan is already returned or closed |
 
 ### Testing the API with Postman or Bruno
 
@@ -184,9 +186,9 @@ make check            # vet + lint + test + gosec
 
 Coverage spans every layer against a real (in-memory) SQLite connection — no mocks for the database:
 
-- **`internal/repository`** — schema application/idempotency, joins, unique/FK constraint mapping, the borrow/return copy-count race guard (`available_copies > 0` in the `UPDATE`'s `WHERE` clause), transaction rollback.
-- **`internal/service`** — borrow/return business rules (no-copies-available, double-return, nonexistent book/borrower), overdue-status filtering.
-- **`internal/handler`** — full HTTP flow through the real router and middleware chain: auth enforcement, validation-error response shape, and an end-to-end create-author → create-book → create-borrower → borrow → confirm-zero-availability → attempt-second-borrow-gets-409 → return → confirm-availability-restored → delete-blocked-by-FK walk.
+- **`internal/repository`** — schema application/idempotency + versioned migrations, joins, unique/FK constraint mapping, the borrow copy-count race guard (`available_copies > 0` in the `UPDATE`'s `WHERE` clause), optimistic-concurrency version CAS on every loan transition, deterministic stale-snapshot conflict tests, and transaction rollback.
+- **`internal/service`** — borrow/return/renew/report-lost business rules (no-copies-available, double-return, renewing a returned/overdue/closed loan, double closure), lost-book copy handling, overdue/lost-status filtering, and concurrent-request invariants (exactly-one-winner terminal transitions, copy count never negative or over total).
+- **`internal/handler`** — full HTTP flow through the real router and middleware chain: auth enforcement, validation-error response shape, an end-to-end create-author → create-borrower → borrow → confirm-zero-availability → attempt-second-borrow-gets-409 → return → confirm-availability-restored → delete-blocked-by-FK walk, plus renew/report-lost happy paths, 404/409/400 error mapping, and concurrent endpoint races.
 
 ## Project structure
 

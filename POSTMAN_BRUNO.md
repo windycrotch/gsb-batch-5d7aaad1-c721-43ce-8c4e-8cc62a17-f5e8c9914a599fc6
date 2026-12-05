@@ -76,6 +76,10 @@ Content-Type: application/json
 | `GET` a nonexistent book | `404` `"book not found"` |
 | Delete an author with books | `409` `"author has books in the catalog and cannot be deleted"` |
 | Return an already-returned loan | `409` |
+| Renew a returned, overdue, or closed loan | `409` |
+| Close an already-returned or already-closed loan as lost | `409` |
+| Renew with `loanPeriodDays` outside 1–365 | `400` |
+| Renew / report-lost a nonexistent loan | `404` `"loan not found"` |
 
 The **Cleanup** folder in both collections walks through every one of these deliberately, in order, against real data created earlier in the same run.
 

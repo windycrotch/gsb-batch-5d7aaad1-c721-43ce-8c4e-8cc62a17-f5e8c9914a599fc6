@@ -115,6 +115,8 @@ func printReplHelp() {
 		{`loans list | get <id>`, ""},
 		{`loans borrow --book-id N --borrower-id N [--days N]`, ""},
 		{`loans return <id>`, ""},
+		{`loans renew <id> [--days N]`, ""},
+		{`loans report-lost <id>`, ""},
 		{`clear`, "Clear the screen"},
 		{`exit | quit`, "Leave the REPL"},
 	} {

@@ -1,0 +1,24 @@
+meta {
+  name: Renew Loan (default 14 days)
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/api/v1/loans/{{loanId}}/renew
+  body: none
+  auth: inherit
+}
+
+tests {
+  const body = res.getBody();
+  test("status 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("loan stays active", function() {
+    expect(body.data.status).to.eql('active');
+  });
+  test("loan id unchanged", function() {
+    expect(String(body.data.id)).to.eql(bru.getVar("loanId"));
+  });
+}

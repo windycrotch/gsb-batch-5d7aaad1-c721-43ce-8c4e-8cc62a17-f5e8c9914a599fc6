@@ -110,7 +110,7 @@ func TestLoanRepository_List_FilterByStatus(t *testing.T) {
 	}
 	// returned's ReturnedAt has to be set via MarkReturned since Create
 	// doesn't accept it directly.
-	if err := store.Loans.MarkReturned(ctx, returned.ID, returnedAt); err != nil {
+	if err := store.Loans.MarkReturned(ctx, returned.ID, returned.Version, returnedAt); err != nil {
 		t.Fatalf("mark returned: %v", err)
 	}
 
@@ -143,7 +143,7 @@ func TestLoanRepository_List_FilterByStatus(t *testing.T) {
 
 func TestLoanRepository_MarkReturned_NotFound(t *testing.T) {
 	store := newTestDB(t)
-	if err := store.Loans.MarkReturned(context.Background(), 9999, time.Now()); err != ErrNotFound {
+	if err := store.Loans.MarkReturned(context.Background(), 9999, 0, time.Now()); err != ErrNotFound {
 		t.Errorf("expected ErrNotFound, got %v", err)
 	}
 }

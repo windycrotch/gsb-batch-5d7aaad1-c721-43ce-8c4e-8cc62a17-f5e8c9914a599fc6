@@ -110,6 +110,12 @@ func newFakeServer(t *testing.T) *httptest.Server {
 	mux.HandleFunc("POST /api/v1/loans/{id}/return", func(w http.ResponseWriter, r *http.Request) {
 		writeData(w, http.StatusOK, Loan{ID: 1, BookID: 1, BorrowerID: 1, Status: "returned"})
 	})
+	mux.HandleFunc("POST /api/v1/loans/{id}/renew", func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, http.StatusOK, Loan{ID: 1, BookID: 1, BorrowerID: 1, Status: "active"})
+	})
+	mux.HandleFunc("POST /api/v1/loans/{id}/report-lost", func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, http.StatusOK, Loan{ID: 1, BookID: 1, BorrowerID: 1, Status: "lost"})
+	})
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -250,6 +256,21 @@ func TestClient_LoansFlow(t *testing.T) {
 	returned, err := c.Return("1")
 	if err != nil || returned.Status != "returned" {
 		t.Fatalf("Return = %+v, %v", returned, err)
+	}
+
+	renewed, err := c.Renew("1", 21)
+	if err != nil || renewed.Status != "active" {
+		t.Fatalf("Renew = %+v, %v", renewed, err)
+	}
+	// days <= 0 means the server default and must not send the field.
+	renewed, err = c.Renew("1", 0)
+	if err != nil || renewed.Status != "active" {
+		t.Fatalf("Renew (default period) = %+v, %v", renewed, err)
+	}
+
+	lost, err := c.ReportLost("1")
+	if err != nil || lost.Status != "lost" {
+		t.Fatalf("ReportLost = %+v, %v", lost, err)
 	}
 }
 

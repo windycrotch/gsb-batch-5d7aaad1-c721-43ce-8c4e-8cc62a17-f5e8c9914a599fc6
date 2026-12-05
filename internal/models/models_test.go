@@ -39,6 +39,21 @@ func TestLoan_Status(t *testing.T) {
 			loan: Loan{DueAt: now},
 			want: LoanStatusActive,
 		},
+		{
+			name: "lost — a closed loan even while within the due window",
+			loan: Loan{DueAt: now.Add(24 * time.Hour), ClosedAt: &now},
+			want: LoanStatusLost,
+		},
+		{
+			name: "lost — a closed loan whose due date has passed is not overdue",
+			loan: Loan{DueAt: now.Add(-24 * time.Hour), ClosedAt: &now},
+			want: LoanStatusLost,
+		},
+		{
+			name: "returned takes priority over a closed timestamp",
+			loan: Loan{DueAt: now.Add(-24 * time.Hour), ReturnedAt: &now, ClosedAt: &now},
+			want: LoanStatusReturned,
+		},
 	}
 
 	for _, tc := range cases {
@@ -81,5 +96,24 @@ func TestLoan_MarshalJSON_IncludesDerivedStatus(t *testing.T) {
 	}
 	if decoded["status"] != "returned" {
 		t.Errorf("expected marshaled status=returned once ReturnedAt is set, got %+v", decoded["status"])
+	}
+
+	// A closed (lost) loan serializes the derived status and its closedAt.
+	l.ReturnedAt = nil
+	closedAt := time.Now()
+	l.ClosedAt = &closedAt
+	data, err = json.Marshal(l)
+	if err != nil {
+		t.Fatalf("Marshal (lost) failed: %v", err)
+	}
+	decoded = nil
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("output isn't valid JSON: %v", err)
+	}
+	if decoded["status"] != "lost" {
+		t.Errorf("expected marshaled status=lost once ClosedAt is set, got %+v", decoded["status"])
+	}
+	if _, ok := decoded["closedAt"]; !ok {
+		t.Error("expected closedAt to be present in the marshaled loan")
 	}
 }

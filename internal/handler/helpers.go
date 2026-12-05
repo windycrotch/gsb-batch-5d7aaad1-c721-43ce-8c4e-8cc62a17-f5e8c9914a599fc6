@@ -2,6 +2,8 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -18,6 +20,34 @@ func decodeAndValidate(r *http.Request, dst any) error {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return apperror.Validation("invalid JSON request body", map[string]string{"body": err.Error()})
+	}
+	return validator.Struct(dst)
+}
+
+// decodeOptionalAndValidate is decodeAndValidate for endpoints whose whole
+// body is optional (e.g. renew with a default loan period): no body at all
+// leaves dst at its zero values and validates fine; an empty JSON object
+// does the same; anything present still has to be valid JSON, known
+// fields, and pass struct-tag validation.
+func decodeOptionalAndValidate(r *http.Request, dst any) error {
+	if r.Body == nil || r.ContentLength == 0 {
+		return validator.Struct(dst)
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return validator.Struct(dst)
+		}
+		return apperror.Validation("invalid JSON request body", map[string]string{"body": err.Error()})
+	}
+	// Reject trailing content (a second JSON value, etc.) rather than
+	// silently ignoring it.
+	var extra any
+	if err := dec.Decode(&extra); err != nil && !errors.Is(err, io.EOF) {
+		return apperror.Validation("invalid JSON request body", map[string]string{"body": err.Error()})
+	} else if err == nil {
+		return apperror.Validation("invalid JSON request body", map[string]string{"body": "multiple JSON values"})
 	}
 	return validator.Struct(dst)
 }

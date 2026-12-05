@@ -41,6 +41,44 @@ func (h *Handler) Return(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, requestID(r), loan)
 }
 
+// Renew extends an open, non-overdue loan's due date.
+// POST /api/v1/loans/{id}/renew
+func (h *Handler) Renew(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		response.Error(w, requestID(r), err)
+		return
+	}
+	var req RenewLoanRequest
+	if err := decodeOptionalAndValidate(r, &req); err != nil {
+		response.Error(w, requestID(r), err)
+		return
+	}
+	period := time.Duration(req.LoanPeriodDays) * 24 * time.Hour
+	loan, err := h.services.Loans.Renew(r.Context(), id, period)
+	if err != nil {
+		response.Error(w, requestID(r), err)
+		return
+	}
+	response.JSON(w, requestID(r), loan)
+}
+
+// ReportLost closes an open loan as a lost book without returning its
+// copy to the available pool. POST /api/v1/loans/{id}/report-lost
+func (h *Handler) ReportLost(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		response.Error(w, requestID(r), err)
+		return
+	}
+	loan, err := h.services.Loans.ReportLost(r.Context(), id)
+	if err != nil {
+		response.Error(w, requestID(r), err)
+		return
+	}
+	response.JSON(w, requestID(r), loan)
+}
+
 func (h *Handler) GetLoan(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {

@@ -1,0 +1,21 @@
+meta {
+  name: Report Loan Lost (copy stays unreturned)
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/api/v1/loans/{{loanId}}/report-lost
+  body: none
+  auth: inherit
+}
+
+tests {
+  const body = res.getBody();
+  test("status 200", function() {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("status is lost", function() {
+    expect(body.data.status).to.eql('lost');
+  });
+}

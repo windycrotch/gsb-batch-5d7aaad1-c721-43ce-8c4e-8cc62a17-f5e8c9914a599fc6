@@ -57,3 +57,10 @@ type BorrowRequest struct {
 	BorrowerID     int64 `json:"borrowerId" validate:"required,min=1"`
 	LoanPeriodDays int   `json:"loanPeriodDays" validate:"omitempty,min=1,max=365"`
 }
+
+// RenewLoanRequest is optional entirely: an empty body renews for the
+// default 14 days. When loanPeriodDays is present it must be a positive
+// number of days (same 1..365 bound as the original borrow).
+type RenewLoanRequest struct {
+	LoanPeriodDays int `json:"loanPeriodDays" validate:"omitempty,min=1,max=365"`
+}

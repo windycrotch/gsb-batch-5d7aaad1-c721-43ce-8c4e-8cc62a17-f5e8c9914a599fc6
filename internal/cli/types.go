@@ -38,6 +38,7 @@ type Loan struct {
 	BorrowedAt   string `json:"borrowedAt"`
 	DueAt        string `json:"dueAt"`
 	ReturnedAt   string `json:"returnedAt,omitempty"`
+	ClosedAt     string `json:"closedAt,omitempty"`
 	Status       string `json:"status"`
 }
 

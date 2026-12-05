@@ -53,6 +53,7 @@ const (
 	LoanStatusActive   LoanStatus = "active"
 	LoanStatusOverdue  LoanStatus = "overdue"
 	LoanStatusReturned LoanStatus = "returned"
+	LoanStatusLost     LoanStatus = "lost"
 )
 
 // Loan is a single checkout of one copy of a Book by a Borrower.
@@ -65,27 +66,41 @@ type Loan struct {
 	BorrowedAt   time.Time  `json:"borrowedAt"`
 	DueAt        time.Time  `json:"dueAt"`
 	ReturnedAt   *time.Time `json:"returnedAt,omitempty"`
+	ClosedAt     *time.Time `json:"closedAt,omitempty"` // set when the loan is closed as a lost book
 	CreatedAt    time.Time  `json:"createdAt"`
+
+	// Version is the optimistic-concurrency token, not part of the public
+	// JSON shape. Every state transition (renew/return/close) bumps it, and
+	// conditional UPDATEs only match the version the caller read, so two
+	// requests racing from the same snapshot can't both succeed.
+	Version int64 `json:"-"`
 }
 
-// Status derives the loan's current status. Doing this as a method rather
+// Status derives the loan's current state. Doing this as a method rather
 // than a stored column means a loan can never be "returned" in the
-// database while its ReturnedAt is somehow nil, or "overdue" after being
-// returned — there is exactly one source of truth (ReturnedAt, DueAt).
+// database while its ReturnedAt is somehow nil, "lost" while ClosedAt is
+// nil, or "overdue" after being finalized — there is exactly one source
+// of truth (ReturnedAt, ClosedAt, DueAt). A closed (lost) loan is a
+// terminal state: it is never reported as active or overdue even though
+// its due date may have passed.
 func (l Loan) Status(now time.Time) LoanStatus {
-	if l.ReturnedAt != nil {
+	switch {
+	case l.ReturnedAt != nil:
 		return LoanStatusReturned
-	}
-	if now.After(l.DueAt) {
+	case l.ClosedAt != nil:
+		return LoanStatusLost
+	case now.After(l.DueAt):
 		return LoanStatusOverdue
+	default:
+		return LoanStatusActive
 	}
-	return LoanStatusActive
 }
 
 // MarshalJSON includes the derived Status alongside the stored fields,
 // computed fresh at serialization time — so API responses never need
-// clients to reimplement the active/overdue/returned logic themselves
-// from raw timestamps, and the value can never drift from Status().
+// clients to reimplement the active/overdue/returned/lost logic
+// themselves from raw timestamps, and the value can never drift from
+// Status().
 func (l Loan) MarshalJSON() ([]byte, error) {
 	type alias Loan
 	return json.Marshal(struct {

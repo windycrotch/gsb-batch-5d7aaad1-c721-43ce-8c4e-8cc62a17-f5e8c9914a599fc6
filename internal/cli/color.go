@@ -94,7 +94,8 @@ func colorizeLeadingField(line string) string {
 
 // statusColor maps a loan status to a color carrying its usual
 // connotation: active is fine (green), overdue needs attention (red),
-// returned is done-and-neutral (dim) rather than a fourth arbitrary hue.
+// the terminal states (returned, lost) are done-and-neutral (dim) rather
+// than a fourth arbitrary hue.
 func statusColor(status string) func(string) string {
 	switch status {
 	case "active":
