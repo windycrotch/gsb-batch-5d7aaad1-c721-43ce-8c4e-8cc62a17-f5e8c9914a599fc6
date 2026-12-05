@@ -28,6 +28,12 @@ type ServerConn struct {
 	// default global client ID factory
 	clientIDs id.IDFactory
 
+	// claimClientID, when set, validates a client-demanded fixed ID (the
+	// ClientIDAcquire=false path). A nil/error result rejects the handshake
+	// without touching any live session. Listener-scoped registries use it
+	// to enforce unique ClientIDs across reconnects.
+	claimClientID func(clientID uint64, meta []byte) (uint64, error)
+
 	closeOnce *sync.Once
 }
 
@@ -78,6 +84,28 @@ func OptionServerConnBufferSize(read, write int) ServerConnOption {
 func OptionServerConnClientID(clientID uint64) ServerConnOption {
 	return func(sc *ServerConn) {
 		sc.clientID = clientID
+	}
+}
+
+// OptionServerConnIDFactory replaces the default process-global ID factory
+// used when a client asks the server to allocate its ClientID. Listeners
+// inject a factory scoped to themselves so IDs stay unique across their
+// live sessions instead of sharing one global counter.
+func OptionServerConnIDFactory(factory id.IDFactory) ServerConnOption {
+	return func(sc *ServerConn) {
+		if factory != nil {
+			sc.clientIDs = factory
+		}
+	}
+}
+
+// OptionServerConnClaimFunc installs a validator for client-demanded fixed
+// IDs (ClientIDAcquire=false). Returning an error rejects the handshake and
+// the connection is closed by the caller. A returned non-zero ID overrides
+// the demanded one.
+func OptionServerConnClaimFunc(fn func(clientID uint64, meta []byte) (uint64, error)) ServerConnOption {
+	return func(sc *ServerConn) {
+		sc.claimClientID = fn
 	}
 }
 
@@ -409,18 +437,40 @@ func (sc *ServerConn) handleInConnPacket(pkt *packet.ConnPacket) iodefine.IORet 
 		if atomic.LoadUint64(&sc.clientID) == 0 && err == nil {
 			// if delegate returns 0 meaning use a ID by inner
 			newClientID, err = sc.clientIDs.GetIDByMeta(sc.meta)
+			if err == nil {
+				// Even inner-allocated IDs must not collide with a live
+				// session when a registry-backed claim hook is present.
+				if sc.claimClientID != nil {
+					newClientID, err = sc.claimClientID(newClientID, sc.meta)
+				}
+			}
 			atomic.StoreUint64(&sc.clientID, newClientID)
 		}
 		if err != nil {
 			sc.log.Warnf("get ID err: %s, clientID: %d, packetID: %d, remote: %s, meta: %s",
 				err, sc.clientID, pkt.ID(), sc.netconn.RemoteAddr(), string(sc.meta))
-			retPkt := sc.pf.NewConnAckPacket(pkt.PacketID, sc.clientID, err)
-			go func() { sc.sendToWriteIn(retPkt) }() //nolint:errcheck
+			sc.rejectHandshake(pkt.PacketID, sc.clientID, err)
 			return iodefine.IOSuccess
 		}
 	} else {
+		// Client demands a fixed ID. When a registry-backed claim hook is
+		// installed, reject the handshake while a live session still holds
+		// the ID instead of silently duplicating it.
+		clientID := pkt.ClientID
+		if sc.claimClientID != nil {
+			clientID, err = sc.claimClientID(pkt.ClientID, sc.meta)
+			if err != nil {
+				sc.log.Warnf("claim clientID err: %s, wanted clientID: %d, packetID: %d, remote: %s, meta: %s",
+					err, pkt.ClientID, pkt.ID(), sc.netconn.RemoteAddr(), string(sc.meta))
+				sc.rejectHandshake(pkt.PacketID, pkt.ClientID, err)
+				return iodefine.IOSuccess
+			}
+		}
+		if clientID == 0 {
+			clientID = pkt.ClientID
+		}
 		// TODO server must use this clientID, we should check if the clientID legal
-		atomic.StoreUint64(&sc.clientID, pkt.ClientID)
+		atomic.StoreUint64(&sc.clientID, clientID)
 	}
 
 	if pkt.ConnData.StreamReset == packet.StreamResetV1 && pkt.ConnData.FlowControl == packet.FlowControlV1 {
@@ -435,8 +485,7 @@ func (sc *ServerConn) handleInConnPacket(pkt *packet.ConnPacket) iodefine.IORet 
 			sc.log.Errorf("online err: %s, clientID: %d, packetID: %d, remote: %s, meta: %s",
 				err, sc.clientID, pkt.ID(), sc.netconn.RemoteAddr(), string(sc.meta))
 
-			retPkt := sc.pf.NewConnAckPacket(pkt.PacketID, sc.clientID, err)
-			go func() { sc.sendToWriteIn(retPkt) }() //nolint:errcheck
+			sc.rejectHandshake(pkt.PacketID, sc.clientID, err)
 			return iodefine.IOSuccess
 		}
 	}
@@ -541,6 +590,30 @@ func (sc *ServerConn) Close() {
 
 func (sc *ServerConn) closeWrapper(_ *yafsm.Event) {
 	sc.Close()
+}
+
+// rejectHandshake answers a failed ConnPacket with an error ConnAck and then
+// terminates the transport. The ack is admitted through the normal ordered
+// output path first; a short watchdog force-closes the socket if the peer
+// never drains it, so rejected handshakes cannot leak sessions or keep
+// handshake goroutines alive forever.
+func (sc *ServerConn) rejectHandshake(packetID, clientID uint64, handshakeErr error) {
+	retPkt := sc.pf.NewConnAckPacket(packetID, clientID, handshakeErr)
+	go func() {
+		if err := sc.sendToWriteIn(retPkt); err != nil {
+			sc.ForceClose()
+			return
+		}
+		// Give the writer one bounded chance to flush the ack onto the wire.
+		timer := sc.tmr.Add(2*time.Second, timer.WithHandler(func(*timer.Event) {
+			sc.ForceClose()
+		}))
+		// Once the transport finalizes the tick is no longer needed.
+		go func() {
+			<-sc.ctx.Done()
+			timer.Cancel()
+		}()
+	}()
 }
 
 // finish and reclaim resources

@@ -117,6 +117,10 @@ type End struct {
 	// End holds the default stream
 	*stream
 	onceClose *sync.Once
+	// forceOnce owns the transport-level force teardown so a watchdog can
+	// interrupt a graceful Close that is blocked on an unreachable peer
+	// without being swallowed by onceClose's in-flight execution.
+	forceOnce *sync.Once
 }
 
 func NewEnd(cn conn.Conn, multiplexer multiplexer.Multiplexer, options ...EndOption) (
@@ -127,6 +131,7 @@ func NewEnd(cn conn.Conn, multiplexer multiplexer.Multiplexer, options ...EndOpt
 		cn:          cn,
 		multiplexer: multiplexer,
 		onceClose:   new(sync.Once),
+		forceOnce:   new(sync.Once),
 	}
 	for _, opt := range options {
 		opt(end)
@@ -303,8 +308,15 @@ func (end *End) ClosedDialogue(dg multiplexer.Dialogue) {
 }
 
 // ForceClose stops all streams and the transport without a close handshake.
+// It also unblocks a concurrent graceful Close that is waiting on an
+// unreachable peer, so End.Close callers bounded by a watchdog return in
+// finite time. forceOnce makes these actions run exactly once even when a
+// graceful Close already holds onceClose.
 func (end *End) ForceClose() error {
-	end.onceClose.Do(func() {
+	end.forceOnce.Do(func() {
+		if aborter, ok := end.multiplexer.(interface{ AbortClose() }); ok {
+			aborter.AbortClose()
+		}
 		for _, st := range end.ListStreams() {
 			st.ForceClose()
 		}

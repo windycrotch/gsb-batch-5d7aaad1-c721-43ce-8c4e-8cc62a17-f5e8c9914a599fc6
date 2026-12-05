@@ -60,6 +60,11 @@ type dialogueMgr struct {
 
 	// close channel
 	closeCh chan struct{}
+	// abortCh is closed by AbortClose to unblock an in-flight graceful Close
+	// when the peer is unreachable. Close() then returns immediately and the
+	// normal readPkt-driven fini reclaims every dialogue.
+	abortCh   chan struct{}
+	abortOnce sync.Once
 
 	// dialogues
 	dialogueIDs     id.IDFactory // set nil in client
@@ -150,6 +155,7 @@ func NewDialogueMgr(cn conn.Conn, mpopts ...MultiplexerOption) (Multiplexer, err
 		dialogues:            make(map[uint64]*dialogue),
 		negotiatingDialogues: make(map[uint64]*dialogue),
 		closeCh:              make(chan struct{}),
+		abortCh:              make(chan struct{}),
 	}
 	dm.resets = make(map[uint64]*packet.StreamResetPacket)
 	dm.flowCtx, dm.flowCancel = context.WithCancel(context.Background())
@@ -499,9 +505,32 @@ func (dm *dialogueMgr) Close() {
 	}
 	dm.mtx.RUnlock()
 
-	wg.Wait()
+	// Wait for the dialogues, but allow AbortClose (triggered by a bounded
+	// End close against an unreachable peer) to cut the wait short. Resource
+	// reclamation still happens through readPkt -> fini once the transport
+	// underneath is force-closed.
+	waitDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+	case <-dm.abortCh:
+		dm.log.Debugf("dialogue manager close aborted, clientID: %d", dm.cn.ClientID())
+	}
 	close(dm.closeCh)
 	dm.log.Debugf("dialogue manager closed, clientID: %d", dm.cn.ClientID())
+}
+
+// AbortClose interrupts a graceful Close blocked on unreachable peers. It is
+// idempotent and safe to call when Close was never invoked. The transport
+// is expected to be force-closed by the caller; the manager's normal fini
+// path then reclaims all dialogues.
+func (dm *dialogueMgr) AbortClose() {
+	dm.abortOnce.Do(func() {
+		close(dm.abortCh)
+	})
 }
 
 func (dm *dialogueMgr) fini() {

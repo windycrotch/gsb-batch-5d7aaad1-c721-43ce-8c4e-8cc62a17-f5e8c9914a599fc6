@@ -1,11 +1,14 @@
 package server
 
 import (
+	"time"
+
 	"github.com/jumboframes/armorigo/log"
 
 	"github.com/singchia/geminio"
 	"github.com/singchia/geminio/delegate"
 	"github.com/singchia/geminio/packet"
+	"github.com/singchia/geminio/pkg/id"
 	"github.com/singchia/go-timer/v2"
 )
 
@@ -23,6 +26,18 @@ type EndOptions struct {
 	AcceptStreamFunc                func(geminio.Stream)
 	ClosedStreamFunc                func(geminio.Stream)
 	ReadBufferSize, WriteBufferSize int
+
+	// CloseTimeout bounds how long End.Close waits for the graceful close
+	// handshake to complete before escalating to ForceClose. Zero means use
+	// the default (DefaultCloseTimeout). A negative value disables the
+	// watchdog and restores unbounded waits.
+	CloseTimeout time.Duration
+
+	// idFactory and claimClientID are listener-scoped wiring, set by
+	// server.Listen through unexported options. Direct callers of
+	// NewEndWithConn leave them nil and keep the historical behavior.
+	idFactory     id.IDFactory
+	claimClientID func(clientID uint64, meta []byte) (uint64, error)
 }
 
 func (eo *EndOptions) SetTimer(timer timer.Timer) {
@@ -69,6 +84,13 @@ func (eo *EndOptions) SetClosedStreamFunc(fn func(geminio.Stream)) {
 func (eo *EndOptions) SetBufferSize(read, write int) {
 	eo.ReadBufferSize = read
 	eo.WriteBufferSize = write
+}
+
+// SetCloseTimeout bounds End.Close when the peer is unreachable: once the
+// timeout elapses without a completed close handshake, the session is force
+// closed locally so Close always returns in finite time.
+func (eo *EndOptions) SetCloseTimeout(timeout time.Duration) {
+	eo.CloseTimeout = timeout
 }
 
 func NewEndOptions() *EndOptions {
@@ -121,6 +143,15 @@ func MergeEndOptions(opts ...*EndOptions) *EndOptions {
 		}
 		if opt.WriteBufferSize > 0 {
 			eo.WriteBufferSize = opt.WriteBufferSize
+		}
+		if opt.CloseTimeout != 0 {
+			eo.CloseTimeout = opt.CloseTimeout
+		}
+		if opt.idFactory != nil {
+			eo.idFactory = opt.idFactory
+		}
+		if opt.claimClientID != nil {
+			eo.claimClientID = opt.claimClientID
 		}
 	}
 	return eo

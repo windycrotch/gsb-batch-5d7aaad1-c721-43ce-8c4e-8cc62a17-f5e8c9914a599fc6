@@ -881,14 +881,22 @@ func (dg *dialogue) Close() {
 
 		go func() {
 			// we don't use shub WithCallback because the force close may arrive first
-			event := <-dg.closewait.C()
-			if event.Error != nil {
-				dg.log.Debugf("dialogue close wait err: %s, clientID: %d, peerDialogueID: %d, dialogueID: %d",
-					event.Error, dg.cn.ClientID(), dg.peerNegotiatingID, dg.dialogueID)
-				if event.Error == synchub.ErrSyncTimeout {
-					// timeout and exit the dialogue
-					dg.closeIO()
+			select {
+			case event := <-dg.closewait.C():
+				if event.Error != nil {
+					dg.log.Debugf("dialogue close wait err: %s, clientID: %d, peerDialogueID: %d, dialogueID: %d",
+						event.Error, dg.cn.ClientID(), dg.peerNegotiatingID, dg.dialogueID)
+					if event.Error == synchub.ErrSyncTimeout {
+						// timeout and exit the dialogue
+						dg.closeIO()
+					}
 				}
+			case <-dg.ctx.Done():
+				// A force close (or the conn layer tearing down) cancelled us
+				// while the peer was unreachable. Do not sit on the 30 s
+				// shub timeout: the local teardown is the authoritative exit.
+				dg.log.Debugf("dialogue close wait canceled, clientID: %d, dialogueID: %d",
+					dg.cn.ClientID(), dg.dialogueID)
 			}
 		}()
 	})
@@ -906,19 +914,27 @@ func (dg *dialogue) CloseWait() {
 		// so a blocking send here would deadlock. sendToWriteIn selects on ctx.Done().
 		go func() { dg.sendToWriteIn(pkt) }() //nolint:errcheck
 
-		// the sync shouldn't be locked
-		event := <-dg.closewait.C()
-		if event.Error != nil {
-			dg.log.Debugf("dialogue close wait err: %s, clientID: %d, peerDialogueID: %d, dialogueID: %d",
-				event.Error, dg.cn.ClientID(), dg.peerNegotiatingID, dg.dialogueID)
-			if event.Error == synchub.ErrSyncTimeout {
-				// timeout and exit the dialogue
-				dg.closeIO()
+		// Wait for either the handshake result, the shub timeout, or a local
+		// cancellation. The ctx case is what makes a force-closed session
+		// return immediately instead of blocking the whole End close for the
+		// full 30 s when the peer has gone silent.
+		select {
+		case event := <-dg.closewait.C():
+			if event.Error != nil {
+				dg.log.Debugf("dialogue close wait err: %s, clientID: %d, peerDialogueID: %d, dialogueID: %d",
+					event.Error, dg.cn.ClientID(), dg.peerNegotiatingID, dg.dialogueID)
+				if event.Error == synchub.ErrSyncTimeout {
+					// timeout and exit the dialogue
+					dg.closeIO()
+				}
+				return
 			}
-			return
+			dg.log.Debugf("dialogue closed, clientID: %d, dialogueID: %d",
+				dg.cn.ClientID(), dg.dialogueID)
+		case <-dg.ctx.Done():
+			dg.log.Debugf("dialogue close wait interrupted by local close, clientID: %d, dialogueID: %d",
+				dg.cn.ClientID(), dg.dialogueID)
 		}
-		dg.log.Debugf("dialogue closed, clientID: %d, dialogueID: %d",
-			dg.cn.ClientID(), dg.dialogueID)
 	})
 }
 
