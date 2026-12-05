@@ -37,6 +37,7 @@ type Params struct {
 	Keywords string
 	Filters  []int64
 	Channels []string
+	Auth     AuthResult // handleParams 完成的代际鉴权结果, 供处理器写迁移响应头
 }
 
 type StreamLinkParams struct {
@@ -266,7 +267,7 @@ type Infos struct {
 	Code         chan string                     // 用于接收异步提交的验证码
 	Pass         chan string                     // 用于接收异步提交的二步验证密码
 	IDs          map[int64]ID                    // 用户 ID -> 权限标记
-	HashIndex    map[string]int64                // hash -> uid 反查表, 由 rebuildHashIndexLocked 统一维护, 供 checkHash O(1) 查找
+	HashIndex    map[string]HashEntry            // hash -> 代际/用户/类型反查表, 由 rebuildHashIndex 统一维护, 供鉴权 O(1) 查找
 	LatestMIDss  map[string]*LatestMIDs          // 频道 -> 最近一次相册边界去重信息, 见 LatestMIDs 注释
 	ChannelID    map[string]*ChannelInfo         // 缓存频道名到频道 ID 的映射, 减少重复查询
 	HeadCache    map[string]*MediaCache          // 缓存文件头部数据
@@ -309,6 +310,9 @@ func main() {
 	// 解析命令行参数
 	files := flag.String("files", "files", "配置文件所属目录路径（包含 config.json, session 等）")
 	file := flag.String("log", "", "日志文件的存放路径")
+	httpOnly := flag.Bool("http-only", false, "仅启动 HTTP 服务与鉴权入口（不连接 Telegram），用于本地密码轮换/鉴权验证")
+	rotatePassword := flag.String("rotate-password", "", "离线维护动作: 执行一次密码代际轮换并原子写入 config.json 后退出")
+	rotateGrace := flag.String("grace", "", "与 -rotate-password 配合: 本次轮换宽限时长（如 30s、10m；省略用配置默认；0 立即失效）")
 	var ver bool
 	flag.BoolVar(&ver, "version", false, "显示程序版本号并退出")
 	flag.BoolVar(&ver, "v", false, "显示程序版本号并退出")
@@ -340,6 +344,42 @@ func main() {
 			}
 		}
 	}()
+
+	// 2.1 离线密码轮换维护动作: 复用与 Bot /password 命令完全相同的
+	// RotatePassword -> refreshConf -> saveConf 原子落盘路径, 完成后退出。
+	// 供本地构造配置做端到端验证, 也可作为无 Bot 环境下的运维入口。
+	if *rotatePassword != "" {
+		var grace time.Duration
+		if strings.TrimSpace(*rotateGrace) != "" {
+			d, err := parseGraceDuration(*rotateGrace)
+			if err != nil {
+				log.Fatalf("宽限时长无效: %+v", err)
+			}
+			grace = d
+		} else {
+			grace = configuredGraceDuration(infos.Conf.Load())
+		}
+		if err := infos.RotatePassword(*rotatePassword, grace); err != nil {
+			log.Fatalf("密码轮换失败（内存状态未改变）: %+v", err)
+		}
+		published := infos.Conf.Load()
+		log.Printf("密码轮换已落盘: 当前代数=%d, 上一代宽限=%s, 轮换起始=%v",
+			published.PasswordGeneration, published.PasswordGrace, published.PasswordRotatedAt)
+		return
+	}
+
+	// 2.2 本地鉴权/轮换验证模式: 只启动真实 HTTP 入口（含同一套
+	// authenticate/verifyAuth 与路由），不初始化任何 Telegram 客户端,
+	// 也不要求 AppID/AppHash/BotToken。供离线构造配置与请求验证使用;
+	// 正常部署不带该参数, 行为不变。
+	if *httpOnly {
+		port := infos.Conf.Load().Port
+		if port == 0 {
+			port = 8080
+		}
+		runHTTPOnlyServer(infos, port)
+		return
+	}
 
 	// 3. 校验关键配置参数
 	conf := infos.Conf.Load()
@@ -425,6 +465,34 @@ func main() {
 	sendMS(nil, "程序已退出", nil, 60)
 }
 
+// runHTTPOnlyServer 启动与正式进程完全相同的 HTTP 路由与鉴权链路, 但不连接
+// Telegram。它用于离线验证密码代际轮换: 配置中的轮换状态照常从 config.json
+// 加载, 因此可以用真实子进程 + 真实 HTTP 请求观察宽限计时与重启恢复。
+func runHTTPOnlyServer(infos *Infos, port int) {
+	server := &http.Server{
+		Addr:              fmt.Sprintf(":%d", port),
+		Handler:           http.HandlerFunc(handleMain),
+		ReadTimeout:       30 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       600 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	go func() {
+		log.Printf("[http-only] HTTP 鉴权服务运行在 %d 端口（未连接 Telegram）", port)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("[http-only] HTTP 服务启动失败: %+v", err)
+		}
+	}()
+
+	statusChan := make(chan os.Signal, 1)
+	signal.Notify(statusChan, os.Interrupt, syscall.SIGTERM)
+	<-statusChan
+	log.Printf("[http-only] 收到退出信号, 正在关闭 HTTP 服务")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = server.Shutdown(ctx)
+}
+
 // newInfos 初始化全局 Infos 对象, 加载日志和配置
 func newInfos(filePath, filesPath string) (*Infos, error) {
 	if filePath != "" {
@@ -453,7 +521,7 @@ func newInfos(filePath, filesPath string) (*Infos, error) {
 		ChannelID:   make(map[string]*ChannelInfo, maxChannel),
 		LatestMIDss: make(map[string]*LatestMIDs, maxChannel),
 		IDs:         make(map[int64]ID),
-		HashIndex:   make(map[string]int64),
+		HashIndex:   make(map[string]HashEntry),
 		Rex:         regexp.MustCompile(`(?i)(?:FLOOD(?:_PREMIUM)?_WAIT_(\d+)|WAIT(?:\s+OF)?\s*(\d+))`),
 	}
 

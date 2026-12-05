@@ -68,7 +68,11 @@ TGFileBot 是一个 TeleBot 和 UserBot 深度结合的开源项目，旨在提�
 | `proxy` | 字符串 | 否 | 空 | 代理服务器地址（支持 SOCKS、HTTP、MTProxy、TG 协议），用于连接 Telegram |
 | `userID` | 整数 | 是 | - | 主管理员 Telegram 用户 ID（UserBot 对应的账号）|
 | `password` | 字符串 | 否 | 空 | 接口访问密码（若设置则所有 API 调用需鉴权）|
-| `disableLegacyHash` | 布尔 | 否 | false | 设为 true 后仅接受新签名令牌或 key 密码；迁移后建议启用 |
+| `disableLegacyHash` | 布尔 | 否 | false | 设为 true 后**无论是否处于宽限期**，六位短 hash 一律拒绝，仅接受 v2 签名令牌与 `key` 明文密码 |
+| `passwordGrace` | 字符串 | 否 | 空 | 改密码后旧代令牌的默认宽限时长，Go duration 文本，如 `"30s"`、`"10m"`、`"1h"`；`"0"` 表示立即失效 |
+| `passwordGraceSeconds` | 整数 | 否 | 0 | 默认宽限秒数（与 `passwordGraceMinutes` 同时设置时秒优先）|
+| `passwordGraceMinutes` | 整数 | 否 | 0 | 默认宽限分钟数；三项均缺省/为 0 时旧令牌在改密后立即失效 |
+| `previousPassword` / `passwordRotatedAt` / `passwordGraceDuration` / `passwordGeneration` | - | 否 | 运行时写入 | 密码代际轮换状态，由 `/password` 与离线轮换命令原子写入 `config.json`，**请勿手工编辑**；重启后据此按真实经过时间计算剩余宽限 |
 | `dc` | 整数 | 否 | 0 | Telegram 数据中心 ID（1-5，0 表示自动选择，遇连接问题可指定）|
 | `workers` | 整数 | 否 | 2 | 并发下载协程数，范围 1-4；过大的配置值会限制到 4 |
 | `maxSize` | 整数 | 否 | 32MB | 最大缓存大小（字节），同时约束头部/尾部分片缓存的上限分配 |
@@ -92,6 +96,9 @@ go run . [options]
 | `-files <path>` | 指定存放配置文件、会话文件和缓存的目录（默认为 `files`） |
 | `-log <path>` | 指定日志文件路径（默认空字符串，表示不记录文件日志；指定后日志同时写入控制台与文件）|
 | `-version`, `-v` | 打印程序版本号并退出 |
+| `-http-only` | 仅启动真实 HTTP 服务与鉴权入口，不连接 Telegram、不要求 Telegram 凭据；用于本地验证密码轮换/鉴权（也可供无 Bot 的内网鉴权场景使用）|
+| `-rotate-password <新密码>` | 离线维护动作：执行一次密码代际轮换并原子写入 `<files>/config.json` 后退出（与 Bot `/password` 共用同一落盘路径）|
+| `-grace <时长>` | 与 `-rotate-password` 配合指定本次轮换宽限，如 `30s`、`10m`；省略则取配置中的 `passwordGrace*` 默认值，`0` 立即失效 |
 
 ### 5. 运行项目
 
@@ -176,7 +183,8 @@ docker stop tgfilebot
 | `/phone <手机号>` | 发起手机号登录流程 | 主管理员 | `/phone +8613800138000` |
 | `/code <验证码>` | 提交手机验证码（**需混入非数字字符**，详见注意事项）| 主管理员 | `/code 1a2b3c4d5` |
 | `/pass <密码>` | 提交账号的二次验证（2FA）密码 | 主管理员 | `/pass mypassword` |
-| `/password <key>` | 设置 API 接口访问密码 | 管理员 | `/password newsecret` |
+| `/password <新密码> [宽限]` | 轮换 API 访问密码：旧密码保留为唯一上一代，其 v2 令牌与六位 hash 在宽限期内仍可用并标记为上一代；宽限可写 `30s`/`10m`，省略用配置默认，`0` 立即失效；不带参数查看当前轮换状态 | 管理员 | `/password newsecret 30s` |
+| `/grace [时长]` | 查看/设置**下一次**改密码的默认轮换宽限（`30s`、`10m`；纯数字按分钟；`0` 立即失效）| 管理员 | `/grace 10m` |
 | `/proxy <URL>` | 设置代理（支持 SOCKS、HTTP、MTProxy 和 TG 协议，`off` 关闭）| 管理员 | `/proxy socks5://proxy.example.com:1080` |
 | `/dc <ID>` | 指定 UserBot 的数据中心（1-5） | 管理员 | `/dc 2` |
 | `/allow <ID>` | 将用户 ID 添加到白名单 | 管理员 | `/allow 123456789` |
@@ -519,9 +527,60 @@ docker stop tgfilebot
 | 密码 | `key=yourpassword` | 配置中的访问密码 |
 | 签名令牌 | `hash=v2_...` | 新生成链接使用的 128 位 HMAC-SHA256 令牌，不包含密码 |
 
-新令牌格式为 `v2_` 加 HMAC-SHA256 前 16 字节的十六进制字符串。签名消息为 `tgfilebot:hash:v2:{uid}`，密钥为配置的 `password`；`uid` 是已授权用户 ID，不是必填 HTTP 参数。修改密码会同时撤销新旧令牌。
+新令牌格式为 `v2_` 加 HMAC-SHA256 前 16 字节的十六进制字符串。签名消息为 `tgfilebot:hash:v2:{uid}`，密钥为配置的 `password`；`uid` 是已授权用户 ID，不是必填 HTTP 参数。
 
-旧的六位 MD5 hash 默认继续接受以兼容已有链接。完成链接迁移后，将 `disableLegacyHash` 设为 `true` 并重启，关闭短 hash 鉴权。新部署建议直接启用此选项；保留旧 hash 期间仍存在 24 位短令牌的猜测风险。
+旧的六位 MD5 hash 默认继续接受以兼容已有链接。完成链接迁移后，将 `disableLegacyHash` 设为 `true`（或通过配置/重启加载），无论是否处于宽限期，六位短 hash 都不再被接受，只认 v2 令牌与明文 `key`。新部署建议直接启用此选项；保留旧 hash 期间仍存在 24 位短令牌的猜测风险。
+
+#### 密码代际轮换与宽限期迁移
+
+直接改密码会让所有旧链接立刻失效、正在播放的流中断。本版本把改密码实现为一次**可控的代际轮换**：
+
+- 管理员执行 `/password <新密码> [宽限时长]`（或配置 `passwordGrace*` 后省略参数）时，服务端把**当前密码保留为唯一的“上一代”**，并在 `config.json` 中原子记录本次轮换的绝对起始时间 `passwordRotatedAt` 与宽限时长 `passwordGraceDuration`，随后才发布新内存快照。新生成的链接一律只用新密码签发。
+- 宽限期内，用旧密码签发的 **v2 令牌、旧六位 hash 以及旧明文 `key`** 仍可通过鉴权；响应会明确区分它来自上一代：
+  - 响应头 `X-Auth-Generation: current | previous`；
+  - 迁移通过时额外返回 `X-Auth-Migration: previous-generation-grace`、`X-Auth-Previous-Generation: 1` 与 `X-Auth-Grace-Remaining-Seconds`；
+  - 六位短 hash 命中时带 `X-Auth-Legacy-Hash: 1`。
+  - 所有受保护入口（`/link`、`/stream`、`/list`、`/search`、`/comments`、`/pic`、`/sources`）在鉴权成功后都会写入这些头。
+- 宽限时长可配置：`passwordGrace`（如 `"30s"`）、`passwordGraceSeconds`、`passwordGraceMinutes` 优先级依次递减；命令行尾参数（如 `/password new 30s`）仅对本次轮换生效。设为 `0` 表示旧代令牌**立即失效**。宽限期结束后，旧代 v2/hash/key 一律拒绝（返回 401，原因含“宽限”），当代令牌不受影响。
+- **只保留两代**：再次改密码时，上一代被当前代取代，更早一代的密码与令牌从索引和落盘状态中彻底移除，不会无限累积。
+- **重启恢复**：轮换状态与新密码在同一个 `config.json` 中通过临时文件 + fsync + rename 原子落盘；进程重启后按 `passwordRotatedAt + passwordGrace` 与当前真实时间计算剩余宽限，不重置、不延长。
+- **落盘失败回滚**：持久化成功之前不会发布内存快照；`saveConf` 失败时 `/password` 返回失败，内存中的密码、代际与 hash 索引保持轮换前状态，避免“内存已换、磁盘未换”导致重启后旧令牌复活。
+- **并发一致性**：鉴权读取的是单一原子配置快照与其同代 hash 索引（`RWMutex` + `atomic.Pointer[Conf]`），轮换发布整体替换。轮换瞬间正在校验的请求要么完整看到旧代（旧密码即当代）、要么完整看到新代（新密码当代 + 旧密码上一代宽限），不存在两代都不认的空窗；过期判断每次按当前时间重新计算，已过期令牌不会因读到历史快照而放行。`go test -race` 下并发轮换/校验用例无数据竞争。
+
+此外提供无需 Telegram 依赖的鉴权观测入口 `GET /authcheck?key=...` 或 `?hash=...`，返回 JSON：
+
+```json
+{
+  "ok": true,
+  "generation": "previous",
+  "credential": "v2",
+  "migrated": true,
+  "legacyHash": false,
+  "graceRemainingSeconds": 28.41,
+  "serverTime": "2026-12-05T07:46:21+08:00"
+}
+```
+
+根路径 `/` 的状态 JSON 中也包含 `密码轮换` 对象（当前代数、上一代是否宽限中、剩余秒数、开关状态），不泄露任何密码明文。
+
+**本地验证（无需 Telegram 账号/网络）**：
+
+```bash
+# 1) 单元 + 真实 HTTP(httptest) 全量验收 A1-A8（含 -race 并发）
+go test -count=1 -v ./...
+go test -race -count=1 ./...
+
+# 2) 真实编译二进制 + 真实子进程 + 真实 TCP HTTP + 真实进程重启的端到端脚本
+python -X utf8 scripts/verify_migration.py
+
+# 3) 手动方式: 离线轮换并以仅 HTTP 模式启动真实鉴权入口
+go build -o tgfilebot .
+./tgfilebot -files ./files -rotate-password newsecret -grace 30s   # 真实落盘轮换
+./tgfilebot -files ./files -http-only                             # 只起 HTTP, 不连 Telegram
+curl -i "http://127.0.0.1:8080/authcheck?hash=<旧密码签发的v2令牌>"
+```
+
+`scripts/verify_migration.py` 会自动构建二进制、构造临时配置、调用 `-rotate-password` 走真实轮换落盘路径、启动 `-http-only` 服务并用独立计算的令牌请求 `/authcheck` 与 `/stream`，最后杀掉并重启服务进程核对宽限按绝对时间续算；当前实现下 Go 验收测试 14 个全部通过（含 `-race`），端到端脚本 119 项检查全部通过（覆盖 `/authcheck`、`/stream`、`/link` 真实入口）。
 
 ```python
 import hashlib

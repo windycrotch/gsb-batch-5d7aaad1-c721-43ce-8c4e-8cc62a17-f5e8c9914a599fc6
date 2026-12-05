@@ -144,7 +144,11 @@ func (infos *Infos) startBot() (err error) {
 			},
 			{
 				Command:     "password",
-				Description: "设置接口访问密码",
+				Description: "设置接口访问密码（旧令牌宽限迁移）",
+			},
+			{
+				Command:     "grace",
+				Description: "设置密码轮换宽限时长",
 			},
 		}
 		commands = append(commands, commonCommands...)

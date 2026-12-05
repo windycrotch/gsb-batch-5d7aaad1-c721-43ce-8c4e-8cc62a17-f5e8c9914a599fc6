@@ -51,10 +51,17 @@ func handleMain(w http.ResponseWriter, r *http.Request) {
 			"缓存":   formatFileSize(conf.MaxSize),
 			"并发":   conf.Workers,
 			"运行时间": handleTime(uint64(time.Since(startTime).Seconds())),
+			// 密码代际轮换的可观测状态（不含密码明文）: 便于通过真实 HTTP
+			// 入口确认当前代数、上一代是否仍在宽限及剩余秒数。
+			"密码轮换": rotationStatusFrom(conf, time.Now()),
 		}
 		if err := json.NewEncoder(w).Encode(content); err != nil {
 			log.Printf("发送网页失败: %+v", err)
 		}
+		return
+	case path == "/authcheck":
+		// 鉴权/迁移状态诊断入口: 与 /link、/stream 共用同一鉴权核心
+		handleAuthCheck(w, r)
 		return
 	case path == "/livez", path == "/healthz":
 		// k8s liveness 探针: 进程存活即返回 200, 无需鉴权
@@ -130,12 +137,17 @@ func requireHTTPMethod(w http.ResponseWriter, r *http.Request, allowed ...string
 	return false
 }
 
-// handleParams 解析流式下载请求参数
-func handleParams(r *http.Request) (result Params, err error) {
+// handleParams 解析流式下载请求参数并完成统一鉴权。
+// 鉴权通过后把代际迁移状态写入响应头（X-Auth-Generation 等）, 使任何受保护
+// 入口的响应都能体现凭据来自当代还是宽限期内的上一代。
+func handleParams(w http.ResponseWriter, r *http.Request) (result Params, err error) {
 	params := r.URL.Query()
-	if err = checkPass(params); err != nil {
-		return result, err
+	auth := infos.authenticate(params, time.Now())
+	if !auth.OK {
+		return result, errors.New(auth.Reason)
 	}
+	result.Auth = auth
+	writeAuthHeaders(w, auth)
 
 	result.Pass = params.Get("key")
 	result.Hash = params.Get("hash")
@@ -350,7 +362,7 @@ func handlePic(w http.ResponseWriter, r *http.Request) {
 	if !requireHTTPMethod(w, r, http.MethodGet) {
 		return
 	}
-	params, err := handleParams(r)
+	params, err := handleParams(w, r)
 	if err != nil {
 		writeParamsError(w, err)
 		return
@@ -557,7 +569,7 @@ func handleList(w http.ResponseWriter, r *http.Request) {
 	if !requireHTTPMethod(w, r, http.MethodGet) {
 		return
 	}
-	params, err := handleParams(r)
+	params, err := handleParams(w, r)
 	if err != nil {
 		writeParamsError(w, err)
 		return
@@ -656,7 +668,7 @@ func handleLink(w http.ResponseWriter, r *http.Request) {
 	res := HackLink{
 		Ctx: r.Context(),
 	}
-	params, err := handleParams(r)
+	params, err := handleParams(w, r)
 	if err != nil {
 		writeParamsError(w, err)
 		return
@@ -742,7 +754,7 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 1-2. 获取 URL 参数、完成身份校验、解析频道 ID 和消息 ID
-	params, err := handleParams(r)
+	params, err := handleParams(w, r)
 	if err != nil {
 		writeParamsError(w, err)
 		return
@@ -1047,7 +1059,7 @@ func handleSources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	params, err := handleParams(r)
+	params, err := handleParams(w, r)
 	if err != nil {
 		writeParamsError(w, err)
 		return
@@ -1161,7 +1173,7 @@ func handleSearchWith(w http.ResponseWriter, r *http.Request, search func(string
 		http.Error(w, "userBot 未登录, 无法使用搜索功能", http.StatusUnauthorized)
 		return
 	}
-	params, err := handleParams(r)
+	params, err := handleParams(w, r)
 	if err != nil {
 		writeParamsError(w, err)
 		return
@@ -1315,7 +1327,7 @@ func handleComments(w http.ResponseWriter, r *http.Request) {
 	if !requireHTTPMethod(w, r, http.MethodGet) {
 		return
 	}
-	params, err := handleParams(r)
+	params, err := handleParams(w, r)
 	if err != nil {
 		writeParamsError(w, err)
 		return

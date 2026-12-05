@@ -380,15 +380,111 @@ func dispatchBotCommand(m *telegram.NewMessage, sendMS func(*telegram.NewMessage
 			}
 			content := strings.TrimSpace(strings.TrimPrefix(text, "/password"))
 			if content == "" {
-				sendMS(m, "当前密码已设置", nil, 60)
+				// 不带参数: 汇报密码保护与当前轮换状态（不回显密码明文）
+				cur := infos.Conf.Load()
+				if cur.Password == "" {
+					sendMS(m, "当前未设置访问密码（鉴权放行）", nil, 60)
+					return nil
+				}
+				src := "当前密码保护已开启"
+				status := rotationStatusFrom(cur, time.Now())
+				if status.HasPrevious {
+					if status.PreviousGraceActive {
+						src += fmt.Sprintf("\n上一代密码宽限中: 剩余约 %.0f 秒（本次宽限 %.0f 秒）",
+							status.GraceRemainingSeconds, status.GraceSeconds)
+					} else {
+						src += "\n上一代密码宽限期已结束, 旧代令牌已彻底失效"
+					}
+				}
+				if cur.DisableLegacyHash {
+					src += "\n六位短 hash 已被 disableLegacyHash 禁用"
+				}
+				src += "\n\n用法: /password <新密码> [宽限, 如 30s/10m; 省略用配置默认; 0=立即失效]"
+				sendMS(m, src, nil, 60)
 				return nil
 			}
-			if err := infos.refreshConf(func(c *Conf) { c.Password = content }); err != nil {
-				log.Printf("保存配置文件失败: %+v", err)
+			// 密码本身允许含空格; 仅当末尾 token 是合法时长时才视为本次宽限覆盖
+			newPassword, graceText := splitPasswordCommand(content)
+			current := infos.Conf.Load()
+			if newPassword == current.Password {
+				sendMS(m, "新密码与当前密码相同, 未执行轮换", nil, 60)
+				return nil
+			}
+			// 显式给出宽限参数时以其为准（包括 0=立即失效）; 省略时取配置默认。
+			var grace time.Duration
+			if graceText != "" {
+				d, err := parseCommandGrace(graceText)
+				if err != nil {
+					sendMS(m, err.Error(), nil, 60)
+					return nil
+				}
+				grace = d
+			} else {
+				grace = configuredGraceDuration(current)
+			}
+			// RotatePassword 内部先原子落盘再发布内存快照; 落盘失败会原样返回,
+			// 内存中的密码与令牌代际保持轮换前状态。
+			if err := infos.RotatePassword(newPassword, grace); err != nil {
+				log.Printf("密码轮换保存配置文件失败: %+v", err)
+				sendMS(m, fmt.Sprintf("密码更新失败, 服务状态未改变: %+v", err), nil, 60)
+				return nil
+			}
+			after := infos.Conf.Load()
+			status := rotationStatusFrom(after, time.Now())
+			reply := "密码已更新, 新生成的链接只使用新密码签发的令牌"
+			if after.PreviousPassword != "" {
+				switch {
+				case status.PreviousGraceActive && status.GraceSeconds > 0:
+					reply += fmt.Sprintf(
+						"\n旧密码签发的 v2 令牌与旧六位 hash 在 %.0f 秒宽限期内仍可用, 鉴权响应会标记为上一代; 宽限结束后彻底失效",
+						status.GraceSeconds)
+				case after.PasswordGrace == 0:
+					reply += "\n宽限时长为 0: 旧密码与旧令牌已立即失效"
+				default:
+					reply += "\n旧代令牌宽限期已结束或宽限为 0, 旧令牌不再被接受"
+				}
+			}
+			if after.DisableLegacyHash {
+				reply += "\n注意: disableLegacyHash 已开启, 六位短 hash 即使在宽限期内也不被接受"
+			}
+			sendMS(m, reply, nil, 60)
+			return nil
+		case "/grace":
+			if !needAdmin(m) {
+				return nil
+			}
+			content := strings.TrimSpace(strings.TrimPrefix(text, "/grace"))
+			if content == "" {
+				cur := infos.Conf.Load()
+				src := fmt.Sprintf("当前默认密码轮换宽限: %s", configuredGraceDuration(cur))
+				if status := rotationStatusFrom(cur, time.Now()); status.HasPrevious {
+					if status.PreviousGraceActive {
+						src += fmt.Sprintf("\n本次轮换剩余宽限约 %.1f 秒", status.GraceRemainingSeconds)
+					} else {
+						src += "\n本次轮换宽限期已结束"
+					}
+				}
+				src += "\n用法: /grace 30s 或 /grace 10（纯数字按分钟）; /grace 0 表示以后改密码旧令牌立即失效"
+				sendMS(m, src, nil, 60)
+				return nil
+			}
+			d, err := parseGraceDuration(content)
+			if err != nil {
+				sendMS(m, err.Error(), nil, 60)
+				return nil
+			}
+			if err := infos.refreshConf(func(c *Conf) {
+				// 统一写入 duration 文本并清空旧的分钟/秒配置, 避免优先级歧义;
+				// 仅影响“下一次”轮换, 进行中轮换仍按其落盘的宽限记录计时。
+				c.PasswordGraceText = d.String()
+				c.PasswordGraceSeconds = 0
+				c.PasswordGraceMinutes = 0
+			}); err != nil {
+				log.Printf("保存宽限配置失败: %+v", err)
 				sendMS(m, fmt.Sprintf("保存配置失败: %+v", err), nil, 60)
 				return nil
 			}
-			sendMS(m, "密码已更新", nil, 60)
+			sendMS(m, fmt.Sprintf("默认轮换宽限已设置为 %s, 下次 /password 改密码时生效", d), nil, 60)
 			return nil
 		case "/channel":
 			if !needAdmin(m) {
@@ -449,7 +545,9 @@ func dispatchBotCommand(m *telegram.NewMessage, sendMS func(*telegram.NewMessage
 				sendMS(m, "请提供要检查的哈希值", nil, 60)
 				return nil
 			}
-			if uid := infos.checkHash(content); uid != 0 {
+			entry, found := infos.lookupHash(content)
+			uid := entry.UID
+			if found && uid != 0 {
 				user, err := infos.BotClient.Load().GetUser(uid)
 				if err != nil {
 					log.Printf("获取用户信息失败: %+v", err)
@@ -458,6 +556,14 @@ func dispatchBotCommand(m *telegram.NewMessage, sendMS func(*telegram.NewMessage
 				fullName := user.FirstName + user.LastName
 				var values strings.Builder
 				values.WriteString(fmt.Sprintf("• <b>用户 ID</b>: <code>%d</code>\n", uid))
+				values.WriteString(fmt.Sprintf("• <b>令牌类型</b>: %s\n", html.EscapeString(hashEntryLabel(entry))))
+				if entry.Generation == AuthGenerationPrevious {
+					if active, remaining := previousGraceState(infos.Conf.Load(), time.Now()); active {
+						values.WriteString(fmt.Sprintf("• <b>宽限剩余</b>: %.0f 秒\n", remaining.Seconds()))
+					} else {
+						values.WriteString("• <b>状态</b>: 宽限期已结束（该哈希实际不会通过鉴权）\n")
+					}
+				}
 				if fullName != "" {
 					values.WriteString(fmt.Sprintf("• <b>显示名称</b>: %s\n", html.EscapeString(fullName)))
 				}
@@ -465,6 +571,8 @@ func dispatchBotCommand(m *telegram.NewMessage, sendMS func(*telegram.NewMessage
 					values.WriteString(fmt.Sprintf("• <b>用户昵称</b>: @%s\n", user.Username))
 				}
 				sendMS(m, values.String(), nil, 60)
+			} else {
+				sendMS(m, "未找到该哈希对应的有效用户", nil, 60)
 			}
 			return nil
 		case "/add":

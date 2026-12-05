@@ -68,7 +68,10 @@ Create a `config.json` file in the program's running directory or the specified 
 | `proxy` | String | No | Empty | Proxy server address (supports SOCKS, HTTP, MTProxy, TG protocols) for connecting to Telegram |
 | `userID` | Integer | Yes | - | Main administrator's Telegram User ID (account corresponding to the UserBot) |
 | `password` | String | No | Empty | API access password (if set, all API calls require authentication) |
-| `disableLegacyHash` | Boolean | No | false | Accept only signed tokens or key passwords when true; enable after migration |
+| `disableLegacyHash` | Boolean | No | false | When true, six-character short hashes are rejected even during a grace window; only v2 tokens and `key` are accepted |
+| `passwordGrace` | String | No | Empty | Default grace for the previous generation after a rotation, Go duration text such as `"30s"`/`"10m"`; `"0"` means immediate revocation |
+| `passwordGraceSeconds` / `passwordGraceMinutes` | Integer | No | 0 | Default grace in seconds / minutes (seconds take precedence); all zero/unset means immediate |
+| `previousPassword` / `passwordRotatedAt` / `passwordGraceDuration` / `passwordGeneration` | - | No | Runtime-written | Persisted rotation state written atomically with `config.json` by `/password` or `-rotate-password`; drives restart-safe remaining grace |
 | `dc` | Integer | No | 0 | Telegram Data Center ID (1-5, 0 means auto-select; can be specified if connection issues arise) |
 | `workers` | Integer | No | 2 | Concurrent download workers, range 1-4; larger configured values are capped at 4 |
 | `maxSize` | Integer | No | 32MB | Maximum cache size (bytes); also constrains the upper limit for head/tail chunk cache allocation |
@@ -176,7 +179,8 @@ Send the following commands to the Bot via Telegram for management (commands wil
 | `/phone <Phone Number>` | Initiate phone number login process | SuperAdmin | `/phone +8613800138000` |
 | `/code <code>` | Submit phone verification code (**must mix in non-numeric characters**, see notes) | SuperAdmin | `/code 1a2b3c4d5` |
 | `/pass <password>` | Submit account 2FA password | SuperAdmin | `/pass mypassword` |
-| `/password <key>` | Set API interface access password | Admin | `/password newsecret` |
+| `/password <new-password> [grace]` | Rotate the API password: the old password stays as the single previous generation; its v2 tokens and six-char hashes keep working during the grace window and are labeled previous. Grace accepts `30s`/`10m`; omitted uses config default; `0` revokes immediately. No argument shows the current rotation status | Admin | `/password newsecret 30s` |
+| `/grace [duration]` | View/set the default grace for the *next* rotation (`30s`, `10m`; bare number = minutes; `0` immediate) | Admin | `/grace 10m` |
 | `/proxy <URL>` | Set proxy (supports SOCKS, HTTP, MTProxy, and TG protocols; `off` to disable) | Admin | `/proxy socks5://proxy.example.com:1080` |
 | `/dc <ID>` | Specify UserBot's data center (1-5) | Admin | `/dc 2` |
 | `/allow <ID>` | Add user ID to whitelist | Admin | `/allow 123456789` |
@@ -519,9 +523,33 @@ When `password` is configured, protected endpoints accept either a `key` passwor
 | Password | `key=yourpassword` | The configured access password |
 | Signed token | `hash=v2_...` | A 128-bit HMAC-SHA256 token used by newly generated links |
 
-A new token is `v2_` followed by the hex encoding of the first 16 HMAC-SHA256 bytes. The message is `tgfilebot:hash:v2:{uid}`, and the key is `password`. The user ID must be authorized; it is not a required HTTP parameter. Changing the password revokes both token formats.
+A new token is `v2_` followed by the hex encoding of the first 16 HMAC-SHA256 bytes. The message is `tgfilebot:hash:v2:{uid}`, and the key is `password`. The user ID must be authorized; it is not a required HTTP parameter. Password changes are now controlled generational rotations (see below).
 
-Legacy six-character MD5 hashes remain accepted by default to preserve existing links. After migrating links, set `disableLegacyHash` to `true` and restart. Enable this option for new deployments; accepting legacy hashes retains the guessing risk of 24-bit tokens.
+Legacy six-character MD5 hashes remain accepted by default to preserve existing links. When `disableLegacyHash` is `true`, six-character short hashes are rejected **regardless of any grace window**; only `v2` tokens and the plaintext `key` are accepted. Enable this option for new deployments; accepting legacy hashes retains the guessing risk of 24-bit tokens.
+
+#### Generational password rotation with a grace window
+
+Changing the password used to invalidate every old link at once and cut active streams. A password change is now a controlled migration:
+
+- Admin runs `/password <new-password> [grace]` (e.g. `/password newsecret 30s`). The current password is retained as the single **previous generation**, and the rotation start time (`passwordRotatedAt`) plus the grace duration (`passwordGraceDuration`) are atomically persisted into `config.json` together with the new password. New links are signed only with the new password.
+- During the grace window, v2 tokens, legacy six-character hashes and the old plaintext `key` issued under the previous password still authenticate. Responses identify the generation: header `X-Auth-Generation: current|previous`; migrated requests also carry `X-Auth-Migration: previous-generation-grace`, `X-Auth-Previous-Generation: 1` and `X-Auth-Grace-Remaining-Seconds`; legacy short hashes carry `X-Auth-Legacy-Hash: 1`. These headers are set by every protected endpoint (`/link`, `/stream`, `/list`, `/search`, `/comments`, `/pic`, `/sources`).
+- Grace is configurable via `passwordGrace` (a Go duration such as `"30s"`/`"10m"`), `passwordGraceSeconds` or `passwordGraceMinutes` (precedence in that order); a trailing command argument applies to that rotation only. `0` means immediate invalidation. After the window ends, previous-generation credentials are rejected with 401; current credentials keep working.
+- Only two generations are ever kept: rotating again replaces the previous generation with the current one and drops the older generation entirely.
+- The rotation state is loaded on restart and the remaining grace is computed from the absolute timestamp against the real clock, so a restart never resets or extends the window. If persisting fails, the in-memory password/generation/index state is never published and stays pre-rotation.
+- All decisions use one coherent configuration snapshot and its matching hash index under a read/write lock with atomic snapshot publication; a request in flight at the rotation instant is decided entirely under either the old or the new generation, with no gap where neither works and no expired token released from a stale snapshot. The suite is race-clean under `go test -race`.
+
+A Telegram-free diagnostic endpoint `GET /authcheck?key=...` (or `?hash=...`) returns the verdict as JSON (`ok`, `generation`, `credential`, `migrated`, `legacyHash`, `graceRemainingSeconds`); the public `/` status JSON includes a `密码轮换` rotation object without any password material.
+
+Local verification (no Telegram account/network needed):
+
+```bash
+go test -count=1 -v ./...          # 14 acceptance tests A1-A8 over real HTTP
+go test -race -count=1 ./...      # concurrency/race verification
+python -X utf8 scripts/verify_migration.py   # real binary + real subprocesses + real HTTP + real restart (119 checks, incl. /authcheck, /stream and /link)
+./tgfilebot -files ./files -rotate-password newsecret -grace 30s
+./tgfilebot -files ./files -http-only
+curl -i "http://127.0.0.1:8080/authcheck?hash=<old-v2-token>"
+```
 
 ```python
 import hashlib

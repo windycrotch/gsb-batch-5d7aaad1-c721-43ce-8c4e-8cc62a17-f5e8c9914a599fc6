@@ -7,6 +7,7 @@ import (
 	"log"           // 用于日志记录
 	"os"            // 用于文件操作
 	"path/filepath" // 用于处理文件路径
+	"time"          // 密码代际轮换的起始时间与宽限时长
 )
 
 // Conf 结构体定义了程序运行所需的各项配置参数
@@ -30,6 +31,23 @@ type Conf struct {
 	AdminIDs          []int64  `json:"adminIDs,omitempty"`          // 管理员 ID 列表, 拥有管理权限
 	WhiteIDs          []int64  `json:"whiteIDs,omitempty"`          // 白名单 ID 列表, 允许使用部分功能
 	Rules             []string `json:"rules,omitempty"`             // 群管正则规则列表
+
+	// 密码代际轮换（migration）配置。改密码时, 当前密码会被保留为唯一的
+	// “上一代”, 其签发的 v2 令牌/六位 hash 在本次轮换记录的宽限期内仍可通过,
+	// 并在鉴权响应中标记为上一代; 再次改密码后上一代被当代取代, 更早的令牌失效。
+	// 三种宽限配置按优先级 passwordGrace(Go duration 文本) > passwordGraceSeconds
+	// > passwordGraceMinutes 解析; 全部缺省或为 0 表示宽限 0, 即旧令牌立即失效。
+	PasswordGraceMinutes int    `json:"passwordGraceMinutes,omitempty"` // 新轮换默认宽限时长（分钟）
+	PasswordGraceSeconds int    `json:"passwordGraceSeconds,omitempty"` // 新轮换默认宽限时长（秒, 优先于分钟）
+	PasswordGraceText    string `json:"passwordGrace,omitempty"`        // 新轮换默认宽限时长（如 "30s"/"10m"）
+
+	// 本次轮换的持久化状态, 与 password 在同一个 config.json 原子写入。
+	// 重启后凭 PasswordRotatedAt + PasswordGrace 按真实经过时间计算剩余宽限,
+	// 不会因重启重置或延长。
+	PreviousPassword   string        `json:"previousPassword,omitempty"`      // 上一代密码（仅保留一代）
+	PasswordRotatedAt  *time.Time    `json:"passwordRotatedAt,omitempty"`     // 本次轮换的绝对起始时刻
+	PasswordGrace      time.Duration `json:"passwordGraceDuration,omitempty"` // 本次轮换记录的宽限时长（纳秒）
+	PasswordGeneration int64         `json:"passwordGeneration,omitempty"`    // 当代密码代数, 每次轮换 +1
 }
 
 // boundedWorkers keeps connection and queue allocation within the supported range.
