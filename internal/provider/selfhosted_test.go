@@ -101,6 +101,13 @@ func TestSelfHosted_Connect_ServerError(t *testing.T) {
 		}
 		defer conn.Close()
 
+		// Consume the registration handshake before replying and closing.
+		// Closing a socket with unread request bytes can surface as a reset
+		// (notably on Windows) and make the client's decode fail with a
+		// connection-aborted error instead of the server error payload.
+		var req protocol.TunnelRequest
+		_ = json.NewDecoder(conn).Decode(&req)
+
 		resp := protocol.TunnelResponse{
 			Error: "subdomain already taken",
 		}

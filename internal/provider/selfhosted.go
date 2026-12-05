@@ -24,6 +24,7 @@ type SelfHosted struct {
 	subdomain      string
 	token          string
 	sessionSecret  string
+	sessionID      string // explicit per-generation session identity from the registration response
 	conn           net.Conn
 	publicURL      string
 	connected      bool
@@ -121,6 +122,12 @@ func (s *SelfHosted) Connect(ctx context.Context, localPort int) (string, error)
 	s.publicURL = resp.PublicURL
 	s.subdomain = resp.Subdomain
 	s.sessionSecret = resp.SessionSecret
+	// Prefer the explicit session id; servers that only emit session_secret
+	// still identify the generation with that token.
+	s.sessionID = resp.SessionID
+	if s.sessionID == "" {
+		s.sessionID = resp.SessionSecret
+	}
 	s.connected = true
 	s.conn = conn
 	s.maxConnections = maxConns
@@ -202,12 +209,14 @@ func (s *SelfHosted) dialDataConn(ctx context.Context) (net.Conn, error) {
 	s.mu.RLock()
 	sub := s.subdomain
 	sessionSecret := s.sessionSecret
+	sessionID := s.sessionID
 	s.mu.RUnlock()
 
 	dataReq := protocol.TunnelRequest{
 		Type:          protocol.TypeData,
 		Subdomain:     sub,
 		SessionSecret: sessionSecret,
+		SessionID:     sessionID,
 	}
 	if err := json.NewEncoder(serverConn).Encode(dataReq); err != nil {
 		serverConn.Close()
