@@ -60,6 +60,12 @@ func handleReplayDelivery(db *sql.DB) http.HandlerFunc {
 			respondError(w, http.StatusNotFound, err)
 			return
 		}
+		if err == services.ErrDeliveryNotReplayable || err == services.ErrDeliveryReplayInProgress {
+			// A succeeded row, a row still being sent, or a replay already in
+			// flight: the caller gets a conflict instead of a duplicate send.
+			respondError(w, http.StatusConflict, err)
+			return
+		}
 		if err != nil {
 			// The replay itself failing is a receiver problem, not ours: the
 			// caller needs the status the receiver answered with.

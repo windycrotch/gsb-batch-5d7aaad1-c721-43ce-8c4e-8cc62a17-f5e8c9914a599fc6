@@ -74,6 +74,9 @@ func TestDeliveryForADeletedChannelIsClosed(t *testing.T) {
 // A burst waiting out its group_wait lives only in memory. A restart in that
 // window must deliver it, not throw it away.
 func TestShutdownFlushesPendingGroups(t *testing.T) {
+	// FlushPendingGroups now runs the full drain, which flips process-global
+	// admission off; reset it so later tests can send normally.
+	t.Cleanup(resetDeliveryDrain)
 	var hits int64
 	server, seen := receiver(t)
 	channel := webhookChannel(server.URL, map[string]interface{}{
@@ -104,6 +107,7 @@ func TestShutdownFlushesPendingGroups(t *testing.T) {
 
 // Flushing an empty buffer must be a no-op, since every shutdown calls it.
 func TestFlushWithNothingPendingIsHarmless(t *testing.T) {
+	t.Cleanup(resetDeliveryDrain)
 	FlushPendingGroups()
 	FlushPendingGroups()
 }

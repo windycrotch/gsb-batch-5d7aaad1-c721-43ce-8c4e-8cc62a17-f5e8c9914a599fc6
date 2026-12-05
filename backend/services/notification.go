@@ -89,7 +89,9 @@ func eventTypeFromTitle(title string) string {
 // format: structured receives the event itself.
 //
 // A channel that configured grouping buffers instead of sending: delivery then
-// happens after group_wait, so the call returns without an outcome.
+// happens after group_wait, so the call returns without an outcome. Once the
+// shutdown drain has begun both paths refuse new work with ErrDraining rather
+// than accepting an event the process could no longer deliver.
 func SendNotificationEvent(channel models.NotificationChannel, event NotificationEvent, tags []string) error {
 	settings := readGroupSettings(channel)
 	if suppressedByRepeat(channel, event, settings.RepeatInterval) {
@@ -97,17 +99,67 @@ func SendNotificationEvent(channel models.NotificationChannel, event Notificatio
 		return nil
 	}
 	if settings.enabled() {
-		bufferEvent(channel, event, settings)
+		if !bufferEvent(channel, event, settings) {
+			return ErrDraining
+		}
 		return nil
 	}
 	return deliverEvent(channel, event, tags)
 }
 
-// deliverEvent is the actual send, shared by the direct and the grouped paths.
+// webhookFamily lists the channel types whose delivery runs through the webhook
+// machinery and therefore has a webhook_deliveries row tracking it.
+func webhookFamily(channelType string) bool {
+	switch channelType {
+	case "slack", "webhook", "discord", "teams":
+		return true
+	}
+	return false
+}
+
+// deliverEvent is the admission boundary for an immediate (non-buffered) send:
+// it registers the work with the shutdown drain and refuses once draining has
+// started. Webhook-family channels register their delivery row id inside
+// sendWebhookEvent; the other channels have no row and register an anonymous
+// slot so the drain still waits for them.
 func deliverEvent(channel models.NotificationChannel, event NotificationEvent, tags []string) error {
+	if webhookFamily(channel.Type) {
+		// The webhook wrapper is its own admission boundary; checking here too
+		// keeps this function's contract symmetric for every channel type.
+		if draining() {
+			return ErrDraining
+		}
+		return deliverEventNow(channel, event, tags)
+	}
+	key, ok := trackAnonymousDelivery()
+	if !ok {
+		return ErrDraining
+	}
+	defer finishDelivery(key)
+	return deliverEventNow(channel, event, tags)
+}
+
+// deliverDuringDrain sends one event the drain itself admitted (a flushed
+// group). Admission is bypassed by design. The caller has already reserved a
+// drain slot for this work, so the webhook sender must not register a second
+// one under its delivery row; the slot is released by the caller when this
+// returns.
+func deliverDuringDrain(channel models.NotificationChannel, event NotificationEvent, tags []string) error {
+	if webhookFamily(channel.Type) {
+		// The drain already owns a slot; the admitted sender opens the row but
+		// tracks it under no extra slot.
+		return sendWebhookEventDrainFlush(channel, event)
+	}
+	return deliverEventNow(channel, event, tags)
+}
+
+// deliverEventNow is the actual send, shared by the direct, grouped and drain
+// paths. It does no admission: callers register the work with the drain first.
+func deliverEventNow(channel models.NotificationChannel, event NotificationEvent, tags []string) error {
 	slog.Info("sending notification", "type", channel.Type, "channel", channel.Name, "title", event.Title)
 	switch channel.Type {
 	case "slack", "webhook", "discord", "teams":
+		// The normal webhook path opens the row and manages its own drain slot.
 		return sendWebhookEvent(channel, event)
 	case "telegram":
 		return sendTelegram(channel, event)

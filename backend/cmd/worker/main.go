@@ -59,7 +59,12 @@ func main() {
 	<-sigChan
 
 	slog.Info("shutting down workers")
-	// A burst accumulating in a group_wait only lives in memory: deliver it now
-	// rather than losing the alerts to the restart.
-	services.FlushPendingGroups()
+	// Stop accepting notification work, flush the buffered bursts, and wait for
+	// in-flight deliveries under a bounded deadline. Anything still unfinished
+	// becomes a failed, replayable delivery row instead of a lost alert.
+	report := services.DrainPendingDeliveries(services.DefaultDrainTimeout)
+	slog.Info("worker notification drain complete",
+		"interrupted_deliveries", report.Interrupted,
+		"buffered_groups", report.BufferedGroups,
+		"drain_elapsed", report.Elapsed)
 }

@@ -41,6 +41,14 @@ var (
 	ErrWebhookMarshal    = errors.New("failed to marshal webhook payload")
 	ErrDeliveryNotFound  = errors.New("delivery not found")
 	ErrChannelNotFound   = errors.New("notification channel not found")
+	// ErrDeliveryNotReplayable means the row is not a failed terminal state:
+	// either it already succeeded or it is still being sent.
+	ErrDeliveryNotReplayable = errors.New("delivery is not in a failed state; only failed deliveries can be replayed")
+	// ErrDeliveryReplayInProgress means a concurrent replay already claimed the
+	// row. The caller should not create another send.
+	ErrDeliveryReplayInProgress = errors.New("a replay of this delivery is already in progress")
+	// ErrDraining is returned once shutdown stopped accepting delivery work.
+	ErrDraining = errors.New("notification delivery is shutting down, no new deliveries are accepted")
 )
 
 // WebhookStatusError reports a receiver that answered with an error status.

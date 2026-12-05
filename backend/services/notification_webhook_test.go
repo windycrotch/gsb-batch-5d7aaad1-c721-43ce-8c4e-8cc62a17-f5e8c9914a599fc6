@@ -30,6 +30,10 @@ type captured struct {
 // order, repeating the last one.
 func receiver(t *testing.T, statuses ...int) (*httptest.Server, func() []captured) {
 	t.Helper()
+	// The drain keeps process-global state including a cancellation channel a
+	// previous test may have closed. Re-arm it here so every test that performs
+	// an outbound send starts from normal operation, independent of test order.
+	resetDeliveryDrain()
 	var mu sync.Mutex
 	var seen []captured
 

@@ -4441,7 +4441,15 @@ curl -X PUT "${API_URL}/api/v1/organizations/acme/hosts/42/group" \\
                   Every webhook attempt is recorded with the status code, the
                   number of attempts and the (truncated) response body, and can
                   be re-sent. Debugging an integration without this means asking
-                  for the alert to be reproduced.
+                  for the alert to be reproduced. Each delivery is in one of
+                  three states: <code>sending</code> (an attempt is still in
+                  flight), <code>succeeded</code>, or <code>failed</code> (a
+                  terminal, replayable state that keeps the last error —
+                  including deliveries interrupted by a rolling restart). Only
+                  failed deliveries can be replayed; replaying a succeeded or
+                  still-sending delivery answers <code>409 Conflict</code>, and
+                  concurrent replays of the same delivery result in exactly one
+                  actual send.
                 </p>
                 <div className='doc-code-block'>
                   <div className='doc-code-header'>curl</div>

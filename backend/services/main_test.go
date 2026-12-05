@@ -14,5 +14,7 @@ func TestMain(m *testing.M) {
 	os.Setenv(credentialenc.EnvSingleKey, testKeyHex)
 	// Plan gating only applies when billing is on; self-hosted behavior is tested explicitly.
 	os.Setenv("BILLING_ENABLED", "true")
-	os.Exit(m.Run())
+	code := m.Run()
+	resetDeliveryDrain()
+	os.Exit(code)
 }

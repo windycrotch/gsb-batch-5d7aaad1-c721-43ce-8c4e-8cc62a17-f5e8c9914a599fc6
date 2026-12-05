@@ -125,12 +125,18 @@ func suppressedByRepeat(channel models.NotificationChannel, event NotificationEv
 }
 
 // bufferEvent adds an event to its group and starts the wait on the first one.
-// It reports whether delivery was deferred.
+// It reports whether delivery was deferred. Once the shutdown drain has begun,
+// admission is refused with ErrDraining so a group arriving at the last instant
+// is reported to its caller instead of being buffered and silently lost.
 func bufferEvent(channel models.NotificationChannel, event NotificationEvent, settings groupSettings) bool {
 	key := fmt.Sprintf("%d|%s", channel.ID, groupKeyFor(event, settings.GroupBy))
 
 	groupMu.Lock()
 	defer groupMu.Unlock()
+
+	if drainInFlight.draining {
+		return false
+	}
 
 	if group, waiting := groupBuffer[key]; waiting {
 		group.events = append(group.events, event)
@@ -147,6 +153,13 @@ func bufferEvent(channel models.NotificationChannel, event NotificationEvent, se
 func flushGroup(channel models.NotificationChannel, key string) {
 	groupMu.Lock()
 	group, waiting := groupBuffer[key]
+	// During a drain the buffered groups are owned by DrainPendingDeliveries,
+	// which flushes them under its own deadline. Sending here as well would
+	// deliver the same burst twice, so the timer simply stands down.
+	if drainInFlight.draining {
+		groupMu.Unlock()
+		return
+	}
 	delete(groupBuffer, key)
 	delete(groupChannels, key)
 	groupMu.Unlock()

@@ -28,9 +28,9 @@ const described = {
   'PUT /api/v1/organizations/{org_slug}/incidents/dedup/{key}/status':
     'Move the incident named by a webhook dedup_key, so a receiver stores no ids.',
   'GET /api/v1/organizations/{org_slug}/notification-channels/{id}/deliveries':
-    'Recent webhook deliveries of one channel, with status code, attempts and response body.',
+    'Recent webhook deliveries of one channel, with lifecycle status (sending/succeeded/failed), status code, attempts and response body.',
   'POST /api/v1/organizations/{org_slug}/notification-channels/{id}/deliveries/{deliveryID}/replay':
-    'Re-send a recorded delivery, re-signed with a fresh timestamp.',
+    "Re-send a recorded failed delivery, re-signed with a fresh timestamp, folding the outcome back into the same delivery row. Only deliveries in the 'failed' state can be replayed: succeeded or still-sending rows answer 409 instead of creating a duplicate send, and concurrent replays of the same row result in exactly one actual send.",
   'GET /api/v1/organizations/{org_slug}/hosts/{id}/agent-config':
     'The scrape fragment the agent on this host fetches for itself.',
   'PUT /api/v1/organizations/{org_slug}/hosts/{id}/agent-config':
@@ -183,6 +183,31 @@ for (const route of routes) {
       operation.responses[401] = { $ref: '#/components/responses/Unauthorized' };
     } else {
       operation.security = [];
+    }
+
+    // Replay only applies to the failed terminal state. A succeeded or
+    // still-sending row answers 409 instead of creating a duplicate send, and a
+    // missing delivery answers 404. A replay the receiver rejected is 422.
+    if (route.Path.endsWith('/replay')) {
+      delete operation.responses[400];
+      operation.responses = {
+        200: operation.responses[200],
+        404: {
+          description: 'The delivery does not exist in this organization and channel.',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
+        },
+        409: {
+          description:
+            "Conflict: the delivery is not in the failed replayable state. A succeeded delivery returns 'delivery is not in a failed state; only failed deliveries can be replayed'; a delivery still being sent (or already claimed by a concurrent replay) returns 'a replay of this delivery is already in progress'. No new delivery row is created and the receiver is not called again.",
+        },
+        422: {
+          description:
+            "The replay was attempted but the receiver rejected or could not accept the re-sent request; the row stays replayable and carries the receiver's answer.",
+        },
+        ...(operation.responses[401] ? { 401: operation.responses[401] } : {}),
+        500: operation.responses[500],
+      };
+      if (PUBLIC(route.Path)) operation.security = [];
     }
 
     item[method.toLowerCase()] = operation;
@@ -347,6 +372,12 @@ const schemas = {
       response_body: { type: 'string', nullable: true },
       error: { type: 'string', nullable: true },
       succeeded: { type: 'boolean' },
+      status: {
+        type: 'string',
+        enum: ['sending', 'succeeded', 'failed'],
+        description:
+          "Lifecycle state. 'sending' is still in flight (an attempt is running or a retry is scheduled); 'succeeded' is the success terminal state; 'failed' is a replayable terminal state carrying the last error.",
+      },
       request_body: { type: 'string' },
       created_at: { type: 'string', format: 'date-time' },
       completed_at: { type: 'string', format: 'date-time', nullable: true },

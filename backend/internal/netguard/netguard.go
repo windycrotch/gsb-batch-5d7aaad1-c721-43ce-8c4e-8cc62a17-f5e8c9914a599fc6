@@ -97,6 +97,15 @@ func StrictHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: strictTransport()}
 }
 
+// GuardedTransport returns the shared address-guarded transport without any
+// client-level timeout. Callers that need to cancel an in-flight request from
+// an external context (for example a shutdown drain) put the timeout on the
+// request context instead, since a client-level Timeout would mask that
+// cancellation.
+func GuardedTransport() *http.Transport {
+	return guardedTransport()
+}
+
 // HTTPClient returns a client whose connections, redirects included, go
 // through Control. Disabled, it keeps the default transport.
 func HTTPClient(timeout time.Duration) *http.Client {

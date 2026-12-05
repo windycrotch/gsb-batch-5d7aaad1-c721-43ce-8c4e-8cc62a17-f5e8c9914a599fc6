@@ -349,6 +349,15 @@
           "succeeded": {
             "type": "boolean"
           },
+          "status": {
+            "type": "string",
+            "enum": [
+              "sending",
+              "succeeded",
+              "failed"
+            ],
+            "description": "Lifecycle state. 'sending' is still in flight (an attempt is running or a retry is scheduled); 'succeeded' is the success terminal state; 'failed' is a replayable terminal state carrying the last error."
+          },
           "request_body": {
             "type": "string"
           },
@@ -5194,7 +5203,7 @@
             "$ref": "#/components/responses/ServerError"
           }
         },
-        "description": "Recent webhook deliveries of one channel, with status code, attempts and response body.",
+        "description": "Recent webhook deliveries of one channel, with lifecycle status (sending/succeeded/failed), status code, attempts and response body.",
         "parameters": [
           {
             "name": "org_slug",
@@ -5252,17 +5261,30 @@
               }
             }
           },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "The delivery does not exist in this organization and channel.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: the delivery is not in the failed replayable state. A succeeded delivery returns 'delivery is not in a failed state; only failed deliveries can be replayed'; a delivery still being sent (or already claimed by a concurrent replay) returns 'a replay of this delivery is already in progress'. No new delivery row is created and the receiver is not called again."
+          },
+          "422": {
+            "description": "The replay was attempted but the receiver rejected or could not accept the re-sent request; the row stays replayable and carries the receiver's answer."
           },
           "500": {
             "$ref": "#/components/responses/ServerError"
           }
         },
-        "description": "Re-send a recorded delivery, re-signed with a fresh timestamp.",
+        "description": "Re-send a recorded failed delivery, re-signed with a fresh timestamp, folding the outcome back into the same delivery row. Only deliveries in the 'failed' state can be replayed: succeeded or still-sending rows answer 409 instead of creating a duplicate send, and concurrent replays of the same row result in exactly one actual send.",
         "parameters": [
           {
             "name": "org_slug",

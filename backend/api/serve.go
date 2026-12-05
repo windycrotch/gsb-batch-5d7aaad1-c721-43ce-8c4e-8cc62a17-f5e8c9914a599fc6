@@ -47,16 +47,21 @@ func RunServer(name, addr string, handler http.Handler) error {
 		return err
 	case sig := <-stop:
 		slog.Info("shutting down", "service", name, "signal", sig)
+		// Stop accepting HTTP traffic first so no new delivery work can start,
+		// then drain notifications under their own bounded deadline: in-flight
+		// sends are awaited, buffered groups are flushed, and anything still
+		// unfinished lands as a failed, replayable delivery row.
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {
 			slog.Error("shutdown failed", "service", name, "error", err)
 			return err
 		}
-		// A burst accumulating in a group_wait only lives in memory: deliver it
-		// now rather than losing the alerts to the restart.
-		services.FlushPendingGroups()
-		slog.Info("shutdown complete", "service", name)
+		report := services.DrainPendingDeliveries(services.DefaultDrainTimeout)
+		slog.Info("shutdown complete", "service", name,
+			"interrupted_deliveries", report.Interrupted,
+			"buffered_groups", report.BufferedGroups,
+			"drain_elapsed", report.Elapsed)
 		return nil
 	}
 }
