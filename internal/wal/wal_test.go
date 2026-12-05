@@ -3221,7 +3221,7 @@ func mustOpenWALWithoutWriter(t *testing.T, dbPath string) *WAL {
 		_ = db.Close()
 		t.Fatal(err)
 	}
-	return &WAL{
+	walWithoutWriter := &WAL{
 		db:                 db,
 		generationID:       generationID,
 		closeWake:          make(chan struct{}, 1),
@@ -3237,6 +3237,13 @@ func mustOpenWALWithoutWriter(t *testing.T, dbPath string) *WAL {
 		},
 		closeDB: db.Close,
 	}
+	// Windows keeps an exclusive lock on the SQLite files until the handle is
+	// released, which would make t.TempDir cleanup fail. Explicit Close calls in
+	// the tests stay idempotent thanks to finalizeOnce.
+	t.Cleanup(func() {
+		_ = walWithoutWriter.Close()
+	})
+	return walWithoutWriter
 }
 
 func writeLegacySpoolFile(t *testing.T, path string, frames []*agentv1.TelemetryFrame) {

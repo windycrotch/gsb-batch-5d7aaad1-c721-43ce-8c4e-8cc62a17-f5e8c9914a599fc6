@@ -1547,27 +1547,13 @@ func (w *WAL) quarantineSpoolFile(path string) (string, bool, error) {
 	return destination, true, nil
 }
 
-func syncFile(path string) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = file.Close()
-	}()
-	return file.Sync()
-}
+// syncFile is provided by platform-specific files: on Unix a read-only
+// descriptor can be fsynced, while Windows only allows FlushFileBuffers on a
+// handle opened for writing.
 
-func syncDirectory(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = dir.Close()
-	}()
-	return dir.Sync()
-}
+// syncDirectory is provided by platform-specific files: fsync of a directory
+// descriptor is required for spool rename/unlink durability on Unix while
+// Windows cannot sync a directory handle at all.
 
 func (w *WAL) deleteSpoolImport(ctx context.Context, spoolID string) error {
 	if _, err := w.db.ExecContext(ctx, `DELETE FROM spool_imports WHERE spool_id = ?`, spoolID); err != nil {
