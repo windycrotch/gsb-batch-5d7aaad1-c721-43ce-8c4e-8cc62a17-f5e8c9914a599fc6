@@ -146,7 +146,7 @@ func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-func newScheduler(t *testing.T, fake *fakeGit) (*scheduler.Scheduler, *store.Store, store.Repo) {
+func newScheduler(t *testing.T, fake scheduler.Git) (*scheduler.Scheduler, *store.Store, store.Repo) {
 	t.Helper()
 
 	dir := t.TempDir()

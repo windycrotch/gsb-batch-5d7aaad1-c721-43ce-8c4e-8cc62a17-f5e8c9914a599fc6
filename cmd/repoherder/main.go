@@ -91,8 +91,17 @@ func run() error {
 		logger.Info("shutdown requested")
 	case err := <-serverError:
 		stop()
+		// Stop scheduler work before the HTTP server so no new clones start
+		// while requests are being drained.
+		worker.Shutdown(gitShutdownGrace(cfg.GitTimeout))
 		return fmt.Errorf("http server: %w", err)
 	}
+
+	// Stop accepting new sync work and settle what is already running. Git
+	// operations are bound to the scheduler context, so a long clone is
+	// cancelled rather than orphaned; startup recovery reconciles anything the
+	// cancellation leaves behind.
+	worker.Shutdown(gitShutdownGrace(cfg.GitTimeout))
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -100,6 +109,20 @@ func run() error {
 		return fmt.Errorf("shutdown http server: %w", err)
 	}
 	return nil
+}
+
+// gitShutdownGrace gives in-flight git operations time to finish their current
+// step before they are cancelled. It is never below five seconds and never
+// above a minute.
+func gitShutdownGrace(gitTimeout time.Duration) time.Duration {
+	grace := gitTimeout
+	if grace < 5*time.Second {
+		grace = 5 * time.Second
+	}
+	if grace > time.Minute {
+		grace = time.Minute
+	}
+	return grace
 }
 
 func prepareDirectories(cfg config.Config) error {

@@ -22,6 +22,7 @@ import (
 	"github.com/desynkro/repoherder/internal/config"
 	"github.com/desynkro/repoherder/internal/gitops"
 	"github.com/desynkro/repoherder/internal/giturl"
+	"github.com/desynkro/repoherder/internal/scheduler"
 	"github.com/desynkro/repoherder/internal/store"
 	"github.com/desynkro/repoherder/internal/web"
 )
@@ -29,9 +30,20 @@ import (
 var csrfPattern = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
 
 type fakeSyncer struct {
-	mu     sync.Mutex
-	calls  []string
-	called chan string
+	mu         sync.Mutex
+	calls      []string
+	called     chan string
+	lockBusy   bool
+	requests   chan string
+	requestErr error
+
+	// When lockGate is non-nil, WithRepoLock signals lockEntered and blocks on
+	// lockGate before running fn. This drives lock-contention tests without
+	// replacing the HTTP server (which would change its port and lose the
+	// session cookie).
+	lockGate    chan struct{}
+	lockEntered chan struct{}
+	gateOnce    sync.Once
 }
 
 func (f *fakeSyncer) SyncRepo(context.Context, string) error {
@@ -44,7 +56,45 @@ func (f *fakeSyncer) SyncRepo(context.Context, string) error {
 	return nil
 }
 
+func (f *fakeSyncer) RequestSync(id string) error {
+	f.mu.Lock()
+	busy := f.lockBusy
+	requestErr := f.requestErr
+	f.mu.Unlock()
+	if busy {
+		return scheduler.ErrAlreadySyncing
+	}
+	if requestErr != nil {
+		return requestErr
+	}
+	if f.requests != nil {
+		f.requests <- id
+	}
+	return f.SyncRepo(context.Background(), id)
+}
+
 func (f *fakeSyncer) WithRepoLock(_ string, fn func() error) error {
+	f.mu.Lock()
+	gate := f.lockGate
+	entered := f.lockEntered
+	busy := f.lockBusy
+	if gate == nil && !busy {
+		f.lockBusy = true
+	}
+	f.mu.Unlock()
+	if gate != nil {
+		f.gateOnce.Do(func() { close(entered) })
+		<-gate
+		return fn()
+	}
+	if busy {
+		return scheduler.ErrAlreadySyncing
+	}
+	defer func() {
+		f.mu.Lock()
+		f.lockBusy = false
+		f.mu.Unlock()
+	}()
 	return fn()
 }
 

@@ -2,7 +2,6 @@ package web
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -14,11 +13,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/desynkro/repoherder/internal/config"
 	"github.com/desynkro/repoherder/internal/gitops"
 	"github.com/desynkro/repoherder/internal/giturl"
+	"github.com/desynkro/repoherder/internal/scheduler"
 	"github.com/desynkro/repoherder/internal/storage"
 	"github.com/desynkro/repoherder/internal/store"
 )
@@ -837,7 +836,9 @@ func (s *Server) handleAddRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go s.syncOne(repo.ID)
+	if err := s.requestSync(repo.ID); err != nil {
+		s.logger.Warn("initial clone not started", "repo", repo.ID, "error", err)
+	}
 	redirectWith(w, r, "/", fmt.Sprintf("Added %s/%s. Cloning in the background.", repo.Owner, repo.Name), "")
 }
 
@@ -1070,7 +1071,9 @@ func (s *Server) handleAddBranches(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		added++
-		go s.syncOne(repo.ID)
+		if err := s.requestSync(repo.ID); err != nil {
+			s.logger.Warn("branch clone not started", "repo", repo.ID, "error", err)
+		}
 	}
 
 	message := "Added " + branchCount(added) + "."
@@ -1181,7 +1184,9 @@ func (s *Server) handleReplaceRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go s.syncOne(repo.ID)
+	if err := s.requestSync(repo.ID); err != nil {
+		s.logger.Warn("replacement clone not started", "repo", repo.ID, "error", err)
+	}
 	message := fmt.Sprintf("Replacing %s/%s. The old folder is kept until the clone succeeds.", repo.Owner, repo.Name)
 	if keepBackup {
 		message = fmt.Sprintf("Replacing %s/%s. The old folder is kept at %s.", repo.Owner, repo.Name, backup)
@@ -1209,16 +1214,42 @@ func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {
 	}
 
 	paused := !repo.Paused
-	if _, _, err := s.store.Update(id, func(current *store.Repo) {
-		current.Paused = paused
-	}); err != nil {
+	err := s.sync.WithRepoLock(id, func() error {
+		current, ok := s.store.Repo(id)
+		if !ok {
+			return fmt.Errorf("repository is no longer tracked")
+		}
+		paused = !current.Paused
+		_, ok, err := s.store.Update(id, func(repo *store.Repo) {
+			repo.Paused = paused
+			if !paused {
+				// Re-arm the scheduler so a resumed repository is picked up on
+				// the next tick instead of waiting for its old, possibly far
+				// future, backoff. Pausing never changes NextCheckAt, so the
+				// pause itself costs nothing.
+				repo.NextCheckAt = s.now().UTC()
+			}
+		})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("repository is no longer tracked")
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, scheduler.ErrAlreadySyncing) {
+			redirectWith(w, r, "/#repo-"+id, "", "This repository is busy. Try pausing it once the current operation finishes.")
+			return
+		}
 		http.Error(w, "could not update repository", http.StatusInternalServerError)
 		return
 	}
 
 	message := "Repository resumed."
 	if paused {
-		message = "Repository paused."
+		message = "Repository paused. Scheduled checks and sync-all skip it; Sync now still works."
 	}
 	redirectWith(w, r, "/#repo-"+id, message, "")
 }
@@ -1236,19 +1267,35 @@ func (s *Server) handleSyncAll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	count := 0
+	busy := 0
 	for _, repo := range s.store.Repos() {
 		if repo.Paused {
 			continue
 		}
 		count++
-		go s.syncOne(repo.ID)
+		if err := s.requestSync(repo.ID); err != nil {
+			count--
+			if errors.Is(err, scheduler.ErrAlreadySyncing) {
+				busy++
+				continue
+			}
+			s.logger.Warn("sync-all could not start", "repo", repo.ID, "error", err)
+		}
 	}
 
 	if count == 0 {
+		if busy > 0 {
+			redirectWith(w, r, "/#repositories", "", fmt.Sprintf("No new syncs started: %d repository is already syncing.", busy))
+			return
+		}
 		redirectWith(w, r, "/#repositories", "No active repositories to sync.", "")
 		return
 	}
-	redirectWith(w, r, "/#repositories", fmt.Sprintf("Sync started for %d repositories.", count), "")
+	message := fmt.Sprintf("Sync started for %d repositories.", count)
+	if busy > 0 {
+		message += fmt.Sprintf(" %d were already syncing.", busy)
+	}
+	redirectWith(w, r, "/#repositories", message, "")
 }
 
 func (s *Server) handleEditRepoPost(w http.ResponseWriter, r *http.Request) {
@@ -1391,7 +1438,9 @@ func (s *Server) handleRepairPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go s.syncOne(id)
+	if err := s.requestSync(id); err != nil {
+		s.logger.Warn("repair clone not started", "repo", id, "error", err)
+	}
 	message := "Repairing repository. The old folder is kept as a timestamped backup."
 	if !keep {
 		message = "Repairing repository. The old folder is removed after a successful clone."
@@ -1417,7 +1466,15 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go s.syncOne(id)
+	if err := s.requestSync(id); err != nil {
+		if errors.Is(err, scheduler.ErrAlreadySyncing) {
+			redirectWith(w, r, "/#repo-"+id, "", "This repository is already syncing.")
+			return
+		}
+		s.logger.Warn("manual sync not started", "repo", id, "error", err)
+		redirectWith(w, r, "/#repo-"+id, "", "The server is shutting down; the sync was not started.")
+		return
+	}
 	redirectWith(w, r, "/#repo-"+id, "Sync started.", "")
 }
 
@@ -1451,16 +1508,41 @@ func (s *Server) handleDeletePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deleteFiles := r.FormValue("delete_files") == "yes"
-	if deleteFiles {
-		if err := s.deleteCheckout(repo); err != nil {
-			s.logger.Warn("delete checkout refused", "repo", id, "error", err)
-			redirectWith(w, r, "/repos/"+id+"/delete", "", err.Error())
+	err := s.sync.WithRepoLock(id, func() error {
+		// Re-read inside the lock: the record may have changed while waiting
+		// for an in-flight sync to finish.
+		if _, ok := s.store.Repo(id); !ok {
+			return errRepoGone
+		}
+
+		if deleteFiles {
+			// deleteCheckout re-derives the path from the configured roots and
+			// rejects mismatches, symlinks and non-directories. Any refusal
+			// aborts the whole request: neither the record nor the disk is
+			// touched.
+			if err := s.deleteCheckout(repo); err != nil {
+				s.logger.Warn("delete checkout refused", "repo", id, "error", err)
+				return err
+			}
+		}
+
+		if _, err := s.store.Remove(id); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errRepoGone) {
+			http.NotFound(w, r)
 			return
 		}
-	}
-
-	if _, err := s.store.Remove(id); err != nil {
-		http.Error(w, "could not remove repository", http.StatusInternalServerError)
+		if errors.Is(err, scheduler.ErrAlreadySyncing) {
+			redirectWith(w, r, "/#repo-"+id, "", "This repository is busy. Delete it once the current operation finishes.")
+			return
+		}
+		// A refused checkout deletion surfaces as an ordinary flash so the
+		// confirmation overlay can be retried; nothing was modified.
+		redirectWith(w, r, "/#repo-"+id, "", err.Error())
 		return
 	}
 
@@ -1599,17 +1681,16 @@ func removeEmptyParents(path, root string) {
 	}
 }
 
-func (s *Server) syncOne(id string) {
-	timeout := s.cfg.GitTimeout + time.Minute
-	if timeout < time.Minute {
-		timeout = 10 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
+// errRepoGone marks a repository that disappeared between the start of a
+// request and the moment its per-repository lock was acquired.
+var errRepoGone = errors.New("repository is no longer tracked")
 
-	if err := s.sync.SyncRepo(ctx, id); err != nil {
-		s.logger.Warn("manual sync failed", "repo", id, "error", err)
-	}
+// requestSync asks the scheduler to check a repository in the background. The
+// scheduler performs the same per-repository lock admission synchronously, so
+// an ErrAlreadySyncing answer is an explicit refusal the caller can show the
+// user instead of letting two git processes race the same directory.
+func (s *Server) requestSync(id string) error {
+	return s.sync.RequestSync(id)
 }
 
 func findRoot(roots []config.Root, path string) (config.Root, bool) {

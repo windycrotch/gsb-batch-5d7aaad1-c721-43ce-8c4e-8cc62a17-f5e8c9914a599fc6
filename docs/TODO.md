@@ -23,8 +23,6 @@
 
 ## Scheduler polish
 
-- Clean orphaned `*.partial-*` checkout directories at startup after a hard
-  crash.
 - Rotate the application log while running, not only at startup.
 - Periodically remove expired in-memory sessions.
 

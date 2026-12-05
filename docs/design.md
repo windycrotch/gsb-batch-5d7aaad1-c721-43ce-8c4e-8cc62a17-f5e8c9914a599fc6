@@ -196,7 +196,28 @@ instead of silently starting empty.
 | Remote deleted or unreachable | Keep the last good copy; mark `unreachable` or `error`. |
 | Disk full or permission denied | Mark `error`; keep the existing copy. |
 | Two syncs for one repository | Per-repository lock; the second attempt returns "already syncing". |
-| App restarts mid-sync | On startup, `cloning` and `checking` become `queued`. |
+| Pause, repair, delete or edit while a sync runs | The same per-repository lock serializes them; the request is refused with an explicit "busy" message instead of racing the checkout. |
+| Repair clone fails | The timestamped backup folder is renamed back into place; the repository never ends up with neither the old nor the new checkout. |
+| Delete with local files, unsafe path or symlink | The path is re-derived and validated first; any refusal aborts the whole request, so the record and the disk are both left untouched. |
+| SIGTERM mid-clone or mid-fetch | The scheduler stops admitting work, cancels in-flight git processes and waits for them to settle. An interrupted clone stays in its temporary directory; an interrupted fetch leaves the checkout valid. |
+| App restarts mid-sync | On startup, `cloning` and `checking` become `queued`; stale `*.partial-*` clone directories and git lock files are removed, so every repository is schedulable again. |
+
+### Lifecycle and locking
+
+Every operation that touches one checkout — scheduled check, manual sync,
+repair, edit/move, pause and delete — goes through a single per-repository
+lock. A second concurrent operation is refused up front with
+`ErrAlreadySyncing`; it never waits while holding an HTTP request and it never
+starts a second git process against the same directory. Paused repositories
+are skipped by the scheduler and by sync-all, but Sync now still works.
+Resuming a repository resets its next-check time so it rejoins the schedule on
+the following tick.
+
+The scheduler owns a root context that every git operation derives from.
+`Shutdown` cancels it and waits on a tracked worker group, so a SIGTERM cannot
+orphan a clone. A cancellation is not recorded as a repository failure: the
+repository is left `queued` with no backoff, and startup recovery reconciles
+any directory debris before the first scheduled run.
 
 ## Security
 

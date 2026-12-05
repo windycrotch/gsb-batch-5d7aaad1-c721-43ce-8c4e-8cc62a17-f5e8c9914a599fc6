@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Repository lifecycle
+
+- Pause now excludes a repository from both scheduled checks and sync-all,
+  while Sync now keeps working; resuming re-arms the schedule immediately
+  instead of waiting out an old backoff.
+- Every operation on one checkout (scheduled check, manual sync, repair, edit,
+  pause and delete) now shares a single per-repository lock. Contending
+  requests are refused with an explicit message instead of running two git
+  processes against one directory.
+- Deleting a repository now waits for any in-flight operation to finish. With
+  the delete-files option, a path mismatch, symlink or non-directory still
+  rejects the whole request so neither the record nor the disk changes.
+- Repair remains restricted to diverged repositories: the old checkout is
+  moved to a timestamped backup before re-cloning and renamed back into place
+  if the clone fails, so a repository can never lose both copies.
+- SIGTERM now stops new work, cancels in-flight clones and fetches and waits
+  for them to settle. Cancellations leave the repository `queued` rather than
+  `error`.
+- Startup recovery now also removes interrupted `*.partial-*` clone
+  directories and stale git lock files, and resets `queued`/`cloning`/
+  `checking` states so no repository can stay stuck after a hard restart.
+
 ## 1.1.0 — 2026-12-04
 
 ### Repositories

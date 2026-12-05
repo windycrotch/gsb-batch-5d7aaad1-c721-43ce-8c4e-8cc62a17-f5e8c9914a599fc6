@@ -26,10 +26,11 @@ var Version = "1.1.0"
 //go:embed templates/*.html static
 var assets embed.FS
 
-// Syncer is the scheduler method the web layer needs. Keeping it as an
+// Syncer is the scheduler surface the web layer needs. Keeping it as an
 // interface makes the handlers testable without git or the network.
 type Syncer interface {
 	SyncRepo(ctx context.Context, id string) error
+	RequestSync(id string) error
 	WithRepoLock(id string, fn func() error) error
 }
 
