@@ -2,6 +2,7 @@ package event
 
 import (
 	"github.com/Cyinx/einx/queue"
+	"sync"
 	"sync/atomic"
 )
 
@@ -13,6 +14,13 @@ type EventQueue struct {
 	w uint32
 	n uint32
 	q int32
+
+	// pushMu serializes the closing gate with Push so that once BeginClose
+	// returns, every Push that was accepted is already inside ev_queue and
+	// every later Push is rejected. This gives shutdown a strict boundary:
+	// the worker can drain the queue to a known quiescent point.
+	pushMu sync.Mutex
+	closed bool
 }
 
 func NewEventQueue() *EventQueue {
@@ -27,7 +35,15 @@ func (q *EventQueue) SemaChan() EventChan {
 	return q.ev_cond
 }
 
-func (q *EventQueue) Push(event EventMsg) {
+// Push enqueues an event. It returns false when the queue has been closed
+// for new pushes (module is shutting down); the caller owns the event's
+// terminal fate in that case (resolve an awaiting RPC or discard it).
+func (q *EventQueue) Push(event EventMsg) bool {
+	q.pushMu.Lock()
+	defer q.pushMu.Unlock()
+	if q.closed {
+		return false
+	}
 	q.ev_queue.Push(event)
 	atomic.AddInt32(&q.q, 1)
 
@@ -37,6 +53,27 @@ func (q *EventQueue) Push(event EventMsg) {
 		default:
 		}
 	}
+	return true
+}
+
+// BeginClose marks the queue as closed for new pushes. It establishes the
+// drain boundary: all pushes that completed before it are visible in the
+// underlying queue; all pushes after it are rejected by Push.
+func (q *EventQueue) BeginClose() {
+	q.pushMu.Lock()
+	q.closed = true
+	q.pushMu.Unlock()
+}
+
+func (q *EventQueue) IsClosed() bool {
+	q.pushMu.Lock()
+	defer q.pushMu.Unlock()
+	return q.closed
+}
+
+// Len returns the number of events currently accounted in the queue.
+func (q *EventQueue) Len() int {
+	return int(atomic.LoadInt32(&q.q))
 }
 
 func (q *EventQueue) Get(event_list []interface{}, count uint32) uint32 {

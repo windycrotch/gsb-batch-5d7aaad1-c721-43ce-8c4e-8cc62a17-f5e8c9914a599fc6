@@ -3,17 +3,35 @@ package module
 import (
 	"github.com/Cyinx/einx/agent"
 	"github.com/Cyinx/einx/event"
+	"github.com/Cyinx/einx/slog"
 	"github.com/Cyinx/einx/timer"
 	"sync"
+	"time"
 )
 
-//var module_map map[string]Module = make(map[string]Module)
+// var module_map map[string]Module = make(map[string]Module)
 var module_map sync.Map
 var wait_close sync.WaitGroup
 var PerfomancePrint bool = false
 
 func GenModuleID() AgentID {
 	return agent.GenAgentID()
+}
+
+// waitGroupWaitBounded waits for wg but never longer than timeout. It keeps
+// the top-level shutdown path finite even if a worker goroutine is wedged;
+// the stuck goroutine (if any) is reported via the module-level timeout logs.
+func waitGroupWaitBounded(wg *sync.WaitGroup, timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		slog.LogError("module", "global worker wait group did not drain within %v; Close returns anyway", timeout)
+	}
 }
 
 func Close() {
@@ -27,7 +45,7 @@ func Close() {
 		return true
 	})
 
-	wait_close.Wait()
+	waitGroupWaitBounded(&wait_close, ModuleCloseTimeout)
 }
 
 func NewModule(name string) Module {
@@ -45,7 +63,8 @@ func NewModule(name string) Module {
 		dataMsgPool:   &sync.Pool{New: func() interface{} { return new(DataEventMsg) }},
 		eventMsgPool:  &sync.Pool{New: func() interface{} { return new(SessionEventMsg) }},
 		awaitMsgPool:  &sync.Pool{New: func() interface{} { return new(AwaitRpcEventMsg) }},
-		closeChan:     make(chan bool),
+		closeCh:       make(chan struct{}),
+		workerDone:    make(chan struct{}),
 		eventList:     make([]interface{}, MODULE_EVENT_LENGTH),
 	}
 	m.context = &ModuleContext{m: m}

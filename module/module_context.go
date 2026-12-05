@@ -51,7 +51,14 @@ func (c *ModuleContext) Done(args ...interface{}) {
 	if c.u == nil {
 		return
 	}
-	c.u <- args
+	// The await channel is buffered (capacity 1), so the first result is
+	// always delivered without rendezvous. A non-blocking send also makes a
+	// duplicate Done (or a result produced after the waiter gave up) a
+	// harmless drop instead of blocking the worker goroutine forever.
+	select {
+	case c.u <- args:
+	default:
+	}
 }
 
 type ArgsVar struct {

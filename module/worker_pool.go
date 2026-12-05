@@ -10,6 +10,8 @@ import (
 var worker_pools_map sync.Map
 
 type WorkerPool interface {
+	Start()
+	Close()
 	ForEachModule(func(m Module))
 	RegisterRpcHandler(string, RpcHandler)
 	RegisterHandler(ProtoTypeID, MsgHandler)

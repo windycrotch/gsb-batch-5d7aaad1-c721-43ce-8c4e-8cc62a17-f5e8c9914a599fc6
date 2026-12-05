@@ -66,7 +66,7 @@ func (this *MongoDBMgr) Close() {
 		this.session.DB("").Logout()
 		this.session.Close()
 		this.session = nil
-		slog.LogInfo("mongodb", "Disconnect mongodb url: ", this.dbcfg.String())
+		slog.LogInfo("mongodb", "Disconnect mongodb url: %s", this.dbcfg.String())
 	}
 }
 
