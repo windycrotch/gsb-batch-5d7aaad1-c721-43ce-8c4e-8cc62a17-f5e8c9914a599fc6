@@ -1,6 +1,13 @@
 # v26.11
 
 * Added support for polls on Messenger.
+* Added a convergent connection state hand-off for reconnects: the main Meta
+  connection and the encrypted WhatsApp connection keep separate states, and only
+  the merged worst-case state is exposed.
+* Fixed reconnects not being serialised, which let concurrent reconnect requests
+  race with each other.
+* Fixed late events, timers and encrypted-socket callbacks from an old connection
+  leaking into the connection that replaced it.
 * Added handling for forced resync events from Messenger.
 * Added config option for enabling/disabling encrypted Messenger backfill.
 * Added support for fetching all encrypted Messenger chats instead of only

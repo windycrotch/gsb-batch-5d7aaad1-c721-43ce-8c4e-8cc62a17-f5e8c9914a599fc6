@@ -97,7 +97,7 @@ func (m *MetaConnector) ResetNetworkConnections() {
 			go client.reconnectAfterNetworkReset()
 		} else {
 			client.Client.ForceReconnect()
-			if client.waState.StateEvent == status.StateUnknownError {
+			if client.connState.WA().StateEvent == status.StateUnknownError {
 				if stop := client.stopE2EEReconnect.Swap(nil); stop != nil {
 					(*stop)()
 				}

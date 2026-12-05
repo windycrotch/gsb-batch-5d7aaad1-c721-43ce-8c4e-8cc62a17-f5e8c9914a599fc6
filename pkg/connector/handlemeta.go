@@ -73,7 +73,20 @@ func init() {
 }
 
 func (m *MetaClient) handleMetaEvent(ctx context.Context, rawEvt any) {
+	m.handleMetaEventForGeneration(ctx, m.reconnectGen.Current(), rawEvt)
+}
+
+// handleMetaEventForGeneration processes an event from the connection attempt
+// identified by gen. Events that reach a handler after their connection was
+// replaced are dropped so the late event cannot mutate the new connection.
+func (m *MetaClient) handleMetaEventForGeneration(ctx context.Context, gen uint64, rawEvt any) {
 	log := m.UserLogin.Log
+	if !m.reconnectGen.IsCurrent(gen) {
+		log.Debug().
+			Type("event_type", rawEvt).
+			Msg("Dropping late event from a previous connection attempt")
+		return
+	}
 
 	switch evt := rawEvt.(type) {
 	case *table.LSTable:
@@ -88,7 +101,7 @@ func (m *MetaClient) handleMetaEvent(ctx context.Context, rawEvt any) {
 		for _, rng := range evt.LSInsertNewMessageRange {
 			log.Debug().Any("message_range", rng).Msg("Message range in publish response")
 		}
-		m.parseAndQueueTable(ctx, evt, false)
+		m.parseAndQueueTable(ctx, gen, evt, false)
 	case *messagix.ConnectedEvent:
 		log.Debug().Msg("Initial connect to Meta socket completed")
 		m.permanentErrored.Store(false)
@@ -97,11 +110,10 @@ func (m *MetaClient) handleMetaEvent(ctx context.Context, rawEvt any) {
 		m.retryPendingPolls(ctx)
 		m.firstE2EEConnectDone = true
 		go m.tryConnectE2EE(false)
-		m.metaState = status.BridgeState{StateEvent: status.StateConnected}
-		m.sendBridgeState(m.metaState)
+		m.emitMetaState(gen, status.BridgeState{StateEvent: status.StateConnected})
 		if tbl := m.initialTable.Swap(nil); tbl != nil {
 			log.Debug().Msg("Handling cached initial table")
-			m.parseAndQueueTable(ctx, tbl, true)
+			m.parseAndQueueTable(ctx, gen, tbl, true)
 		}
 		// Start thread backfill in background after initial sync
 		go func() {
@@ -112,12 +124,11 @@ func (m *MetaClient) handleMetaEvent(ctx context.Context, rawEvt any) {
 	case *messagix.TransientDisconnectEvent:
 		log.Debug().Err(evt.Err).Msg("Disconnected from Meta socket")
 		m.connectWaiter.Clear()
-		if m.metaState.StateEvent != status.StateBadCredentials {
-			m.metaState = status.BridgeState{
+		if m.connState.Meta().StateEvent != status.StateBadCredentials {
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateTransientDisconnect,
 				Error:      MetaTransientDisconnect,
-			}
-			m.sendBridgeState(m.metaState)
+			})
 		}
 		if errors.Is(evt.Err, messagix.ErrFatalSocketSyncError) && m.canReconnect() {
 			// Retrying the socket reuses the sync state from the last page load, so it
@@ -134,9 +145,8 @@ func (m *MetaClient) handleMetaEvent(ctx context.Context, rawEvt any) {
 		m.connectWaiter.Set()
 		m.requestedThreads.Clear()
 		m.retryPendingPolls(ctx)
-		if m.metaState.StateEvent != status.StateBadCredentials {
-			m.metaState = status.BridgeState{StateEvent: status.StateConnected}
-			m.sendBridgeState(m.metaState)
+		if m.connState.Meta().StateEvent != status.StateBadCredentials {
+			m.emitMetaState(gen, status.BridgeState{StateEvent: status.StateConnected})
 		}
 	case *messagix.PermanentErrorEvent:
 		if websocket.CloseStatus(evt.Err) == dgw.CloseStatusUnauthorized {
@@ -146,19 +156,18 @@ func (m *MetaClient) handleMetaEvent(ctx context.Context, rawEvt any) {
 				return
 			}
 			m.permanentErrored.Store(true)
-			m.metaState = status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateBadCredentials,
 				Error:      DGWConnectionUnauthorized,
 				Info:       map[string]any{"go_error": evt.Err.Error()},
-			}
+			})
 		} else {
-			m.metaState = status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateUnknownError,
 				Error:      MetaPermanentError,
 				Info:       map[string]any{"go_error": evt.Err.Error()},
-			}
+			})
 		}
-		m.sendBridgeState(m.metaState)
 		if stopPeriodicReconnect := m.stopPeriodicReconnect.Swap(nil); stopPeriodicReconnect != nil {
 			(*stopPeriodicReconnect)()
 		}
@@ -167,12 +176,13 @@ func (m *MetaClient) handleMetaEvent(ctx context.Context, rawEvt any) {
 	}
 }
 
-func (m *MetaClient) parseAndQueueTable(ctx context.Context, tbl *table.LSTable, isInitial bool) {
+func (m *MetaClient) parseAndQueueTable(ctx context.Context, gen uint64, tbl *table.LSTable, isInitial bool) {
 	evts := m.parseTable(ctx, tbl)
 	wrapped := &parsedTable{
 		Table:     tbl,
 		Events:    evts,
 		IsInitial: isInitial,
+		Gen:       gen,
 	}
 	if ctx.Err() != nil {
 		zerolog.Ctx(ctx).Warn().Err(ctx.Err()).Msg("Not dispatching parsed table, context is canceled")
@@ -192,9 +202,12 @@ type parsedTable struct {
 	Table     *table.LSTable
 	Events    []bridgev2.RemoteEvent
 	IsInitial bool
+	// Gen is the connection generation that produced this table. Tables from a
+	// superseded connection must not be dispatched against the new one.
+	Gen uint64
 }
 
-func (m *MetaClient) handleTableLoop(ctx context.Context) {
+func (m *MetaClient) handleTableLoop(ctx context.Context, gen uint64) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if oldCancel := m.stopHandlingTables.Swap(&cancel); oldCancel != nil {
@@ -225,6 +238,11 @@ func (m *MetaClient) handleTableLoop(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			}
+			continue
+		}
+		if !m.reconnectGen.IsCurrent(evt.Gen) {
+			zerolog.Ctx(ctx).Debug().Msg("Dropping parsed table from a previous connection attempt")
+			m.unhandledTables.Add(-1)
 			continue
 		}
 		m.notifyBackgroundConnAboutEvent(true)

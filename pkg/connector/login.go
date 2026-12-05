@@ -267,13 +267,14 @@ func loginWithCookies(
 	metaClient := ul.Client.(*MetaClient)
 	// Override the client because LoadMessagesPage saves some state and we don't want to call it again
 	client.Logger = ul.Log.With().Str("component", "messagix").Logger()
-	client.SetEventHandler(metaClient.handleMetaEvent)
+	gen := metaClient.reconnectGen.Current()
+	client.SetEventHandler(metaClient.handleMetaEventHandlerForGeneration(gen))
 	metaClient.lastFullReconnect = time.Time{}
 	metaClient.Client = client
 
 	backgroundCtx := ul.Log.WithContext(conn.Bridge.BackgroundCtx)
 	ul.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnecting})
-	go metaClient.connectWithTable(backgroundCtx, tbl, user)
+	go metaClient.connectWithTable(backgroundCtx, gen, tbl, user)
 	return &bridgev2.LoginStep{
 		Type:         bridgev2.LoginStepTypeComplete,
 		StepID:       LoginStepIDComplete,

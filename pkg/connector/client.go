@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math/rand/v2"
 	"runtime/debug"
 	"sync"
@@ -53,7 +52,14 @@ type MetaClient struct {
 	pushRegistrationLock sync.Mutex
 	stopConnectAttempt   atomic.Pointer[context.CancelFunc]
 	permanentErrored     atomic.Bool
-	reconnecting         atomic.Bool
+	reconnectGate        reconnectGate
+	reconnectGen         connectionGeneration
+	e2eeReconnectGen     connectionGeneration
+	connState            *connectionState
+	// reconnectStateStore overrides Main.DB for tests; nil means use Main.DB.
+	testReconnectStateStore reconnectStateStore
+	// reconnectTestHook replaces the connect step in tests; nil means use connect.
+	reconnectTestHook func()
 
 	editChannels *exsync.Map[string, chan *FBEditEvent]
 
@@ -77,9 +83,6 @@ type MetaClient struct {
 	stopE2EEReconnect     atomic.Pointer[context.CancelFunc]
 	e2eeReconnectAttempts atomic.Int32
 	e2eeLogoutRetried     atomic.Bool
-
-	metaState status.BridgeState
-	waState   status.BridgeState
 
 	waLastPresence waTypes.Presence
 
@@ -126,6 +129,8 @@ func (m *MetaConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserL
 		e2eeConnectWaiter: exsync.NewEvent(),
 	}
 	c.editChannels = exsync.NewMap[string, chan *FBEditEvent]()
+	c.connState = newConnectionState(bridgeStateSenderFunc(c.sendBridgeState))
+	login.Client = c
 	login.Client = c
 	return nil
 }
@@ -136,6 +141,13 @@ var (
 )
 
 func (m *MetaClient) ensureMessagixClient() {
+	m.ensureMessagixClientForGeneration(m.reconnectGen.Current())
+}
+
+// ensureMessagixClientForGeneration creates the messagix client with its event
+// handler permanently bound to gen, so events from a superseded connection are
+// dropped even if they arrive after the client was replaced.
+func (m *MetaClient) ensureMessagixClientForGeneration(gen uint64) {
 	if m.LoginMeta.Cookies != nil && m.Client == nil {
 		m.LoginMeta.Cookies.Platform = m.LoginMeta.Platform
 		m.Client = messagix.NewClient(
@@ -143,11 +155,17 @@ func (m *MetaClient) ensureMessagixClient() {
 			m.UserLogin.Log.With().Str("component", "messagix").Logger(),
 			m.Main.getMessagixConfig(),
 		)
-		m.Client.SetEventHandler(m.handleMetaEvent)
+		m.Client.SetEventHandler(m.handleMetaEventHandlerForGeneration(gen))
 		m.Client.MessengerLite.SetNativeSession(m.LoginMeta.NativeSession)
 		if m.Main.Config.ProxyOther && m.Main.Bridge.Config.Proxy.IsConfigured() {
 			m.Client.GetHTTP().GetNewProxy = m.Main.Bridge.GetProxy
 		}
+	}
+}
+
+func (m *MetaClient) handleMetaEventHandlerForGeneration(gen uint64) messagix.EventHandler {
+	return func(ctx context.Context, rawEvt any) {
+		m.handleMetaEventForGeneration(ctx, gen, rawEvt)
 	}
 }
 
@@ -162,26 +180,27 @@ func (m *MetaClient) Connect(ctx context.Context) {
 
 func (m *MetaClient) connect(ctx context.Context) {
 	m.historyReadStates.Clear()
-	if m.metaState.StateEvent == "" && m.waState.StateEvent == "" {
+	gen := m.reconnectGen.Next()
+	if m.connState.Meta().StateEvent == "" && m.connState.WA().StateEvent == "" {
 		// Ensure both states start at CONNECTING now
-		m.metaState.StateEvent = status.StateConnecting
-		m.waState.StateEvent = status.StateConnecting
-		m.UserLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnecting})
+		connecting := status.BridgeState{StateEvent: status.StateConnecting}
+		m.connState.SetMeta(connecting)
+		m.connState.SetWA(connecting)
 	}
 	retryCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if oldCancel := m.stopConnectAttempt.Swap(&cancel); oldCancel != nil {
 		(*oldCancel)()
 	}
-	m.connectWithRetry(retryCtx, ctx, 0)
+	m.connectWithRetry(retryCtx, ctx, gen, 0)
 }
 
 const MaxConnectRetries = 10
 
-func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts int) {
+func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, gen uint64, attempts int) {
 	if m.LoginMeta.Platform == types.Instagram {
 		m.permanentErrored.Store(true)
-		m.UserLogin.BridgeState.Send(status.BridgeState{
+		m.emitMetaState(gen, status.BridgeState{
 			StateEvent: status.StateBadCredentials,
 			Error:      IGNotSupported,
 		})
@@ -189,16 +208,16 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 	}
 	if m.LoginMeta.Cookies != nil && m.LoginMeta.Platform.IsMessengerLite() && m.LoginMeta.NativeSession == nil {
 		m.permanentErrored.Store(true)
-		m.UserLogin.BridgeState.Send(status.BridgeState{
+		m.emitMetaState(gen, status.BridgeState{
 			StateEvent: status.StateBadCredentials,
 			Error:      MetaNoNativeSession,
 		})
 		return
 	}
-	m.ensureMessagixClient()
+	m.ensureMessagixClientForGeneration(gen)
 	cli := m.Client
 	if cli == nil {
-		m.UserLogin.BridgeState.Send(status.BridgeState{
+		m.emitMetaState(gen, status.BridgeState{
 			StateEvent: status.StateBadCredentials,
 			Error:      MetaNotLoggedIn,
 		})
@@ -226,14 +245,14 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 			zerolog.Ctx(ctx).Debug().
 				Time("last_used", lastUsed).
 				Msg("Reconnecting with cached state")
-			m.connectWithCache(ctx)
+			m.connectWithCache(ctx, gen)
 			return
 		}
 	} else {
 		zerolog.Ctx(ctx).Debug().Msg("No saved reconnection state")
 	}
 	if !cli.GetHTTP().UpdateProxy(ctx, "connect") {
-		m.UserLogin.BridgeState.Send(status.BridgeState{
+		m.emitMetaState(gen, status.BridgeState{
 			StateEvent: status.StateUnknownError,
 			Error:      MetaProxyUpdateFail,
 		})
@@ -257,7 +276,7 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 			} else if errors.Is(err, httpclient.ErrUserIDIsZero) {
 				state.Error = MetaUserIDIsZero
 			}
-			m.UserLogin.BridgeState.Send(state)
+			m.emitMetaState(gen, state)
 			m.Client = nil
 			m.LoginMeta.Cookies = nil
 			err = m.UserLogin.Save(ctx)
@@ -267,7 +286,7 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 		} else if errors.Is(err, httpclient.ErrChallengeRequired) {
 			// Note: this is probably exclusive to instagram
 			m.permanentErrored.Store(true)
-			m.UserLogin.BridgeState.Send(status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateBadCredentials,
 				Error:      FBChallengeRequired,
 				UserAction: status.UserActionRestart,
@@ -276,7 +295,7 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 		} else if errors.Is(err, httpclient.ErrAccountSuspended) {
 			// Note: this is probably exclusive to instagram
 			m.permanentErrored.Store(true)
-			m.UserLogin.BridgeState.Send(status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateBadCredentials,
 				Error:      FBAccountSuspended,
 				UserAction: status.UserActionRestart,
@@ -284,7 +303,7 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 			})
 		} else if errors.Is(err, httpclient.ErrCheckpointRequired) {
 			m.permanentErrored.Store(true)
-			m.UserLogin.BridgeState.Send(status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateBadCredentials,
 				Error:      FBCheckpointRequired,
 				UserAction: status.UserActionRestart,
@@ -292,7 +311,7 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 			})
 		} else if errors.Is(err, httpclient.ErrConsentRequired) {
 			m.permanentErrored.Store(true)
-			m.UserLogin.BridgeState.Send(status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateBadCredentials,
 				Error:      FBConsentRequired,
 				UserAction: status.UserActionRestart,
@@ -306,30 +325,30 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 			} else if attempts < MaxConnectRetries {
 				stateEvt = status.StateTransientDisconnect
 			}
-			m.UserLogin.BridgeState.Send(status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: stateEvt,
 				Error:      status.BridgeStateErrorCode(fmt.Sprintf("meta-lserror-%d", lsErr.ErrorCode)),
 				Message:    "Facebook returned an error while connecting",
 				Info:       map[string]any{"go_error": lsErr.Error()},
 			})
 			if stateEvt == status.StateTransientDisconnect {
-				m.connectWithRetry(retryCtx, ctx, attempts+1)
+				m.connectWithRetry(retryCtx, ctx, gen, attempts+1)
 			}
 		} else if gqlErr := (&types.GraphQLError{}); errors.As(err, &gqlErr) {
 			// TODO determine if this should retry
-			m.UserLogin.BridgeState.Send(status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateUnknownError,
 				Error:      MetaGraphQLError,
 				Message:    gqlErr.Message,
 			})
 		} else if attempts < MaxConnectRetries && !errors.Is(err, httpclient.ErrVersionIDNotFound) {
-			m.UserLogin.BridgeState.Send(status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateTransientDisconnect,
 				Error:      MetaConnectError,
 			})
-			m.connectWithRetry(retryCtx, ctx, attempts+1)
+			m.connectWithRetry(retryCtx, ctx, gen, attempts+1)
 		} else if m.LoginMeta.Platform.IsMessengerLite() && errors.Is(err, httpclient.ErrPageInternalServerError) {
-			m.UserLogin.BridgeState.Send(status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent:         status.StateUnknownError,
 				Error:              MetaInboxLoadFailed,
 				BlockAutoReconnect: true,
@@ -338,7 +357,7 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 				},
 			})
 		} else {
-			m.UserLogin.BridgeState.Send(status.BridgeState{
+			m.emitMetaState(gen, status.BridgeState{
 				StateEvent: status.StateUnknownError,
 				Error:      MetaConnectError,
 				Info: map[string]any{
@@ -352,19 +371,19 @@ func (m *MetaClient) connectWithRetry(retryCtx, ctx context.Context, attempts in
 		zerolog.Ctx(ctx).Err(ctx.Err()).Msg("Connection cancelled")
 		return
 	}
-	m.connectWithTable(ctx, initialTable, currentUser)
+	m.connectWithTable(ctx, gen, initialTable, currentUser)
 }
 
-func (m *MetaClient) connectWithTable(ctx context.Context, initialTable *table.LSTable, currentUser types.UserInfo) {
+func (m *MetaClient) connectWithTable(ctx context.Context, gen uint64, initialTable *table.LSTable, currentUser types.UserInfo) {
 	zerolog.Ctx(ctx).Debug().Msg("Loaded messages page, connecting to MQTT with initial table")
-	go m.handleTableLoop(ctx)
+	go m.handleTableLoop(ctx, gen)
 	m.permanentErrored.Store(false)
 
 	var err error
 	m.Ghost, err = m.Main.Bridge.GetGhostByID(ctx, networkid.UserID(m.UserLogin.ID))
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to get own ghost")
-		m.UserLogin.BridgeState.Send(status.BridgeState{
+		m.emitMetaState(gen, status.BridgeState{
 			StateEvent: status.StateUnknownError,
 			Error:      MetaConnectError,
 		})
@@ -384,7 +403,7 @@ func (m *MetaClient) connectWithTable(ctx context.Context, initialTable *table.L
 	err = cli.Connect(ctx)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to connect")
-		m.UserLogin.BridgeState.Send(status.BridgeState{
+		m.emitMetaState(gen, status.BridgeState{
 			StateEvent: status.StateUnknownError,
 			Error:      MetaConnectError,
 		})
@@ -396,27 +415,27 @@ func (m *MetaClient) connectWithTable(ctx context.Context, initialTable *table.L
 		return
 	}
 
-	go m.periodicReconnect()
+	go m.periodicReconnect(gen)
 }
 
-func (m *MetaClient) connectWithCache(ctx context.Context) {
-	go m.handleTableLoop(ctx)
+func (m *MetaClient) connectWithCache(ctx context.Context, gen uint64) {
+	go m.handleTableLoop(ctx, gen)
 
 	m.initialTableHandled.Store(true)
 	err := m.Client.Connect(ctx)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to connect")
-		m.UserLogin.BridgeState.Send(status.BridgeState{
+		m.emitMetaState(gen, status.BridgeState{
 			StateEvent: status.StateUnknownError,
 			Error:      MetaConnectError,
 		})
 		return
 	}
 
-	go m.periodicReconnect()
+	go m.periodicReconnect(gen)
 }
 
-func (m *MetaClient) periodicReconnect() {
+func (m *MetaClient) periodicReconnect(gen uint64) {
 	if m.Main.Config.ForceRefreshIntervalSeconds <= 0 {
 		return
 	}
@@ -433,6 +452,10 @@ func (m *MetaClient) periodicReconnect() {
 	for {
 		select {
 		case <-timer.C:
+			if !m.reconnectGen.IsCurrent(gen) {
+				m.UserLogin.Log.Debug().Msg("Periodic reconnect timer belongs to a previous connection, ignoring")
+				return
+			}
 			m.UserLogin.Log.Info().Msg("Doing periodic reconnect")
 			m.FullReconnect()
 		case <-ctx.Done():
@@ -442,33 +465,43 @@ func (m *MetaClient) periodicReconnect() {
 }
 
 func (m *MetaClient) tryConnectE2EE(fromConnectFailure bool) {
+	gen := m.e2eeReconnectGen.Current()
+	m.tryConnectE2EEForGeneration(gen, fromConnectFailure)
+}
+
+// tryConnectE2EEForGeneration connects the encrypted socket on behalf of gen.
+// If a newer generation exists by the time this is called (or the connection
+// attempt changes while it runs) the work is stale and must not touch the client.
+func (m *MetaClient) tryConnectE2EEForGeneration(gen uint64, fromConnectFailure bool) {
+	if !m.e2eeReconnectGen.IsCurrent(gen) {
+		m.UserLogin.Log.Debug().Msg("Ignoring stale e2ee connect attempt")
+		return
+	}
 	defer func() {
 		if v := recover(); v != nil {
 			m.UserLogin.Log.Err(exerrors.RecoverToError(v)).
 				Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
 				Msg("Panic in e2ee connector")
-			m.waState = status.BridgeState{
+			m.emitWAState(gen, status.BridgeState{
 				StateEvent: status.StateUnknownError,
 				Error:      WAConnectError,
 				Info: map[string]any{
 					"go_error": fmt.Sprintf("panic: %v", v),
 				},
-			}
-			m.sendBridgeState(m.waState)
-			m.scheduleE2EEReconnect()
+			})
+			m.scheduleE2EEReconnect(gen)
 		}
 	}()
-	err := m.connectE2EE()
+	err := m.connectE2EEForGeneration(gen)
 	if err != nil {
-		if m.waState.StateEvent != status.StateBadCredentials && m.waState.StateEvent != status.StateUnknownError {
-			m.waState = status.BridgeState{
+		if m.connState.WA().StateEvent != status.StateBadCredentials && m.connState.WA().StateEvent != status.StateUnknownError {
+			m.emitWAState(gen, status.BridgeState{
 				StateEvent: status.StateUnknownError,
 				Error:      WAConnectError,
 				Info: map[string]any{
 					"go_error": err.Error(),
 				},
-			}
-			m.sendBridgeState(m.waState)
+			})
 		}
 		if fromConnectFailure {
 			m.UserLogin.Log.Err(err).Msg("Failed to connect to e2ee after 415 error")
@@ -482,11 +515,17 @@ func (m *MetaClient) tryConnectE2EE(fromConnectFailure bool) {
 			}
 			return
 		}
-		m.scheduleE2EEReconnect()
+		m.scheduleE2EEReconnect(gen)
 	}
 }
 
-func (m *MetaClient) scheduleE2EEReconnect() {
+// scheduleE2EEReconnect arms an encrypted-connection retry tied to gen. A timer
+// armed by an older connection attempt is cancelled first, and the firing timer
+// checks its generation before doing anything.
+func (m *MetaClient) scheduleE2EEReconnect(gen uint64) {
+	if !m.e2eeReconnectGen.IsCurrent(gen) {
+		return
+	}
 	attempts := m.e2eeReconnectAttempts.Add(1)
 	backoff := min(time.Duration(1<<min(attempts, 10))*time.Second, messagix.MaxConnectBackoff)
 	backoff = backoff/2 + rand.N(backoff/2)
@@ -502,13 +541,23 @@ func (m *MetaClient) scheduleE2EEReconnect() {
 		case <-ctx.Done():
 			return
 		}
-		if m.stopE2EEReconnect.CompareAndSwap(&cancel, nil) && m.Client != nil && m.waState.StateEvent == status.StateUnknownError {
-			m.reconnectE2EE()
+		if m.stopE2EEReconnect.CompareAndSwap(&cancel, nil) &&
+			m.e2eeReconnectGen.IsCurrent(gen) &&
+			m.Client != nil && m.connState.WA().StateEvent == status.StateUnknownError {
+			m.reconnectE2EEForGeneration(gen)
 		}
 	}()
 }
 
 func (m *MetaClient) reconnectE2EE() {
+	m.reconnectE2EEForGeneration(m.e2eeReconnectGen.Current())
+}
+
+func (m *MetaClient) reconnectE2EEForGeneration(gen uint64) {
+	if !m.e2eeReconnectGen.IsCurrent(gen) {
+		m.UserLogin.Log.Debug().Msg("Ignoring stale e2ee reconnect")
+		return
+	}
 	m.UserLogin.Log.Debug().Msg("Reconnecting e2ee client after error")
 	m.e2eeConnectWaiter.Clear()
 	m.e2eeConnectLock.Lock()
@@ -519,10 +568,14 @@ func (m *MetaClient) reconnectE2EE() {
 	// The store may have deleted the device, so load it again by ID
 	m.WADevice = nil
 	m.e2eeConnectLock.Unlock()
-	m.tryConnectE2EE(false)
+	m.tryConnectE2EEForGeneration(gen, false)
 }
 
 func (m *MetaClient) connectE2EE() error {
+	return m.connectE2EEForGeneration(m.e2eeReconnectGen.Current())
+}
+
+func (m *MetaClient) connectE2EEForGeneration(gen uint64) error {
 	m.e2eeConnectLock.Lock()
 	defer m.e2eeConnectLock.Unlock()
 	if m.E2EEClient != nil {
@@ -591,10 +644,22 @@ func (m *MetaClient) connectE2EE() error {
 		m.E2EEClient.SynchronousAck = true
 		m.E2EEClient.EnableDecryptedEventBuffer = true
 	}
-	m.E2EEClient.AddEventHandlerWithSuccessStatus(m.e2eeEventHandler)
+	m.E2EEClient.AddEventHandlerWithSuccessStatus(func(rawEvt any) bool {
+		return m.e2eeEventHandlerForGeneration(gen, rawEvt)
+	})
 	err = m.E2EEClient.Connect()
 	if err != nil {
 		return fmt.Errorf("failed to connect to e2ee socket: %w", err)
+	}
+	return nil
+}
+
+func (m *MetaClient) reconnectStateStore() reconnectStateStore {
+	if m.testReconnectStateStore != nil {
+		return m.testReconnectStateStore
+	}
+	if m.Main != nil && m.Main.DB != nil {
+		return m.Main.DB
 	}
 	return nil
 }
@@ -613,39 +678,60 @@ func (m *MetaClient) saveConnectionState(ctx context.Context, state json.RawMess
 		if ratelimited {
 			return
 		}
-		state, _ = m.Client.DumpState()
+		if m.Client == nil {
+			return
+		}
+		var err error
+		state, err = m.Client.DumpState()
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).Msg("Failed to dump reconnection state")
+			return
+		}
 		if state == nil {
 			return
 		}
 	}
-	err := m.Main.DB.PutReconnectionState(ctx, m.UserLogin.ID, state)
-	if err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to save reconnection state")
-	} else {
-		zerolog.Ctx(ctx).Debug().Msg("Saved reconnection state")
-	}
+	// Never let a failed cache write (or a hanging store) block the caller.
+	saveReconnectStateBestEffort(ctx, m.reconnectStateStore(), m.UserLogin.ID, state, zerolog.Ctx(ctx))
 }
 
 func (m *MetaClient) Disconnect() {
 	state := m.disconnect(true)
-	if !m.initialTableHandled.Load() {
-		if state != nil {
-			m.UserLogin.Log.Warn().Msg("Initial table wasn't handled before disconnect, not saving reconnection state")
-		}
-	} else if m.unhandledTables.Load() > 0 {
-		if state != nil {
-			m.UserLogin.Log.Warn().Msg("Some tables weren't handled before disconnect, not saving reconnection state")
-		}
-	} else if state != nil {
-		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		m.saveConnectionState(m.UserLogin.Log.WithContext(saveCtx), state)
-	}
-	m.metaState = status.BridgeState{}
-	m.waState = status.BridgeState{}
+	m.persistStateOnDisconnect(state)
+	m.connState.Clear()
 }
 
+// persistStateOnDisconnect writes the reconnection cache only for a clean teardown
+// and never lets a cache failure (or a slow store) block the disconnect.
+func (m *MetaClient) persistStateOnDisconnect(state json.RawMessage) {
+	pendingInitialTable := m.initialTable.Load() != nil
+	handled := m.initialTableHandled.Load()
+	unhandled := m.unhandledTables.Load()
+	if state == nil {
+		return
+	}
+	if !shouldSaveConnectionState(handled, pendingInitialTable, unhandled) {
+		switch {
+		case !handled:
+			m.UserLogin.Log.Warn().Msg("Initial table wasn't handled before disconnect, not saving reconnection state")
+		case pendingInitialTable:
+			m.UserLogin.Log.Warn().Msg("Cached initial table wasn't handled before disconnect, not saving reconnection state")
+		default:
+			m.UserLogin.Log.Warn().Msg("Some tables weren't handled before disconnect, not saving reconnection state")
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), reconnectStateSaveTimeout)
+	defer cancel()
+	m.saveConnectionState(m.UserLogin.Log.WithContext(ctx), state)
+}
+
+// disconnect tears down both sockets and all timers/callbacks belonging to the
+// current connection. It bumps the generation first so nothing from the old
+// connection can act on the client after this returns.
 func (m *MetaClient) disconnect(dumpState bool) (state json.RawMessage) {
+	m.reconnectGen.Next()
+	m.e2eeReconnectGen.Next()
 	m.permanentErrored.Store(false)
 	if stopConnectAttempt := m.stopConnectAttempt.Swap(nil); stopConnectAttempt != nil {
 		(*stopConnectAttempt)()
@@ -677,6 +763,7 @@ func (m *MetaClient) disconnect(dumpState bool) (state json.RawMessage) {
 	}
 	m.e2eeReconnectAttempts.Store(0)
 	m.e2eeLogoutRetried.Store(false)
+	m.firstE2EEConnectDone = false
 	return
 }
 
@@ -729,8 +816,7 @@ func (m *MetaClient) LogoutRemote(ctx context.Context) {
 		}
 	}
 	m.resetWADevice()
-	m.metaState = status.BridgeState{}
-	m.waState = status.BridgeState{}
+	m.connState.Clear()
 	m.LoginMeta.Cookies = nil
 	m.lastFullReconnect = time.Time{}
 }
@@ -749,38 +835,105 @@ func (m *MetaClient) canReconnectError24() bool {
 }
 
 func (m *MetaClient) reconnectAfterNetworkReset() {
-	if !m.reconnecting.CompareAndSwap(false, true) {
+	if !m.reconnectGate.TryStart() {
 		return
 	}
-	defer m.reconnecting.Store(false)
+	defer m.reconnectGate.Finish()
 	m.UserLogin.BridgeState.StopUnknownErrorReconnect()
 	m.Disconnect()
 	m.Connect(m.UserLogin.Log.WithContext(m.Main.Bridge.BackgroundCtx))
 }
 
+// FullReconnect performs a single reconnect hand-off. Concurrent or repeated
+// callers return immediately; only one reconnect is ever in flight per login.
 func (m *MetaClient) FullReconnect() {
-	if m.LoginMeta.Cookies == nil || m.Client == nil {
-		return
-	} else if !m.reconnecting.CompareAndSwap(false, true) {
+	// Take the gate before touching any connection fields so losing callers don't
+	// read (or race with) state that the winning reconnect is tearing down.
+	if !m.reconnectGate.TryStart() {
 		m.UserLogin.Log.Debug().Msg("Not doing full reconnect as another reconnect is in progress")
 		return
 	}
-	defer m.reconnecting.Store(false)
-	ctx := m.UserLogin.Log.WithContext(m.Main.Bridge.BackgroundCtx)
+	defer m.reconnectGate.Finish()
+	if m.LoginMeta.Cookies == nil || m.Client == nil {
+		return
+	}
+	ctx := m.UserLogin.Log.WithContext(m.backgroundContext())
 	m.connectWaiter.Clear()
 	m.e2eeConnectWaiter.Clear()
-	m.disconnect(false)
-	m.metaState = status.BridgeState{StateEvent: status.StateConnecting}
-	m.waState = status.BridgeState{StateEvent: status.StateConnecting}
-	m.sendBridgeState(m.metaState)
-	err := m.Main.DB.DeleteReconnectionState(ctx, m.UserLogin.ID)
-	if err != nil {
-		m.UserLogin.Log.Err(err).Msg("Failed to delete cached reconnection state for full reconnect")
+	runner := m.reconnectRunner(ctx)
+	if m.reconnectTestHook != nil {
+		// Tests keep the real hand-off (cancellation, clearing, cache deletion) but
+		// replace the network connect so no client or bridge is needed.
+		runner.connect = func(context.Context) { m.reconnectTestHook() }
 	}
-	m.connectLock.Lock()
-	defer m.connectLock.Unlock()
-	m.connect(ctx)
+	runner.run(ctx)
 	m.lastFullReconnect = time.Now()
+}
+
+// reconnectRunner builds the serialised reconnect hand-off for this login. All
+// of its steps go through the client's own cancel/clear/store hooks so tests can
+// observe the ordering and substitute the connect step.
+func (m *MetaClient) backgroundContext() context.Context {
+	if m.Main != nil && m.Main.Bridge != nil && m.Main.Bridge.BackgroundCtx != nil {
+		return m.Main.Bridge.BackgroundCtx
+	}
+	return context.Background()
+}
+
+func (m *MetaClient) reconnectRunner(ctx context.Context) *reconnectRunner {
+	return &reconnectRunner{
+		gate: &m.reconnectGate,
+		log:  m.UserLogin.Log,
+		prepare: reconnectPreparation{
+			cancelConnectAttempt: func() {
+				if stop := m.stopConnectAttempt.Swap(nil); stop != nil {
+					(*stop)()
+				}
+			},
+			cancelPeriodicReconnect: func() {
+				if stop := m.stopPeriodicReconnect.Swap(nil); stop != nil {
+					(*stop)()
+				}
+			},
+			cancelE2EEReconnect: func() {
+				if stop := m.stopE2EEReconnect.Swap(nil); stop != nil {
+					(*stop)()
+				}
+			},
+			clearConnectionState: func() {
+				m.disconnect(false)
+				m.clearTableState()
+				m.connState.Clear()
+			},
+			clearCachedState: func() error {
+				if store := m.reconnectStateStore(); store != nil {
+					return store.DeleteReconnectionState(ctx, m.UserLogin.ID)
+				}
+				return nil
+			},
+		},
+		afterPrepare: func() {
+			m.connState.SetMeta(status.BridgeState{StateEvent: status.StateConnecting})
+			m.connState.SetWA(status.BridgeState{StateEvent: status.StateConnecting})
+		},
+		connect: func(ctx context.Context) {
+			m.connectLock.Lock()
+			defer m.connectLock.Unlock()
+			m.connect(ctx)
+		},
+	}
+}
+
+// clearTableState drops any table work that belongs to the connection being
+// replaced, so the next connection starts with an empty queue and doesn't inherit
+// the old connection's unprocessed history.
+func (m *MetaClient) clearTableState() {
+	m.initialTable.Store(nil)
+	m.initialTableHandled.Store(false)
+	m.parsedTablesLock.Lock()
+	m.parsedTables = nil
+	m.parsedTablesLock.Unlock()
+	m.unhandledTables.Store(0)
 }
 
 func (m *MetaClient) resetWADevice() {
@@ -792,68 +945,54 @@ func (m *MetaClient) FillBridgeState(state status.BridgeState) status.BridgeStat
 	// The Meta bridge internally has two states - one for connection to meta and one for whatsapp;
 	// as such we need to merge the two states when sending updates and pick the "worst case".
 	// A whatsapp failure only affects encrypted chats, so it's reported on top of a connected meta state
-	// instead of making the whole login look broken.
-	waState := m.waState
-	waFailed := waState.StateEvent == status.StateUnknownError
-	if waFailed {
-		waState.StateEvent = status.StateConnected
-		if state.StateEvent == status.StateUnknownError && state.Error == waState.Error {
-			state.StateEvent = status.StateConnected
-		}
-	}
-	copyFrom := m.pickWorstCaseBridgeState(state, &waState)
-	if copyFrom != nil {
-		state.StateEvent = copyFrom.StateEvent
-		state.Error = copyFrom.Error
-		state.Message = copyFrom.Message
-		state.UserAction = copyFrom.UserAction
-		state.Info = maps.Clone(copyFrom.Info)
-	}
-	if waFailed && state.StateEvent == status.StateConnected {
-		state.Error = waState.Error
-		state.Message = waState.Message
-		state.Info = maps.Clone(waState.Info)
-	}
+	// instead of making the whole login look broken, and it can never invalidate the login.
+	state = m.connState.Fill(state)
 
 	if state.Info == nil {
 		state.Info = make(map[string]any)
 	}
-	state.Info["mode"] = m.LoginMeta.Platform.String()
+	if _, ok := state.Info["mode"]; !ok {
+		state.Info["mode"] = m.LoginMeta.Platform.String()
+	}
 	if m.LoginMeta.LoginUA != "" {
-		state.Info["login_user_agent"] = m.LoginMeta.LoginUA
+		if _, ok := state.Info["login_user_agent"]; !ok {
+			state.Info["login_user_agent"] = m.LoginMeta.LoginUA
+		}
 	}
 	return state
 }
 
-func (m *MetaClient) sendBridgeState(state status.BridgeState) {
-	state.Info = maps.Clone(state.Info)
-	m.UserLogin.BridgeState.Send(state)
+func cloneStateInfo(state status.BridgeState) status.BridgeState {
+	state.Info = copyStateInfo(state.Info)
+	return state
 }
 
-func (m *MetaClient) pickWorstCaseBridgeState(state status.BridgeState, waState *status.BridgeState) *status.BridgeState {
-	if state.StateEvent == waState.StateEvent && state.StateEvent == m.metaState.StateEvent {
-		// If both states are the same as the input, we can use as-is
-		return nil
+// emitMetaState records a main-connection state and sends the merged result. A
+// state produced by an connect attempt that has since been replaced is dropped.
+func (m *MetaClient) emitMetaState(gen uint64, state status.BridgeState) {
+	if !m.reconnectGen.IsCurrent(gen) {
+		m.UserLogin.Log.Debug().
+			Str("state_event", string(state.StateEvent)).
+			Msg("Dropping stale meta state from a previous connection attempt")
+		return
 	}
+	m.connState.SetMeta(cloneStateInfo(state))
+}
 
-	// Now find the worst case state in order (BAD_CREDENTIALS being worst), prefer the input state
-	// if matches or fallback to either metaState or waState.
-	for _, status := range []status.BridgeStateEvent{
-		status.StateBadCredentials,
-		status.StateUnknownError,
-		status.StateTransientDisconnect,
-		status.StateConnecting,
-	} {
-		if state.StateEvent == status {
-			return nil
-		} else if waState.StateEvent == status {
-			return waState
-		} else if m.metaState.StateEvent == status {
-			return &m.metaState
-		}
+// emitWAState records an encrypted-connection state and sends the merged result.
+// It is dropped if it belongs to a superseded encrypted connection generation.
+func (m *MetaClient) emitWAState(gen uint64, state status.BridgeState) {
+	if !m.e2eeReconnectGen.IsCurrent(gen) {
+		m.UserLogin.Log.Debug().
+			Str("state_event", string(state.StateEvent)).
+			Msg("Dropping stale e2ee state from a previous connection attempt")
+		return
 	}
+	m.connState.SetWA(cloneStateInfo(state))
+}
 
-	return nil
+func (m *MetaClient) sendBridgeState(state status.BridgeState) {
+	m.UserLogin.BridgeState.Send(cloneStateInfo(state))
 }
 
 func (m *MetaClient) updateWAPresence(ctx context.Context, presence waTypes.Presence) error {

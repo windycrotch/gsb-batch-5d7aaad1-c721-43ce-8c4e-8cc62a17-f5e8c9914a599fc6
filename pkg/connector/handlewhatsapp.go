@@ -27,6 +27,21 @@ func (m *MetaClient) e2eeEventHandler(rawEvt any) bool {
 	if m == nil || m.E2EEClient == nil {
 		return false
 	}
+	return m.e2eeEventHandlerForGeneration(m.e2eeReconnectGen.Current(), rawEvt)
+}
+
+// e2eeEventHandlerForGeneration processes an encrypted-socket event on behalf of
+// gen. Events delivered after the encrypted connection was replaced are dropped.
+func (m *MetaClient) e2eeEventHandlerForGeneration(gen uint64, rawEvt any) bool {
+	if m == nil || m.E2EEClient == nil {
+		return false
+	}
+	if !m.e2eeReconnectGen.IsCurrent(gen) {
+		m.UserLogin.Log.Debug().
+			Type("event_type", rawEvt).
+			Msg("Dropping late event from a previous e2ee connection attempt")
+		return false
+	}
 	log := m.UserLogin.Log
 	switch evt := rawEvt.(type) {
 	case *events.FBMessage:
@@ -106,8 +121,7 @@ func (m *MetaClient) e2eeEventHandler(rawEvt any) bool {
 		log.Debug().Msg("Connected to WhatsApp socket")
 		m.e2eeConnectWaiter.Set()
 		m.e2eeLogoutRetried.Store(false)
-		m.waState = status.BridgeState{StateEvent: status.StateConnected}
-		m.sendBridgeState(m.waState)
+		m.emitWAState(gen, status.BridgeState{StateEvent: status.StateConnected})
 		if m.waLastPresence == waTypes.PresenceAvailable {
 			go func() {
 				err := m.updateWAPresence(m.Main.Bridge.BackgroundCtx, waTypes.PresenceAvailable)
@@ -119,27 +133,25 @@ func (m *MetaClient) e2eeEventHandler(rawEvt any) bool {
 	case *events.Disconnected:
 		log.Debug().Msg("Disconnected from WhatsApp socket")
 		m.e2eeConnectWaiter.Clear()
-		m.waState = status.BridgeState{
+		m.emitWAState(gen, status.BridgeState{
 			StateEvent: status.StateTransientDisconnect,
 			Error:      WADisconnected,
-		}
-		m.sendBridgeState(m.waState)
+		})
 	case *events.CATRefreshError:
 		if errors.Is(evt.Error, types.ErrPleaseReloadPage) && m.canReconnect() {
 			log.Err(evt.Error).Msg("Got CATRefreshError, reloading page")
 			go m.FullReconnect()
 			return true
 		}
-		m.waState = status.BridgeState{
+		m.emitWAState(gen, status.BridgeState{
 			StateEvent: status.StateUnknownError,
 			Error:      WACATError,
 			Message:    evt.PermanentDisconnectDescription(),
-		}
-		m.sendBridgeState(m.waState)
+		})
 		if m.canReconnect() {
 			go m.FullReconnect()
 		} else {
-			m.scheduleE2EEReconnect()
+			m.scheduleE2EEReconnect(gen)
 		}
 	case events.PermanentDisconnect:
 		retryE2EE := false
@@ -166,7 +178,7 @@ func (m *MetaClient) e2eeEventHandler(rawEvt any) bool {
 					m.E2EEClient = nil
 				}
 				log.Debug().Msg("Reconnecting e2ee client after WhatsApp 415 error")
-				go m.tryConnectE2EE(true)
+				go m.tryConnectE2EEForGeneration(gen, true)
 			} else if e.Reason == events.ConnectFailureClientUnknown {
 				m.resetWADevice()
 				log.Debug().Msg("Doing full reconnect after WhatsApp 418 error")
@@ -180,14 +192,13 @@ func (m *MetaClient) e2eeEventHandler(rawEvt any) bool {
 			}
 		}
 
-		m.waState = status.BridgeState{
+		m.emitWAState(gen, status.BridgeState{
 			StateEvent: status.StateUnknownError,
 			Error:      WAPermanentError,
 			Message:    evt.PermanentDisconnectDescription(),
-		}
-		m.sendBridgeState(m.waState)
+		})
 		if retryE2EE {
-			m.scheduleE2EEReconnect()
+			m.scheduleE2EEReconnect(gen)
 		}
 	case *events.GroupInfo:
 		portalKey := m.makeWAPortalKey(evt.JID)

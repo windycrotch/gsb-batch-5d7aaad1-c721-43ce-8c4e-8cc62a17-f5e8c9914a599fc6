@@ -56,7 +56,7 @@ func (m *MetaClient) runE2EEThreadBackfill(ctx context.Context) error {
 			log.Err(err).Msg("Failed to fetch more E2EE threads")
 			return err
 		} else if tbl != nil {
-			m.parseAndQueueTable(ctx, tbl, false)
+			m.parseAndQueueTable(ctx, m.reconnectGen.Current(), tbl, false)
 		}
 		if err = m.Client.WaitForThreadRange(ctx, syncGroup, gen); err != nil {
 			return err
@@ -110,7 +110,7 @@ func (m *MetaClient) runThreadBackfill(ctx context.Context) error {
 		batchCount++
 
 		// Process received threads (handled via normal event flow)
-		m.parseAndQueueTable(ctx, tbl, false)
+		m.parseAndQueueTable(ctx, m.reconnectGen.Current(), tbl, false)
 
 		// Check if more threads available - note HasMoreBefore may never become false, so we watch
 		// for empty tables as well to identify when we've fully paginated.
