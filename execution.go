@@ -67,6 +67,13 @@ func (execution *StepExecution) start() {
 	execution.StepStatus = status.STARTED
 }
 
+//stop marks the step as stopped at a safe boundary. Counters and the read
+//position persisted along with it describe exactly the committed work.
+func (execution *StepExecution) stop() {
+	execution.StepStatus = status.STOPPED
+	execution.EndTime = time.Now()
+}
+
 func (execution *StepExecution) deepCopy() *StepExecution {
 	result := &StepExecution{
 		StepName:             execution.StepName,
@@ -76,6 +83,14 @@ func (execution *StepExecution) deepCopy() *StepExecution {
 		StepExecutionContext: execution.StepExecutionContext.DeepCopy(),
 		JobExecution:         execution.JobExecution,
 		CreateTime:           time.Now(),
+		ReadCount:            execution.ReadCount,
+		WriteCount:           execution.WriteCount,
+		CommitCount:          execution.CommitCount,
+		FilterCount:          execution.FilterCount,
+		ReadSkipCount:        execution.ReadSkipCount,
+		WriteSkipCount:       execution.WriteSkipCount,
+		ProcessSkipCount:     execution.ProcessSkipCount,
+		RollbackCount:        execution.RollbackCount,
 	}
 	return result
 }

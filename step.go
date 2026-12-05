@@ -110,7 +110,7 @@ func execEnd(ctx context.Context, execution *StepExecution, err BatchError, reco
 		execution.FailError = NewBatchError(ErrCodeGeneral, "panic in step execution", recoverErr)
 		execution.EndTime = time.Now()
 	}
-	if err != nil && execution.StepStatus != status.FAILED && execution.StepStatus != status.UNKNOWN {
+	if err != nil && execution.StepStatus != status.FAILED && execution.StepStatus != status.UNKNOWN && execution.StepStatus != status.STOPPED {
 		logger.Error(ctx, "step executing error, jobExecutionId:%v, stepName:%v, err:%v", execution.JobExecution.JobExecutionId, execution.StepName, err)
 		execution.StepStatus = status.FAILED
 		execution.FailError = err
@@ -217,6 +217,20 @@ func (step *chunkStep) Exec(ctx context.Context, execution *StepExecution) (err 
 	input := newChunk()
 	output := newChunk()
 	for !input.end {
+		//honour a pending stop before opening a new chunk. The stop arrived after the
+		//previous chunk had committed, so that chunk is kept and the step ends here
+		//without reading or writing anything further.
+		stopping, stopErr := stopBeforeNextChunk(execution.JobExecution)
+		if stopErr != nil {
+			err = stopErr
+			logger.Error(ctx, "check job status failed, jobExecutionId:%v, stepName:%v, err:%v", execution.JobExecution.JobExecutionId, execution.StepName, stopErr)
+			break
+		}
+		if stopping {
+			execution.stop()
+			err = NewBatchError(ErrCodeStop, "the job is stopped")
+			break
+		}
 		tx, txErr := txManager.BeginTx()
 		if txErr != nil {
 			logger.Error(ctx, "start transaction err, jobExecutionId:%v, stepName:%v, err:%v", execution.JobExecution.JobExecutionId, execution.StepName, txErr)
@@ -230,12 +244,28 @@ func (step *chunkStep) Exec(ctx context.Context, execution *StepExecution) (err 
 		err = step.doChunk(ctx, chunkContext, input, output)
 		if err != nil {
 			logger.Error(ctx, "doChunk err, jobExecutionId:%v, stepName:%v, err:%v", execution.JobExecution.JobExecutionId, execution.StepName, err)
+			//A stop requested while this chunk was open takes effect at this boundary:
+			//the chunk was never committed, so it is rolled back. Committed chunks from
+			//earlier iterations are never touched.
+			stopRequested := false
+			if stopping, stopErr := checkJobStoppingTx(execution.JobExecution, tx); stopErr == nil && stopping {
+				stopRequested = true
+			}
 			txErr = txManager.Rollback(tx)
 			if txErr != nil {
 				logger.Error(ctx, "rollback transaction err, jobExecutionId:%v, stepName:%v, err:%v", execution.JobExecution.JobExecutionId, execution.StepName, txErr)
 			}
+			execution.RollbackCount++
+			if stopRequested {
+				execution.stop()
+				err = NewBatchError(ErrCodeStop, "the job is stopped")
+			}
 			break
 		}
+		//Read the stop flag through the transaction that is about to commit: until this
+		//chunk commits no other statement is writing the row, which makes "the chunk
+		//committed, then a stop was requested" unambiguous.
+		stopAfterChunk, checkErr := checkJobStoppingTx(execution.JobExecution, tx)
 		txErr = txManager.Commit(tx)
 		if txErr != nil {
 			logger.Error(ctx, "commit transaction err, jobExecutionId:%v, stepName:%v, err:%v", execution.JobExecution.JobExecutionId, execution.StepName, txErr)
@@ -259,12 +289,37 @@ func (step *chunkStep) Exec(ctx context.Context, execution *StepExecution) (err 
 			e := saveStepExecution(ctx, execution)
 			if e != nil {
 				err = e
-				logger.Error(ctx, "save step execution failed, jobExecutionId:%v, stepName:%v, err:%v", execution.JobExecution.JobExecutionId, execution.StepName, e)
+				if e.Code() != ErrCodeStop {
+					logger.Error(ctx, "save step execution failed, jobExecutionId:%v, stepName:%v, err:%v", execution.JobExecution.JobExecutionId, execution.StepName, e)
+				}
+				if checkErr == nil && stopAfterChunk {
+					err = NewBatchError(ErrCodeStop, "the job is stopped")
+				}
 				break
 			}
+			if checkErr == nil && stopAfterChunk {
+				//the committed chunk and its counts are kept; the stop concludes the step
+				execution.JobExecution.JobStatus = status.STOPPING
+				execution.stop()
+				err = NewBatchError(ErrCodeStop, "the job is stopped")
+				break
+			}
+		} else if checkErr != nil {
+			err = NewBatchError(ErrCodeDbFail, "check job status failed", checkErr)
+			break
+		} else if stopAfterChunk {
+			//the committed chunk held no items (e.g. reader exhausted); still honour it
+			execution.JobExecution.JobStatus = status.STOPPING
+			execution.stop()
+			err = NewBatchError(ErrCodeStop, "the job is stopped")
+			break
 		}
 	}
-	execution.finish(err)
+	if err != nil && err.Code() == ErrCodeStop {
+		execution.stop()
+	} else {
+		execution.finish(err)
+	}
 	for _, listener := range step.listeners {
 		err = listener.AfterStep(execution)
 		if err != nil && execution.StepStatus != status.FAILED {

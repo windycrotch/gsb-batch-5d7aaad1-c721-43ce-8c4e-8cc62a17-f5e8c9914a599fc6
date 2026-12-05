@@ -45,8 +45,16 @@ func (reader *defaultChunkReader) Open(execution *StepExecution) BatchError {
 			return NewBatchError(ErrCodeGeneral, "ReadKeys() err", err)
 		}
 		stepCtx.Put(ItemReaderKeyList, keys)
+		keyList = keys
+	}
+	//A fresh execution seeds the read position; a resumed execution keeps the
+	//position persisted with the last committed chunk. Resetting it here would
+	//silently restart the step from the first item and re-write committed chunks.
+	if !executionCtx.Exists(ItemReaderCurrentIndex) {
 		executionCtx.Put(ItemReaderCurrentIndex, 0)
-		executionCtx.Put(ItemReaderMaxIndex, len(keys))
+	}
+	if !executionCtx.Exists(ItemReaderMaxIndex) {
+		executionCtx.Put(ItemReaderMaxIndex, reflect.ValueOf(keyList).Len())
 	}
 	return nil
 }
