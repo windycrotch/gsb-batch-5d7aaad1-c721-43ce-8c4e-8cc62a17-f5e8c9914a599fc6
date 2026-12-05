@@ -6,6 +6,7 @@ package metrics
 
 import (
 	"net/http"
+	"sync/atomic"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -51,10 +52,36 @@ var (
 	},
 		[]string{"path"},
 	)
+
+	authenticatorRegistryVersion = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name:      "authenticator_registry_version",
+		Subsystem: subsystemName,
+		Help:      "Monotonically increasing version of the currently effective authenticator registry. The registry is replaced atomically and only fully successful rebuilds increment the version.",
+	})
+
+	// authenticatorRegistryVersionValue is the non-float source of truth for the
+	// gauge above, allowing lock-free reads of the current version without
+	// scraping the metric.
+	authenticatorRegistryVersionValue atomic.Int64
 )
 
 func init() {
-	prometheus.MustRegister(totalTokenValidations, durationTokenValidation, requestLatency, requestTotal, requestInFlight)
+	prometheus.MustRegister(totalTokenValidations, durationTokenValidation, requestLatency, requestTotal, requestInFlight, authenticatorRegistryVersion)
+}
+
+// SetAuthenticatorRegistryVersion records the version of the currently
+// effective authenticator registry. It is expected to be called only when a
+// fully successful rebuild replaces the whole registry atomically.
+func SetAuthenticatorRegistryVersion(version int64) {
+	authenticatorRegistryVersionValue.Store(version)
+	authenticatorRegistryVersion.Set(float64(version))
+}
+
+// CurrentAuthenticatorRegistryVersion returns the last recorded version of the
+// authenticator registry. It is mainly intended for read-only verification,
+// e.g. in tests; the same value is exposed through the /metrics endpoint.
+func CurrentAuthenticatorRegistryVersion() int64 {
+	return authenticatorRegistryVersionValue.Load()
 }
 
 // IncTotalRequestValidationErrors increments the total number of errors occurred during token validation requests

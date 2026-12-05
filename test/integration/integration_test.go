@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1764,6 +1765,16 @@ var _ = Describe("Integration", func() {
 			for key, value := range extraClaims {
 				Expect(review.Status.User.Extra).To(HaveKeyWithValue(key, value))
 			}
+
+			// The response must carry the effective registry version together
+			// with the authenticator name and uid from the same snapshot.
+			Expect(review.Status.User.Extra).To(HaveKey("gardener.cloud/authenticator/registry-version"))
+			Expect(review.Status.User.Extra).To(HaveKey("gardener.cloud/authenticator/name"))
+			Expect(review.Status.User.Extra).To(HaveKey("gardener.cloud/authenticator/uid"))
+			Expect(review.Status.User.Extra["gardener.cloud/authenticator/registry-version"]).To(HaveLen(1))
+			registryVersion, err := strconv.ParseInt(review.Status.User.Extra["gardener.cloud/authenticator/registry-version"][0], 10, 64)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(registryVersion).To(BeNumerically(">=", int64(1)))
 
 			waitForOIDCResourceToBeDeleted(ctx, k8sClient, provider)
 		})

@@ -154,6 +154,9 @@ When a user wants to authenticate to the `kube-apiserver` via this new Custom Op
               ],
               "gardener.cloud/authenticator/uid": [
                 "e5062528-e5a4-4b97-ad83-614d015b0979"
+              ],
+              "gardener.cloud/authenticator/registry-version": [
+                "3"
               ]
             }
           }
@@ -166,6 +169,37 @@ It adds the following extra information, that can be used by custom authorizers 
 
 - `gardener.cloud/authenticator/name` contains the name of the `OpenIDConnect` authenticator which was used.
 - `gardener.cloud/authenticator/uid` contains the UID of the `OpenIDConnect` authenticator which was used.
+- `gardener.cloud/authenticator/registry-version` contains the version of the effective authenticator registry that served the request.
+
+### Atomic registry rebuilds and versioning
+
+The set of authenticators is rebuilt as one complete, immutable snapshot. Every
+reconciliation constructs the full new registry from all `OpenIDConnect`
+resources first; the previously effective registry is replaced in a single
+atomic step only when the whole rebuild succeeds. A failed rebuild leaves the
+last known good registry in place, so token validation keeps working and
+previously working providers never disappear mid-flight. Resources that were
+deleted or whose issuer changed cannot leave stale entries, because they are
+simply absent from the freshly computed snapshot.
+
+Each successfully published snapshot carries a strictly increasing,
+gap-free version starting at `1`. A failed rebuild does not consume a version,
+so the version after recovery is always greater than any version seen before
+the failure. The version, the authenticator `name` and `uid` returned in one
+response always belong to the same snapshot. The current version is also
+exposed as the `oidc_webhook_authenticator_authenticator_registry_version`
+metric on the `/metrics` endpoint. When several providers share the same
+issuer, their token-validation attempt order is stable across requests.
+
+### Graceful shutdown
+
+After the process receives a termination signal, new requests to
+`/validate-token` are answered with `503 Service Unavailable`. Requests that
+are already being handled are given up to 5 seconds to finish; any request
+still running afterwards is abandoned when the server closes its connections,
+which the client observes as a reset or failed request. Once shutdown has
+started no further rebuild result is written to the registry, so the registry
+version stays constant for the remainder of the process lifetime.
 
 ## Docker images
 

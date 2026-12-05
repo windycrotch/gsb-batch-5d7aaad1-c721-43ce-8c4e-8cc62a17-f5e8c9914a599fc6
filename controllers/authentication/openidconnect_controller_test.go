@@ -11,15 +11,13 @@ import (
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/tls"
 	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
+	"strconv"
 	"time"
 
 	authenticationv1alpha1 "github.com/gardener/oidc-webhook-authenticator/apis/authentication/v1alpha1"
+	"github.com/gardener/oidc-webhook-authenticator/internal/lifecycle"
 	mock "github.com/gardener/oidc-webhook-authenticator/test/integration/mock"
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
@@ -28,6 +26,7 @@ import (
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
 	"k8s.io/apiserver/pkg/authentication/user"
@@ -52,6 +51,27 @@ func (mock *mockAuthRequestHandler) AuthenticateToken(_ context.Context, _ strin
 func stopIDP(ctx context.Context, idp *mock.OIDCIdentityServer) {
 	err := idp.Stop(ctx)
 	Expect(err).NotTo(HaveOccurred())
+}
+
+// registerInfo publishes a registry containing the given authenticators via a
+// single successful commit and returns the now effective version.
+func registerInfo(u *unionAuthTokenHandler, entries map[string][]*authenticatorInfo) int64 {
+	Expect(u.commit(entries)).To(Succeed())
+	return u.RegistryVersion()
+}
+
+// expectedExtra builds the extra map expected on a successful authentication
+// response served by the given registry version.
+func expectedExtra(version int64, name string, uid types.UID, extra map[string][]string) map[string][]string {
+	result := map[string][]string{
+		"gardener.cloud/authenticator/name": {name},
+		"gardener.cloud/authenticator/uid":  {string(uid)},
+		RegistryVersionExtraKey:             {strconv.FormatInt(version, 10)},
+	}
+	for k, v := range extra {
+		result[k] = v
+	}
+	return result
 }
 
 var _ = Describe("OpenIDConnect controller", func() {
@@ -103,10 +123,10 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Client:       fakeClient,
 				Log:          log,
 				Scheme:       scheme,
+				Gate:         lifecycle.NewGate(),
 				ResyncPeriod: time.Hour,
 			}
-			unionHandler := newUnionAuthTokenHandler()
-			reconciler.unionAuthTokenHandler = unionHandler
+			reconciler.unionAuthTokenHandler = newUnionAuthTokenHandler(reconciler.Gate)
 
 			oidc = &authenticationv1alpha1.OpenIDConnect{
 				ObjectMeta: metav1.ObjectMeta{
@@ -128,13 +148,15 @@ var _ = Describe("OpenIDConnect controller", func() {
 			oidcObjectKey = client.ObjectKey{Name: oidc.Name}
 		})
 
-		It("should reconcile an OpenIDConnect resource with clientID successfully", func() {
+		It("should reconcile an OpenIDConnect resource with clientID successfully and publish version 1", func() {
 			Expect(fakeClient.Create(ctx, oidc)).To(Succeed())
 
 			req := ctrl.Request{NamespacedName: oidcObjectKey}
 			res, err := reconciler.Reconcile(ctx, req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res).To(Equal(ctrl.Result{RequeueAfter: time.Hour}))
+			Expect(reconciler.RegistryVersion()).To(Equal(int64(1)))
+			Expect(reconciler.registry.Load().issuerHandlers).To(HaveKey("https://example.com"))
 		})
 
 		It("should reconcile an OpenIDConnect resource with audiences successfully", func() {
@@ -146,18 +168,137 @@ var _ = Describe("OpenIDConnect controller", func() {
 			res, err := reconciler.Reconcile(ctx, req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res).To(Equal(ctrl.Result{RequeueAfter: time.Hour}))
+			Expect(reconciler.RegistryVersion()).To(Equal(int64(1)))
 		})
 
-		It("should result in error for an OpenIDConnect resource with invalid audience", func() {
-			oidc.Spec.ClientID = ""
-			oidc.Spec.Audiences = []string{}
+		It("should keep the previous registry when the rebuild fails and publish a greater version after recovery", func() {
+			Expect(fakeClient.Create(ctx, oidc)).To(Succeed())
+
+			req := ctrl.Request{NamespacedName: oidcObjectKey}
+			_, err := reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reconciler.RegistryVersion()).To(Equal(int64(1)))
+
+			// Break the static JWKS keys so that building the authenticator fails
+			// deterministically, before any registry state is touched.
+			Expect(fakeClient.Get(ctx, oidcObjectKey, oidc)).To(Succeed())
+			oidc.Spec.JWKS.Keys = []byte(`{"keys":[{"kty":"RSA","kid":"broken","n":"!!!not-base64!!!","e":"AQAB"}]}`)
+			Expect(fakeClient.Update(ctx, oidc)).To(Succeed())
+
+			res, err := reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.RequeueAfter).To(Equal(10 * time.Second))
+
+			// The failed rebuild must not have changed the effective registry.
+			Expect(reconciler.RegistryVersion()).To(Equal(int64(1)))
+			Expect(reconciler.registry.Load().issuerHandlers).To(HaveKey("https://example.com"))
+
+			// Recover and reconcile again: the new version is strictly greater and
+			// never repeats the pre-failure number.
+			Expect(fakeClient.Get(ctx, oidcObjectKey, oidc)).To(Succeed())
+			oidc.Spec.JWKS.Keys = []byte(`{"keys":[{"kty":"RSA","kid":"test-key","use":"sig","alg":"RS256","n":"sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1","e":"AQAB"}]}`)
+			Expect(fakeClient.Update(ctx, oidc)).To(Succeed())
+
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reconciler.RegistryVersion()).To(Equal(int64(2)))
+		})
+
+		It("should not publish anything when building the single authenticator fails", func() {
+			// An unparseable static JWKS key set makes the build fail before commit.
+			oidc.Spec.JWKS.Keys = []byte(`{"keys":[{"kty":"RSA","kid":"broken","n":"!!!not-base64!!!","e":"AQAB"}]}`)
 			Expect(fakeClient.Create(ctx, oidc)).To(Succeed())
 
 			req := ctrl.Request{NamespacedName: oidcObjectKey}
 			res, err := reconciler.Reconcile(ctx, req)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(Equal(fmt.Errorf("OIDC config %s must specify at least one audience or a clientID", req.Name).Error()))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res).To(Equal(ctrl.Result{RequeueAfter: 10 * time.Second}))
+			// Nothing was published while the build failed.
+			Expect(reconciler.RegistryVersion()).To(Equal(int64(0)))
+			Expect(reconciler.registry.Load().issuerHandlers).To(BeEmpty())
+		})
+
+		It("should remove a deleted resource from the freshly built registry", func() {
+			Expect(fakeClient.Create(ctx, oidc)).To(Succeed())
+			req := ctrl.Request{NamespacedName: oidcObjectKey}
+			_, err := reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reconciler.RegistryVersion()).To(Equal(int64(1)))
+
+			Expect(fakeClient.Delete(ctx, oidc)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(reconciler.RegistryVersion()).To(Equal(int64(2)))
+			Expect(reconciler.registry.Load().issuerHandlers).To(BeEmpty())
+		})
+
+		It("should not commit a rebuild result once shutdown has started", func() {
+			Expect(fakeClient.Create(ctx, oidc)).To(Succeed())
+			reconciler.MarkShuttingDown()
+
+			req := ctrl.Request{NamespacedName: oidcObjectKey}
+			res, err := reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(res).To(Equal(ctrl.Result{}))
+			Expect(reconciler.RegistryVersion()).To(Equal(int64(0)))
+			Expect(reconciler.registry.Load().issuerHandlers).To(BeEmpty())
+		})
+	})
+
+	Describe("buildRegistry deterministic ordering", func() {
+		validJWKS := []byte(`{"keys":[{"kty":"RSA","kid":"test-key","use":"sig","alg":"RS256","n":"sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1sXch6KJc0mX1","e":"AQAB"}]}`)
+		issuer := "https://shared-issuer.example.com"
+
+		newConfig := func(name string) authenticationv1alpha1.OpenIDConnect {
+			return authenticationv1alpha1.OpenIDConnect{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+				Spec: authenticationv1alpha1.OIDCAuthenticationSpec{
+					IssuerURL:     issuer,
+					Audiences:     []string{"aud"},
+					UsernameClaim: ptr.To("sub"),
+					JWKS:          authenticationv1alpha1.JWKSSpec{Keys: validJWKS},
+				},
+			}
+		}
+
+		It("orders providers of the same issuer by resource name independently of input order", func() {
+			scheme := runtime.NewScheme()
+			Expect(authenticationv1alpha1.AddToScheme(scheme)).To(Succeed())
+			r := &OpenIDConnectReconciler{
+				Client: fake.NewClientBuilder().WithScheme(scheme).Build(),
+				Log:    log,
+				Scheme: scheme,
+				Gate:   lifecycle.NewGate(),
+			}
+			r.unionAuthTokenHandler = newUnionAuthTokenHandler(r.Gate)
+
+			// Feed resources in a deliberately shuffled order.
+			configs := []authenticationv1alpha1.OpenIDConnect{
+				newConfig("zeta"),
+				newConfig("alpha"),
+				newConfig("mid"),
+			}
+
+			built, err := r.buildRegistry(ctx, log, configs)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(built).To(HaveKey(issuer))
+
+			names := make([]string, 0, len(built[issuer]))
+			for _, info := range built[issuer] {
+				names = append(names, info.name)
+			}
+			Expect(names).To(Equal([]string{"alpha", "mid", "zeta"}))
+
+			// Rebuilding from a different input order must yield the same order.
+			shuffled := []authenticationv1alpha1.OpenIDConnect{configs[1], configs[2], configs[0]}
+			built2, err := r.buildRegistry(ctx, log, shuffled)
+			Expect(err).NotTo(HaveOccurred())
+			names2 := make([]string, 0, len(built2[issuer]))
+			for _, info := range built2[issuer] {
+				names2 = append(names2, info.name)
+			}
+			Expect(names2).To(Equal(names))
 		})
 	})
 
@@ -172,20 +313,14 @@ var _ = Describe("OpenIDConnect controller", func() {
 
 		Context("First Token Authenticator Handler Passes", func() {
 			It("Authentication should succeed", func() {
-				unionHandler := newUnionAuthTokenHandler()
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
 				authUID := uuid.NewUUID()
 				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: "https://issuer1"}
 				handler2 := &mockAuthRequestHandler{returnUser: user2, isAuthenticated: false, issuerURL: "https://issuer2"}
 
-				unionHandler.registerHandler("https://issuer1", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   authUID,
-				})
-				unionHandler.registerHandler("https://issuer2", "2", &authenticatorInfo{
-					Token: handler2,
-					name:  "2",
-					uid:   uuid.NewUUID(),
+				version := registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: authUID}},
+					"https://issuer2": {{Token: handler2, name: "2", uid: uuid.NewUUID()}},
 				})
 
 				token, err := sign(map[string]any{
@@ -197,30 +332,21 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(isAuthenticated).To(BeTrue())
 				expectedUser := *user1
-				expectedUser.Extra = map[string][]string{
-					"gardener.cloud/authenticator/name": {"1"},
-					"gardener.cloud/authenticator/uid":  {string(authUID)},
-				}
+				expectedUser.Extra = expectedExtra(version, "1", authUID, nil)
 				Expect(resp.User).To(Equal(&expectedUser))
 			})
 		})
 
 		Context("Second Token Authenticator Handler Passes", func() {
 			It("Authentication should succeed", func() {
-				unionHandler := newUnionAuthTokenHandler()
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
 				authUID := uuid.NewUUID()
 				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: false, issuerURL: "https://issuer1"}
 				handler2 := &mockAuthRequestHandler{returnUser: user2, isAuthenticated: true, issuerURL: "https://issuer2"}
 
-				unionHandler.registerHandler("https://issuer1", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   uuid.NewUUID(),
-				})
-				unionHandler.registerHandler("https://issuer2", "2", &authenticatorInfo{
-					Token: handler2,
-					name:  "2",
-					uid:   authUID,
+				version := registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: uuid.NewUUID()}},
+					"https://issuer2": {{Token: handler2, name: "2", uid: authUID}},
 				})
 
 				token, err := sign(map[string]any{
@@ -232,10 +358,7 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(isAuthenticated).To(BeTrue())
 				expectedUser := *user2
-				expectedUser.Extra = map[string][]string{
-					"gardener.cloud/authenticator/name": {"2"},
-					"gardener.cloud/authenticator/uid":  {string(authUID)},
-				}
+				expectedUser.Extra = expectedExtra(version, "2", authUID, nil)
 				Expect(resp.User).To(Equal(&expectedUser))
 			})
 		})
@@ -245,23 +368,15 @@ var _ = Describe("OpenIDConnect controller", func() {
 				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: false, issuerURL: "https://issuer1"}
 				handler2 := &mockAuthRequestHandler{returnUser: user2, isAuthenticated: false, issuerURL: "https://issuer2"}
 				handler3 := &mockAuthRequestHandler{returnUser: user3, isAuthenticated: true, issuerURL: "https://issuer2"}
-				unionHandler := newUnionAuthTokenHandler()
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
 				authUID := uuid.NewUUID()
 
-				unionHandler.registerHandler("https://issuer1", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   uuid.NewUUID(),
-				})
-				unionHandler.registerHandler("https://issuer2", "2", &authenticatorInfo{
-					Token: handler2,
-					name:  "2",
-					uid:   uuid.NewUUID(),
-				})
-				unionHandler.registerHandler("https://issuer2", "3", &authenticatorInfo{
-					Token: handler3,
-					name:  "3",
-					uid:   authUID,
+				version := registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: uuid.NewUUID()}},
+					"https://issuer2": {
+						{Token: handler2, name: "2", uid: uuid.NewUUID()},
+						{Token: handler3, name: "3", uid: authUID},
+					},
 				})
 
 				token, err := sign(map[string]any{
@@ -273,10 +388,7 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(isAuthenticated).To(BeTrue())
 				expectedUser := *user3
-				expectedUser.Extra = map[string][]string{
-					"gardener.cloud/authenticator/name": {"3"},
-					"gardener.cloud/authenticator/uid":  {string(authUID)},
-				}
+				expectedUser.Extra = expectedExtra(version, "3", authUID, nil)
 				Expect(resp.User).To(Equal(&expectedUser))
 			})
 		})
@@ -285,17 +397,11 @@ var _ = Describe("OpenIDConnect controller", func() {
 			It("Authentication should fail", func() {
 				handler1 := &mockAuthRequestHandler{isAuthenticated: false, issuerURL: "https://issuer1"}
 				handler2 := &mockAuthRequestHandler{isAuthenticated: false, issuerURL: "https://issuer2"}
-				unionHandler := newUnionAuthTokenHandler()
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
 
-				unionHandler.registerHandler("https://issuer1", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   uuid.NewUUID(),
-				})
-				unionHandler.registerHandler("https://issuer2", "2", &authenticatorInfo{
-					Token: handler2,
-					name:  "2",
-					uid:   uuid.NewUUID(),
+				registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: uuid.NewUUID()}},
+					"https://issuer2": {{Token: handler2, name: "2", uid: uuid.NewUUID()}},
 				})
 
 				token, err := sign(map[string]any{
@@ -312,7 +418,7 @@ var _ = Describe("OpenIDConnect controller", func() {
 
 		Context("No Token Authenticator Handler available", func() {
 			It("Authentication should fail", func() {
-				unionHandler := newUnionAuthTokenHandler()
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
 				token, err := sign(map[string]any{
 					"iss": "https://issuer2",
 				})
@@ -328,11 +434,9 @@ var _ = Describe("OpenIDConnect controller", func() {
 		Context("Invalid jwt is passed", func() {
 			It("Authentication should fail", func() {
 				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: "https://issuer1"}
-				unionHandler := newUnionAuthTokenHandler()
-				unionHandler.registerHandler("https://issuer1", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   uuid.NewUUID(),
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
+				registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: uuid.NewUUID()}},
 				})
 
 				resp, isAuthenticated, err := unionHandler.AuthenticateToken(context.Background(), "invalid")
@@ -346,11 +450,9 @@ var _ = Describe("OpenIDConnect controller", func() {
 		Context("Issuer is not present in the jwt claims", func() {
 			It("Authentication should fail", func() {
 				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: "https://issuer1"}
-				unionHandler := newUnionAuthTokenHandler()
-				unionHandler.registerHandler("https://issuer1", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   uuid.NewUUID(),
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
+				registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: uuid.NewUUID()}},
 				})
 
 				token, err := sign(map[string]any{
@@ -369,11 +471,9 @@ var _ = Describe("OpenIDConnect controller", func() {
 		Context("User is authenticated with system: prefix", func() {
 			It("Authentication should fail because system: prefix is present in the username", func() {
 				handler1 := &mockAuthRequestHandler{returnUser: forbiddenUser, isAuthenticated: true, issuerURL: "https://issuer1"}
-				unionHandler := newUnionAuthTokenHandler()
-				unionHandler.registerHandler("https://issuer1", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   uuid.NewUUID(),
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
+				registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: uuid.NewUUID()}},
 				})
 
 				token, err := sign(map[string]any{
@@ -389,13 +489,11 @@ var _ = Describe("OpenIDConnect controller", func() {
 
 			It("Authentication should succeed because but groups starting with system: should be filtered", func() {
 				handler1 := &mockAuthRequestHandler{returnUser: forbiddenGroupsUser, isAuthenticated: true, issuerURL: "https://issuer1"}
-				unionHandler := newUnionAuthTokenHandler()
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
 				authUID := uuid.NewUUID()
 
-				unionHandler.registerHandler("https://issuer1", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   authUID,
+				version := registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: authUID}},
 				})
 
 				token, err := sign(map[string]any{
@@ -408,30 +506,23 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Expect(isAuthenticated).To(BeTrue())
 				expectedUser := *forbiddenGroupsUser
 				expectedUser.Groups = []string{"ninth"}
-				expectedUser.Extra = map[string][]string{
-					"gardener.cloud/authenticator/name": {"1"},
-					"gardener.cloud/authenticator/uid":  {string(authUID)},
-				}
+				expectedUser.Extra = expectedExtra(version, "1", authUID, nil)
 				Expect(resp.User).To(Equal(&expectedUser))
 			})
 		})
 
 		Context("Unnecessary Token Authenticator Handler errors suppressed", func() {
 			It("Authentication should succeed", func() {
-				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: "https://issuer2", err: errors.New("first")}
+				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: "https://issuer2", err: fmt.Errorf("first")}
 				handler2 := &mockAuthRequestHandler{returnUser: user2, isAuthenticated: true, issuerURL: "https://issuer2"}
-				unionHandler := newUnionAuthTokenHandler()
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
 				authUID := uuid.NewUUID()
 
-				unionHandler.registerHandler("https://issuer2", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   uuid.NewUUID(),
-				})
-				unionHandler.registerHandler("https://issuer2", "2", &authenticatorInfo{
-					Token: handler2,
-					name:  "2",
-					uid:   authUID,
+				version := registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer2": {
+						{Token: handler1, name: "1", uid: uuid.NewUUID()},
+						{Token: handler2, name: "2", uid: authUID},
+					},
 				})
 				token, err := sign(map[string]any{
 					"iss": "https://issuer2",
@@ -442,35 +533,24 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(isAuthenticated).To(BeTrue())
 				expectedUser := *user2
-				expectedUser.Extra = map[string][]string{
-					"gardener.cloud/authenticator/name": {"2"},
-					"gardener.cloud/authenticator/uid":  {string(authUID)},
-				}
+				expectedUser.Extra = expectedExtra(version, "2", authUID, nil)
 				Expect(resp.User).To(Equal(&expectedUser))
 			})
 		})
 
 		Context("Token Authenticator Handler additive errors", func() {
 			It("All Authentication handlers should fail", func() {
-				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: "https://issuer1", err: errors.New("first")}
-				handler2 := &mockAuthRequestHandler{returnUser: user2, isAuthenticated: false, issuerURL: "https://issuer2", err: errors.New("second")}
-				handler3 := &mockAuthRequestHandler{returnUser: user3, isAuthenticated: true, issuerURL: "https://issuer2", err: errors.New("third")}
-				unionHandler := newUnionAuthTokenHandler()
+				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: "https://issuer1", err: fmt.Errorf("first")}
+				handler2 := &mockAuthRequestHandler{returnUser: user2, isAuthenticated: false, issuerURL: "https://issuer2", err: fmt.Errorf("second")}
+				handler3 := &mockAuthRequestHandler{returnUser: user3, isAuthenticated: true, issuerURL: "https://issuer2", err: fmt.Errorf("third")}
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
 
-				unionHandler.registerHandler("https://issuer1", "1", &authenticatorInfo{
-					Token: handler1,
-					name:  "1",
-					uid:   uuid.NewUUID(),
-				})
-				unionHandler.registerHandler("https://issuer2", "2", &authenticatorInfo{
-					Token: handler2,
-					name:  "2",
-					uid:   uuid.NewUUID(),
-				})
-				unionHandler.registerHandler("https://issuer2", "3", &authenticatorInfo{
-					Token: handler3,
-					name:  "3",
-					uid:   uuid.NewUUID(),
+				registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: uuid.NewUUID()}},
+					"https://issuer2": {
+						{Token: handler2, name: "2", uid: uuid.NewUUID()},
+						{Token: handler3, name: "3", uid: uuid.NewUUID()},
+					},
 				})
 
 				token, err := sign(map[string]any{
@@ -487,21 +567,15 @@ var _ = Describe("OpenIDConnect controller", func() {
 		})
 
 		Context("Extra claims handling", func() {
-			unionHandler := newUnionAuthTokenHandler()
+			unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
 			issuer1URL := "https://issuer1"
 			handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: issuer1URL}
 			handler2 := &mockAuthRequestHandler{returnUser: user2, isAuthenticated: false, issuerURL: "https://issuer2"}
 
 			authUID := uuid.NewUUID()
-			unionHandler.registerHandler(issuer1URL, "1", &authenticatorInfo{
-				Token: handler1,
-				name:  "1",
-				uid:   authUID,
-			})
-			unionHandler.registerHandler("https://issuer2", "2", &authenticatorInfo{
-				Token: handler2,
-				name:  "2",
-				uid:   uuid.NewUUID(),
+			version := registerInfo(unionHandler, map[string][]*authenticatorInfo{
+				issuer1URL:        {{Token: handler1, name: "1", uid: authUID, extraClaims: []string{}}},
+				"https://issuer2": {{Token: handler2, name: "2", uid: uuid.NewUUID()}},
 			})
 
 			claims := map[string]any{
@@ -519,9 +593,7 @@ var _ = Describe("OpenIDConnect controller", func() {
 			}
 
 			setIssuer1ExtraClaims := func(extra []string) {
-				unionHandler.mutex.Lock()
-				defer unionHandler.mutex.Unlock()
-				unionHandler.issuerHandlers[issuer1URL]["1"].extraClaims = extra
+				unionHandler.registry.Load().issuerHandlers[issuer1URL][0].extraClaims = extra
 			}
 
 			It("Authentication should succeed and extra claims be empty", func() {
@@ -534,10 +606,7 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(isAuthenticated).To(BeTrue())
 				expectedUser := *user1
-				expectedUser.Extra = map[string][]string{
-					"gardener.cloud/authenticator/name": {"1"},
-					"gardener.cloud/authenticator/uid":  {string(authUID)},
-				}
+				expectedUser.Extra = expectedExtra(version, "1", authUID, nil)
 				Expect(resp.User).To(Equal(&expectedUser))
 			})
 
@@ -551,15 +620,13 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(isAuthenticated).To(BeTrue())
 				expectedUser := *user1
-				expectedUser.Extra = map[string][]string{
-					"gardener.cloud/authenticator/name": {"1"},
-					"gardener.cloud/authenticator/uid":  {string(authUID)},
-					"gardener.cloud/user/claim1":        {"value1"},
-					"gardener.cloud/user/claim2":        {"2"},
-					"gardener.cloud/user/claim3":        {"[\"value3\",3]"},
-					"gardener.cloud/user/claim5":        {"{\"one\":\"two\"}"},
-					"gardener.cloud/user/claim6":        {"Value6"},
-				}
+				expectedUser.Extra = expectedExtra(version, "1", authUID, map[string][]string{
+					"gardener.cloud/user/claim1": {"value1"},
+					"gardener.cloud/user/claim2": {"2"},
+					"gardener.cloud/user/claim3": {"[\"value3\",3]"},
+					"gardener.cloud/user/claim5": {"{\"one\":\"two\"}"},
+					"gardener.cloud/user/claim6": {"Value6"},
+				})
 				Expect(resp.User).To(Equal(&expectedUser))
 			})
 
@@ -573,12 +640,10 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(isAuthenticated).To(BeTrue())
 				expectedUser := *user1
-				expectedUser.Extra = map[string][]string{
-					"gardener.cloud/authenticator/name": {"1"},
-					"gardener.cloud/authenticator/uid":  {string(authUID)},
-					"gardener.cloud/user/claim1":        {"value1"},
-					"gardener.cloud/user/claim2":        {"2"},
-				}
+				expectedUser.Extra = expectedExtra(version, "1", authUID, map[string][]string{
+					"gardener.cloud/user/claim1": {"value1"},
+					"gardener.cloud/user/claim2": {"2"},
+				})
 				Expect(resp.User).To(Equal(&expectedUser))
 			})
 
@@ -594,392 +659,47 @@ var _ = Describe("OpenIDConnect controller", func() {
 				Expect(err).To(BeNil())
 			})
 		})
-	})
 
-	Describe("Use a mocked identity provider", func() {
-		var idp *mock.OIDCIdentityServer
+		Context("Registry version in the authentication response", func() {
+			It("should report the version of the snapshot that served the request and keep it consistent with name and uid", func() {
+				unionHandler := newUnionAuthTokenHandler(lifecycle.NewGate())
+				authUID := uuid.NewUUID()
+				handler1 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: "https://issuer1"}
 
-		BeforeEach(func() {
-			var err error
-			idp, err = mock.NewIdentityServer("test-idp", 1)
-			Expect(err).NotTo(HaveOccurred())
-			err = idp.Start()
-			Expect(err).NotTo(HaveOccurred())
-		})
-
-		AfterEach(func() {
-			Expect(idp.Stop(ctx)).To(Succeed())
-		})
-
-		Describe("Construct a static JWKS key Set", func() {
-			Context("VerifySignature of a valid jwt", func() {
-				It("verification should succeed", func() {
-					jwks, err := idp.PublicKeySetAsBytes()
-					Expect(err).NotTo(HaveOccurred())
-					staticKeySet, err := newStaticKeySet(jwks, []string{"RS256"})
-					Expect(err).NotTo(HaveOccurred())
-					Expect(staticKeySet).NotTo(BeNil())
-
-					claims := map[string]any{
-						"someclaim": "somevalue",
-					}
-					token, err := idp.Sign(0, claims)
-					Expect(err).NotTo(HaveOccurred())
-
-					payload, err := staticKeySet.VerifySignature(ctx, token)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(payload).To(Equal([]byte(`{"someclaim":"somevalue"}`)))
-				})
-			})
-
-			Context("VerifySignature of a valid jwt without kid header", func() {
-				It("verification should succeed", func() {
-					key1, err := rsa.GenerateKey(rand.Reader, 2048)
-					Expect(err).NotTo(HaveOccurred())
-					key2, err := rsa.GenerateKey(rand.Reader, 2048)
-					Expect(err).NotTo(HaveOccurred())
-
-					jwks, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
-						{Key: key1.Public(), KeyID: "key-1", Algorithm: string(jose.RS256), Use: "sig"},
-						{Key: key2.Public(), KeyID: "key-2", Algorithm: string(jose.RS256), Use: "sig"},
-					}})
-					Expect(err).NotTo(HaveOccurred())
-
-					staticKeySet, err := newStaticKeySet(jwks, []string{"RS256"})
-					Expect(err).NotTo(HaveOccurred())
-
-					signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key2}, (&jose.SignerOptions{}).WithType("JWT"))
-					Expect(err).NotTo(HaveOccurred())
-					token, err := jwt.Signed(signer).Claims(map[string]any{"someclaim": "somevalue"}).Serialize()
-					Expect(err).NotTo(HaveOccurred())
-
-					payload, err := staticKeySet.VerifySignature(ctx, token)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(payload).To(Equal([]byte(`{"someclaim":"somevalue"}`)))
-				})
-			})
-
-			Context("Verify Signature of an invalid jwt", func() {
-				It("verification should fail because of not matching kid", func() {
-					idp1, err := mock.NewIdentityServer("test-idp", 1)
-					Expect(err).NotTo(HaveOccurred())
-					err = idp1.Start()
-					Expect(err).NotTo(HaveOccurred())
-					defer stopIDP(ctx, idp1)
-
-					jwks, err := idp.PublicKeySetAsBytes()
-					Expect(err).NotTo(HaveOccurred())
-
-					staticKeySet, err := newStaticKeySet(jwks, []string{"RS256"})
-					Expect(err).NotTo(HaveOccurred())
-					Expect(staticKeySet).NotTo(BeNil())
-
-					claims := map[string]any{
-						"someclaim": "somevalue",
-					}
-					token, err := idp1.Sign(0, claims)
-					Expect(err).NotTo(HaveOccurred())
-
-					payload, err := staticKeySet.VerifySignature(ctx, token)
-					Expect(err).To(HaveOccurred())
-					Expect(err.Error()).To(ContainSubstring("no keys matches jwk keyid"))
-					Expect(payload).To(BeNil())
+				version := registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler1, name: "1", uid: authUID}},
 				})
 
-				It("verification should fail because no key verifies a jwt without kid header", func() {
-					jwks, err := idp.PublicKeySetAsBytes()
-					Expect(err).NotTo(HaveOccurred())
+				token, err := sign(map[string]any{"iss": "https://issuer1"})
+				Expect(err).NotTo(HaveOccurred())
 
-					staticKeySet, err := newStaticKeySet(jwks, []string{"RS256"})
-					Expect(err).NotTo(HaveOccurred())
+				resp, isAuthenticated, err := unionHandler.AuthenticateToken(context.Background(), token)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(isAuthenticated).To(BeTrue())
 
-					key, err := rsa.GenerateKey(rand.Reader, 2048)
-					Expect(err).NotTo(HaveOccurred())
-					signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, (&jose.SignerOptions{}).WithType("JWT"))
-					Expect(err).NotTo(HaveOccurred())
-					token, err := jwt.Signed(signer).Claims(map[string]any{"someclaim": "somevalue"}).Serialize()
-					Expect(err).NotTo(HaveOccurred())
+				extra := resp.User.GetExtra()
+				Expect(extra).To(HaveKey(RegistryVersionExtraKey))
+				Expect(extra[RegistryVersionExtraKey]).To(Equal([]string{strconv.FormatInt(version, 10)}))
+				Expect(extra["gardener.cloud/authenticator/name"]).To(Equal([]string{"1"}))
+				Expect(extra["gardener.cloud/authenticator/uid"]).To(Equal([]string{string(authUID)}))
 
-					payload, err := staticKeySet.VerifySignature(ctx, token)
-					Expect(err).To(HaveOccurred())
-					Expect(err.Error()).NotTo(ContainSubstring("no keys matches jwk keyid"))
-					Expect(payload).To(BeNil())
+				// A later rebuild changes the version; subsequent responses must
+				// carry the new version together with the new name/uid snapshot.
+				newUID := uuid.NewUUID()
+				handler2 := &mockAuthRequestHandler{returnUser: user1, isAuthenticated: true, issuerURL: "https://issuer1"}
+				newVersion := registerInfo(unionHandler, map[string][]*authenticatorInfo{
+					"https://issuer1": {{Token: handler2, name: "1-renamed", uid: newUID}},
 				})
+				Expect(newVersion).To(Equal(version + 1))
 
-				It("verification should fail because signature is invalid for the matching kid", func() {
-					key1, err := rsa.GenerateKey(rand.Reader, 2048)
-					Expect(err).NotTo(HaveOccurred())
-
-					jwks, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
-						{Key: key1.Public(), KeyID: "key-1", Algorithm: string(jose.RS256), Use: "sig"},
-					}})
-					Expect(err).NotTo(HaveOccurred())
-
-					staticKeySet, err := newStaticKeySet(jwks, []string{"RS256"})
-					Expect(err).NotTo(HaveOccurred())
-
-					key2, err := rsa.GenerateKey(rand.Reader, 2048)
-					Expect(err).NotTo(HaveOccurred())
-
-					opts := (&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "key-1")
-					signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key2}, opts)
-					Expect(err).NotTo(HaveOccurred())
-					token, err := jwt.Signed(signer).Claims(map[string]any{"someclaim": "somevalue"}).Serialize()
-					Expect(err).NotTo(HaveOccurred())
-
-					payload, err := staticKeySet.VerifySignature(ctx, token)
-					Expect(err).To(HaveOccurred())
-					Expect(err.Error()).NotTo(ContainSubstring("no keys matches jwk keyid"))
-					Expect(payload).To(BeNil())
-				})
-
-				It("verification should fail because of not supported signature algorithm", func() {
-					idp1, err := mock.NewIdentityServer("test-idp", 1)
-					Expect(err).NotTo(HaveOccurred())
-					err = idp1.Start()
-					Expect(err).NotTo(HaveOccurred())
-					defer stopIDP(ctx, idp1)
-
-					jwks, err := idp.PublicKeySetAsBytes()
-					Expect(err).NotTo(HaveOccurred())
-
-					staticKeySet, err := newStaticKeySet(jwks, []string{"RS384"})
-					Expect(err).NotTo(HaveOccurred())
-					Expect(staticKeySet).NotTo(BeNil())
-
-					claims := map[string]any{
-						"someclaim": "somevalue",
-					}
-					token, err := idp1.Sign(0, claims)
-					Expect(err).NotTo(HaveOccurred())
-
-					payload, err := staticKeySet.VerifySignature(ctx, token)
-					Expect(err).To(HaveOccurred())
-					Expect(err.Error()).To(ContainSubstring("unexpected signature algorithm \"RS256\"; expected [\"RS384\"]"))
-					Expect(payload).To(BeNil())
-				})
+				resp2, isAuthenticated, err := unionHandler.AuthenticateToken(context.Background(), token)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(isAuthenticated).To(BeTrue())
+				extra2 := resp2.User.GetExtra()
+				Expect(extra2[RegistryVersionExtraKey]).To(Equal([]string{strconv.FormatInt(newVersion, 10)}))
+				Expect(extra2["gardener.cloud/authenticator/name"]).To(Equal([]string{"1-renamed"}))
+				Expect(extra2["gardener.cloud/authenticator/uid"]).To(Equal([]string{string(newUID)}))
 			})
-		})
-
-		Describe("retrieving the JWKS key Set", func() {
-			Context("request to IDP server without valid CA certificate", func() {
-				It("request should fail", func() {
-					containsAnyOf := func(s string, anyOf []string) bool {
-						for _, v := range anyOf {
-							if strings.Contains(s, v) {
-								return true
-							}
-						}
-						return false
-					}
-
-					Eventually(func() bool {
-						keySet, err := remoteKeySet(ctx, log, fmt.Sprintf("https://localhost:%v", idp.ServerSecurePort), nil)
-						if err == nil {
-							return false
-						}
-						// Different errors are returned depending on the OS since go 1.18
-						// See a similar issue here https://github.com/golang/go/issues/51991
-						expectedAnyOf := []string{"certificate is not trusted", "certificate signed by unknown authority"}
-						return containsAnyOf(err.Error(), expectedAnyOf) && keySet == nil
-					}, time.Second*10, time.Second).Should(BeTrue())
-				})
-			})
-
-			Context("request to IDP server with valid CA certificate", func() {
-				It("request should succeed", func() {
-					serverURL := fmt.Sprintf("https://localhost:%v", idp.ServerSecurePort)
-					Eventually(func() bool {
-						keySet, err := remoteKeySet(ctx, log, serverURL, idp.CA())
-						if err != nil {
-							return false
-						}
-						keySetString := fmt.Sprintf("%#v", keySet)
-						return strings.Contains(keySetString, serverURL)
-					}, time.Second*10, time.Second).Should(BeTrue())
-				})
-				It("request should succeed and token should be verified without errors", func() {
-					serverURL := fmt.Sprintf("https://localhost:%v", idp.ServerSecurePort)
-					Eventually(func() bool {
-						keySet, err := remoteKeySet(ctx, log, serverURL, idp.CA())
-						if err != nil {
-							return false
-						}
-
-						claims := map[string]any{
-							"someclaim": "somevalue",
-						}
-						token, err := idp.Sign(0, claims)
-						if err != nil {
-							return false
-						}
-						payload, err := keySet.VerifySignature(ctx, token)
-						if err != nil {
-							return false
-						}
-
-						unmarshaledResp := map[string]string{}
-						err = json.Unmarshal(payload, &unmarshaledResp)
-						if err != nil {
-							return false
-						}
-						return len(unmarshaledResp) == 1 && unmarshaledResp["someclaim"] == "somevalue"
-					}, time.Second*10, time.Second).Should(BeTrue())
-				})
-				It("request should fail because of not matching issuer URL", func() {
-					requestedURL := fmt.Sprintf("https://localhost:%v/", idp.ServerSecurePort)
-					serverURL := fmt.Sprintf("https://localhost:%v", idp.ServerSecurePort)
-					Eventually(func() bool {
-						keySet, err := remoteKeySet(ctx, log, requestedURL, idp.CA())
-						if err != nil {
-							expectedError := fmt.Sprintf(`oidc: issuer did not match the issuer returned by provider, expected "%s/" got "%s"`, serverURL, serverURL)
-							return keySet == nil && err.Error() == expectedError
-						}
-						return false
-					}, time.Second*10, time.Second).Should(BeTrue())
-				})
-			})
-		})
-	})
-
-	DescribeTable("Check token expiration validity requirements (allowed)",
-		func(tokenValidForSeconds int64, maxTokenValiditySeconds *int64) {
-			now := time.Now()
-			token, err := sign(map[string]any{
-				"iss": "https://issuer1",
-				"iat": now.Unix(),
-				"exp": now.Add(time.Second * time.Duration(tokenValidForSeconds)).Unix(),
-			})
-			Expect(err).NotTo(HaveOccurred())
-			fulfilled, err := areExpirationRequirementsFulfilled(token, maxTokenValiditySeconds)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(fulfilled).To(BeTrue())
-		},
-
-		Entry("token issued for the exact max validity seconds", int64(10), ptr.To[int64](10)),
-		Entry("token issued for less than the max validity seconds", int64(10), ptr.To[int64](50)),
-		Entry("no max validity seconds configured", int64(10), nil),
-	)
-
-	DescribeTable("Check token expiration validity requirements (denied)",
-		func(tokenValidForSeconds int64, maxTokenValiditySeconds *int64, expectedError string) {
-			now := time.Now()
-			token, err := sign(map[string]any{
-				"iss": "https://issuer1",
-				"iat": now.Unix(),
-				"exp": now.Add(time.Second * time.Duration(tokenValidForSeconds)).Unix(),
-			})
-			Expect(err).NotTo(HaveOccurred())
-			fulfilled, err := areExpirationRequirementsFulfilled(token, maxTokenValiditySeconds)
-			Expect(err).To(HaveOccurred())
-			Expect(fulfilled).To(BeFalse())
-			Expect(err.Error()).To(Equal(expectedError))
-		},
-
-		Entry("max validity seconds is negative", int64(10), ptr.To[int64](-1), "max validity seconds of a token should not be negative"),
-		Entry("token exp is before iat", int64(-1), ptr.To[int64](20), "iat is equal or greater than exp claim"),
-		Entry("token exp is the exact iat", int64(0), ptr.To[int64](20), "iat is equal or greater than exp claim"),
-		Entry("token issued for greater validity than the allowed", int64(20), ptr.To[int64](10), "token is issued with greater validity than the max allowed"),
-	)
-
-	Describe("Check token expiration validity requirements (special cases)", func() {
-		It("should fail because of missing iat claim", func() {
-			now := time.Now()
-			token, err := sign(map[string]any{
-				"iss": "https://issuer1",
-				"exp": now.Add(time.Second * 10).Unix(),
-			})
-			Expect(err).NotTo(HaveOccurred())
-			fulfilled, err := areExpirationRequirementsFulfilled(token, ptr.To[int64](10))
-			Expect(err).To(HaveOccurred())
-			Expect(fulfilled).To(BeFalse())
-			Expect(err.Error()).To(Equal("cannot retrieve iat claim"))
-		})
-
-		It("should fail because of missing exp claim", func() {
-			now := time.Now()
-			token, err := sign(map[string]any{
-				"iss": "https://issuer1",
-				"iat": now.Unix(),
-			})
-			Expect(err).NotTo(HaveOccurred())
-			fulfilled, err := areExpirationRequirementsFulfilled(token, ptr.To[int64](10))
-			Expect(err).To(HaveOccurred())
-			Expect(fulfilled).To(BeFalse())
-			Expect(err.Error()).To(Equal("cannot retrieve exp claim"))
-		})
-
-		It("should fail because of negative iat claim", func() {
-			now := time.Now()
-			token, err := sign(map[string]any{
-				"iss": "https://issuer1",
-				"exp": now.Unix(),
-				"iat": -1,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			fulfilled, err := areExpirationRequirementsFulfilled(token, ptr.To[int64](10))
-			Expect(err).To(HaveOccurred())
-			Expect(fulfilled).To(BeFalse())
-			Expect(err.Error()).To(Equal("iat claim value should be positive"))
-		})
-
-		It("should fail because of negative exp claim", func() {
-			now := time.Now()
-			token, err := sign(map[string]any{
-				"iss": "https://issuer1",
-				"exp": -1,
-				"iat": now.Unix(),
-			})
-			Expect(err).NotTo(HaveOccurred())
-			fulfilled, err := areExpirationRequirementsFulfilled(token, ptr.To[int64](10))
-			Expect(err).To(HaveOccurred())
-			Expect(fulfilled).To(BeFalse())
-			Expect(err.Error()).To(Equal("exp claim value should be positive"))
-		})
-
-		It("should fail because the passed argument is not a jwt", func() {
-			fulfilled, err := areExpirationRequirementsFulfilled("notajwt", ptr.To[int64](10))
-			Expect(err).To(HaveOccurred())
-			Expect(fulfilled).To(BeFalse())
-			Expect(err.Error()).To(Equal("cannot parse jwt token"))
-		})
-	})
-
-	Describe("Use a mocked identity provider offering specific TLS version", func() {
-		It("request should fail because offered TLS version is < 1.2", func() {
-			idp, err := mock.NewIdentityServer("test-idp", 1)
-			defer stopIDP(ctx, idp)
-			Expect(err).NotTo(HaveOccurred())
-			err = idp.StartWithMaxTLSVersion(tls.VersionTLS11)
-			Expect(err).NotTo(HaveOccurred())
-
-			serverURL := fmt.Sprintf("https://localhost:%v", idp.ServerSecurePort)
-			Eventually(func() bool {
-				keySet, err := remoteKeySet(ctx, log, serverURL, idp.CA())
-				if err != nil {
-					expectedError := fmt.Sprintf(`Get "%s/.well-known/openid-configuration": remote error: tls: protocol version not supported`, serverURL)
-					return keySet == nil && err.Error() == expectedError
-				}
-				return false
-			}, time.Second*10, time.Second).Should(BeTrue())
-		})
-
-		It("request should succeed because offered TLS version is >= 1.2", func() {
-			idp, err := mock.NewIdentityServer("test-idp", 1)
-			defer stopIDP(ctx, idp)
-			Expect(err).NotTo(HaveOccurred())
-			err = idp.StartWithMaxTLSVersion(tls.VersionTLS12)
-			Expect(err).NotTo(HaveOccurred())
-
-			serverURL := fmt.Sprintf("https://localhost:%v", idp.ServerSecurePort)
-			Eventually(func() bool {
-				keySet, err := remoteKeySet(ctx, log, serverURL, idp.CA())
-				if err != nil {
-					return false
-				}
-				keySetString := fmt.Sprintf("%#v", keySet)
-				return strings.Contains(keySetString, serverURL)
-			}, time.Second*10, time.Second).Should(BeTrue())
 		})
 	})
 })

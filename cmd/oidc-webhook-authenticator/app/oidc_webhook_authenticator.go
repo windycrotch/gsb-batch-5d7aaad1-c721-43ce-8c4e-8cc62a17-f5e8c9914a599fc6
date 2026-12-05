@@ -20,6 +20,7 @@ import (
 	"github.com/gardener/oidc-webhook-authenticator/internal/defaultervalidator"
 	"github.com/gardener/oidc-webhook-authenticator/internal/filters"
 	generichandlers "github.com/gardener/oidc-webhook-authenticator/internal/handlers"
+	"github.com/gardener/oidc-webhook-authenticator/internal/lifecycle"
 	"github.com/gardener/oidc-webhook-authenticator/webhook/authentication"
 	"github.com/gardener/oidc-webhook-authenticator/webhook/metrics"
 
@@ -124,10 +125,13 @@ func run(ctx context.Context, opts *options.Config, setupLog logr.Logger) error 
 		return err
 	}
 
+	shutdownGate := lifecycle.NewGate()
+
 	authReconciler := &authcontroller.OpenIDConnectReconciler{
 		Client:       mgr.GetClient(),
 		Log:          ctrl.Log.WithName("controllers").WithName("OpenIDConnect"),
 		Scheme:       mgr.GetScheme(),
+		Gate:         shutdownGate,
 		ResyncPeriod: opts.ResyncPeriod.Duration,
 	}
 
@@ -141,7 +145,9 @@ func run(ctx context.Context, opts *options.Config, setupLog logr.Logger) error 
 		Log:           ctrl.Log.WithName("webhooks").WithName("TokenReview"),
 	}
 
-	handler, err := newHandler(opts, authWH, mgr.GetScheme())
+	inFlight := newInFlightTracker()
+
+	handler, err := newHandler(opts, authWH, mgr.GetScheme(), shutdownGate, inFlight)
 	if err != nil {
 		setupLog.Error(err, "problem initializing handler")
 		return err
@@ -168,7 +174,7 @@ func run(ctx context.Context, opts *options.Config, setupLog logr.Logger) error 
 
 	go func(ch chan<- error) {
 		defer cancelMgr()
-		ch <- runServer(serverCtx, srv)
+		ch <- runServer(serverCtx, srv, authReconciler, inFlight)
 	}(srvCh)
 
 	select {
@@ -179,7 +185,7 @@ func run(ctx context.Context, opts *options.Config, setupLog logr.Logger) error 
 	}
 }
 
-func newHandler(opts *options.Config, authWH *authentication.Webhook, scheme *runtime.Scheme) (http.Handler, error) {
+func newHandler(opts *options.Config, authWH *authentication.Webhook, scheme *runtime.Scheme, shutdownGate *lifecycle.Gate, inFlight *inFlightTracker) (http.Handler, error) {
 	const (
 		authPath       = "/validate-token"
 		defaultingPath = "/webhooks/mutating"
@@ -237,6 +243,12 @@ func newHandler(opts *options.Config, authWH *authentication.Webhook, scheme *ru
 	handlers[validatingPath] = metrics.InstrumentedHandler(validatingPath, handlers[validatingPath])
 	handlers[defaultingPath] = metrics.InstrumentedHandler(defaultingPath, handlers[defaultingPath])
 
+	// Once shutdown starts, new token validation requests must fail fast with
+	// 503 instead of reaching the authenticator. Requests already in flight are
+	// tracked and drained with a bounded timeout in runServer.
+	handlers[authPath] = filters.WithShutdownGate(shutdownGate, handlers[authPath])
+	handlers[authPath] = inFlight.track(handlers[authPath])
+
 	recorder := http.NewServeMux()
 	for path, handler := range handlers {
 		recorder.Handle(path, handler)
@@ -256,32 +268,73 @@ func (a *noOpAuthenticator) AuthenticateRequest(_ *http.Request) (*authenticator
 	return nil, true, nil
 }
 
+// shutdownGracePeriod bounds how long in-flight requests are given to finish
+// after the process receives a termination signal. Requests that do not
+// complete in time are abandoned when the server closes their connections.
+const shutdownGracePeriod = 5 * time.Second
+
 // runServer starts the webhook server. It returns if context is canceled or the server cannot start initially.
-func runServer(ctx context.Context, srv *http.Server) error {
-	errCh := make(chan error)
+//
+// On context cancellation (termination signal) it first marks the process as
+// shutting down so that new /validate-token requests get a 503 and no further
+// rebuild result can be published. The listener stays open during the drain so
+// that new connections are accepted and answered with 503 instead of being
+// refused. In-flight requests are given at most shutdownGracePeriod to finish;
+// afterwards the server is closed forcibly, which closes the remaining
+// connections that clients observe as reset or failed requests.
+func runServer(ctx context.Context, srv *http.Server, reconciler shutdownMarker, inFlight *inFlightTracker) error {
+	errCh := make(chan error, 1)
 	l := ctrl.Log.WithName("authentication-server")
-	go func(errCh chan<- error) {
+	go func() {
 		l.Info("starts listening", "address", srv.Addr)
-		defer close(errCh)
 		if err := srv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("authentication server failed serving content: %w", err)
-		} else {
-			l.Info("server stopped listening")
+			return
 		}
-	}(errCh)
+		l.Info("server stopped listening")
+		errCh <- nil
+	}()
 
 	select {
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
 		l.Info("shutting down")
-		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second*10)
-		defer cancel()
-		err := srv.Shutdown(cancelCtx)
-		if err != nil {
-			return fmt.Errorf("authentication server failed graceful shutdown: %w", err)
+		// Flip the gate first: new token validation requests now get a 503 and
+		// no further rebuild result can be committed. The listener is kept open
+		// for the whole grace period deliberately so that those 503 responses
+		// can actually be delivered instead of connection refusals.
+		reconciler.MarkShuttingDown()
+
+		graceTimer := time.NewTimer(shutdownGracePeriod)
+		defer graceTimer.Stop()
+
+		select {
+		case <-inFlight.Drained():
+			// All in-flight requests completed early; keep serving 503 to new
+			// requests until the grace period has fully elapsed.
+			<-graceTimer.C
+		case <-graceTimer.C:
+			// The grace period elapsed while requests were still in flight.
+		}
+
+		remaining := inFlight.InFlight()
+		// Close the server: this closes the listener and every open connection.
+		// Clients of requests that did not finish in time observe a reset or
+		// failed request instead of a response.
+		if err := srv.Close(); err != nil {
+			return fmt.Errorf("authentication server close failed: %w", err)
+		}
+		if remaining > 0 {
+			return fmt.Errorf("authentication server shutdown timed out after %s with %d in-flight request(s)", shutdownGracePeriod, remaining)
 		}
 		l.Info("shutdown successful")
 		return nil
 	}
+}
+
+// shutdownMarker is implemented by the OpenIDConnect reconciler to flip the
+// shared shutdown gate.
+type shutdownMarker interface {
+	MarkShuttingDown()
 }

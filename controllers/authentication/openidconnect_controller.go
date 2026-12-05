@@ -13,22 +13,19 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	gooidc "github.com/coreos/go-oidc/v3/oidc"
 	authenticationv1alpha1 "github.com/gardener/oidc-webhook-authenticator/apis/authentication/v1alpha1"
+	"github.com/gardener/oidc-webhook-authenticator/internal/lifecycle"
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-logr/logr"
 	"golang.org/x/time/rate"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apiserver/pkg/apis/apiserver"
-	"k8s.io/apiserver/pkg/authentication/authenticator"
-	"k8s.io/apiserver/pkg/authentication/user"
 	"k8s.io/apiserver/pkg/server/dynamiccertificates"
 	"k8s.io/apiserver/plugin/pkg/authenticator/token/oidc"
 	"k8s.io/client-go/util/workqueue"
@@ -44,78 +41,130 @@ type OpenIDConnectReconciler struct {
 	client.Client
 	Log    logr.Logger
 	Scheme *runtime.Scheme
+	// Gate is shared with the serving layer: once it marks shutdown, no further
+	// rebuild result is committed to the registry.
+	Gate *lifecycle.Gate
 	*unionAuthTokenHandler
 	ResyncPeriod time.Duration
 }
 
 // +kubebuilder:rbac:groups=authentication.gardener.cloud,resources=openidconnects,verbs=get;list;watch
 
-// Reconcile reconciles an OIDC object and registers the corresponding authenticator.
-func (r *OpenIDConnectReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := r.Log.WithValues("openidconnect", req.Name)
+// Reconcile reconciles OIDC objects.
+//
+// Every reconciliation rebuilds the complete authenticator registry from
+// scratch: the desired state of all OpenIDConnect resources is read and every
+// authenticator is constructed before any of them is published. Only when the
+// whole rebuild succeeds is the previous registry replaced atomically in a
+// single commit. A failed rebuild leaves the previously effective registry
+// untouched, so token validation keeps working against the last known good
+// content. Resources that were deleted or whose issuer changed cannot leave
+// stale entries behind because they are simply absent from the freshly
+// computed registry.
+func (r *OpenIDConnectReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
+	log := r.Log.WithName("rebuild")
 
-	log.Info("Reconciling")
-	defer log.Info("Reconcile finished")
+	log.Info("Rebuilding authenticator registry")
+	defer log.Info("Registry rebuild finished")
 
-	config := &authenticationv1alpha1.OpenIDConnect{}
-	err := r.Get(ctx, req.NamespacedName, config)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			log.Info("not found - removing OIDC authenticator handler from store")
-
-			r.deleteHandler(req.Name)
-
-			return reconcile.Result{}, nil
-		}
+	configList := &authenticationv1alpha1.OpenIDConnectList{}
+	if err := r.List(ctx, configList); err != nil {
+		// Listing is a read of the cache/API server; nothing has been touched yet.
 		return reconcile.Result{}, err
 	}
 
-	if config.DeletionTimestamp != nil {
-		log.Info("deletion timestamp present - removing OIDC authenticator handler from store")
+	// Build the complete new registry locally. The currently effective registry
+	// is not modified until the whole build has succeeded.
+	next, err := r.buildRegistry(ctx, log, configList.Items)
+	if err != nil {
+		log.Error(err, "Registry rebuild failed, keeping the previously effective registry")
+		// Requeue so that transient failures (e.g. unreachable identity provider)
+		// are retried while the old registry keeps serving.
+		return reconcile.Result{RequeueAfter: 10 * time.Second}, nil
+	}
 
-		r.deleteHandler(req.Name)
-
+	if err := r.commit(next); err != nil {
+		// The only expected error is a shutdown that started while the rebuild
+		// was in flight; do not requeue in that case.
+		log.Info("Registry rebuild result was not published", "error", err.Error())
 		return reconcile.Result{}, nil
 	}
 
+	return ctrl.Result{RequeueAfter: r.ResyncPeriod}, nil
+}
+
+// buildRegistry constructs the complete new registry from the given resources.
+// It performs no writes to the effective registry: on any error the caller can
+// simply discard the returned map and keep serving the previous snapshot.
+func (r *OpenIDConnectReconciler) buildRegistry(ctx context.Context, log logr.Logger, configs []authenticationv1alpha1.OpenIDConnect) (map[string][]*authenticatorInfo, error) {
+	next := map[string][]*authenticatorInfo{}
+
+	// Deterministic processing order gives deterministic failure behavior and
+	// keeps the attempt order of providers stable across rebuilds.
+	sort.Slice(configs, func(i, j int) bool {
+		return configs[i].Name < configs[j].Name
+	})
+
+	for i := range configs {
+		config := &configs[i]
+
+		if config.DeletionTimestamp != nil {
+			// A resource that is being deleted must not end up in the new
+			// registry; skipping it removes every trace of it on commit.
+			log.Info("Skipping OpenIDConnect resource with deletion timestamp", "openidconnect", config.Name)
+			continue
+		}
+
+		info, err := r.buildAuthenticatorInfo(ctx, log, config)
+		if err != nil {
+			return nil, fmt.Errorf("building authenticator for OpenIDConnect %q failed: %w", config.Name, err)
+		}
+
+		next[config.Spec.IssuerURL] = append(next[config.Spec.IssuerURL], info)
+	}
+
+	// Sort the authenticators of each issuer by name so that the attempt order
+	// for tokens of that issuer is stable between requests and rebuilds.
+	for issuer := range next {
+		sort.Slice(next[issuer], func(i, j int) bool {
+			return next[issuer][i].name < next[issuer][j].name
+		})
+	}
+
+	return next, nil
+}
+
+// buildAuthenticatorInfo constructs a single authenticator from one
+// OpenIDConnect resource without mutating any shared state.
+func (r *OpenIDConnectReconciler) buildAuthenticatorInfo(ctx context.Context, log logr.Logger, config *authenticationv1alpha1.OpenIDConnect) (*authenticatorInfo, error) {
 	algs := make([]string, 0, len(config.Spec.SupportedSigningAlgs))
 
 	for _, alg := range config.Spec.SupportedSigningAlgs {
 		algs = append(algs, string(alg))
 	}
 
-	var caBundle dynamiccertificates.CAContentProvider
+	var (
+		caBundle dynamiccertificates.CAContentProvider
+		keySet   gooidc.KeySet
+		err      error
+	)
 	if config.Spec.CABundle != nil {
 		caBundle, err = dynamiccertificates.NewStaticCAContent("CABundle", config.Spec.CABundle)
 		if err != nil {
-			log.Error(err, "Invalid CABundle")
-
-			r.deleteHandler(req.Name)
-
-			return reconcile.Result{}, nil
+			return nil, fmt.Errorf("invalid CABundle: %w", err)
 		}
 	}
 
-	var keySet gooidc.KeySet
 	if len(config.Spec.JWKS.Keys) != 0 {
 		keySet, err = newStaticKeySet(config.Spec.JWKS.Keys, algs)
 		if err != nil {
-			log.Error(err, "Invalid static JWKS KeySet")
-
-			r.deleteHandler(req.Name)
-
-			// can't do anything until spec is changed
-			return reconcile.Result{}, nil
+			return nil, fmt.Errorf("invalid static JWKS KeySet: %w", err)
 		}
 	} else {
 		// retrieve the JWKS keySet from the jwksURL endpoint
-		keySet, err = remoteKeySet(ctx, r.log, config.Spec.IssuerURL, config.Spec.CABundle)
+		keySet, err = remoteKeySet(ctx, log, config.Spec.IssuerURL, config.Spec.CABundle)
 		if err != nil {
-			log.Error(err, "Invalid remote JWKS KeySet")
-
-			r.deleteHandler(req.Name)
-
-			return reconcile.Result{RequeueAfter: 10 * time.Second}, nil
+			return nil, fmt.Errorf("invalid remote JWKS KeySet: %w", err)
 		}
 	}
 
@@ -146,7 +195,7 @@ func (r *OpenIDConnectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		if config.Spec.ClientID != "" {
 			audiences = []string{config.Spec.ClientID}
 		} else {
-			return reconcile.Result{}, fmt.Errorf("OIDC config %s must specify at least one audience or a clientID", req.Name)
+			return nil, fmt.Errorf("OIDC config %s must specify at least one audience or a clientID", config.Name)
 		}
 	}
 
@@ -193,28 +242,22 @@ func (r *OpenIDConnectReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 	auth, err := oidc.New(ctx, opts)
 	if err != nil {
-		log.Error(err, "Invalid OIDC authenticator, removing it from store")
-
-		r.deleteHandler(req.Name)
-
-		return reconcile.Result{}, err
+		return nil, fmt.Errorf("invalid OIDC authenticator: %w", err)
 	}
 
-	r.registerHandler(config.Spec.IssuerURL, req.Name, &authenticatorInfo{
+	return &authenticatorInfo{
 		Token:                   auth,
-		name:                    req.Name,
+		name:                    config.Name,
 		uid:                     config.UID,
 		maxTokenValiditySeconds: config.Spec.MaxTokenExpirationSeconds,
 		extraClaims:             config.Spec.ExtraClaims,
-	})
-
-	return ctrl.Result{RequeueAfter: r.ResyncPeriod}, nil
+	}, nil
 }
 
 // SetupWithManager specifies how the controller is built to watch custom resources of kind OpenIDConnect
 func (r *OpenIDConnectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.unionAuthTokenHandler == nil {
-		r.unionAuthTokenHandler = newUnionAuthTokenHandler()
+		r.unionAuthTokenHandler = newUnionAuthTokenHandler(r.Gate)
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
@@ -228,153 +271,6 @@ func (r *OpenIDConnectReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}).
 		WithEventFilter(predicate.GenerationChangedPredicate{}).
 		Complete(r)
-}
-
-// unionAuthTokenHandler authenticates tokens using a chain of authenticator.Token objects
-type unionAuthTokenHandler struct {
-	mutex             sync.RWMutex
-	issuerHandlers    map[string]map[string]*authenticatorInfo
-	nameIssuerMapping map[string]string
-	log               logr.Logger
-}
-
-func newUnionAuthTokenHandler() *unionAuthTokenHandler {
-	return &unionAuthTokenHandler{
-		mutex:             sync.RWMutex{},
-		issuerHandlers:    map[string]map[string]*authenticatorInfo{},
-		nameIssuerMapping: map[string]string{},
-		log:               ctrl.Log.WithName("unionAuthTokenHandler"),
-	}
-}
-
-// AuthenticateToken authenticates the token using a chain of authenticator.Token objects.
-func (u *unionAuthTokenHandler) AuthenticateToken(ctx context.Context, token string) (*authenticator.Response, bool, error) {
-	iss, err := getIssuerURL(token)
-	if err != nil {
-		u.log.V(10).Info("Failed retrieving issuer URL from token", "error", err)
-		return nil, false, err
-	}
-
-	u.mutex.RLock()
-	defer u.mutex.RUnlock()
-
-	handlers, ok := u.issuerHandlers[iss]
-	if !ok {
-		u.log.V(10).Info(fmt.Sprintf("No available handlers for issuer %s", iss))
-		return nil, false, nil
-	}
-
-	for _, h := range handlers {
-		fulfilled, err := areExpirationRequirementsFulfilled(token, h.maxTokenValiditySeconds)
-		if err != nil {
-			// keep iterating over the handlers
-			// since the requirements can be met for a different handler
-			u.log.V(10).Info("Token expiration requirements are not fulfilled", "error", err)
-			continue
-		}
-		if !fulfilled {
-			// keep iterating over the handlers
-			// since the requirements can be met for a different handler
-			u.log.V(10).Info("Token expiration requirements are not fulfilled")
-			continue
-		}
-
-		resp, authenticated, err := h.AuthenticateToken(ctx, token)
-
-		if !authenticated && err != nil {
-			u.log.V(10).Info("Authentication error", "error", err)
-		}
-
-		if err == nil && authenticated {
-			userName := resp.User.GetName()
-			// Mark token as invalid when userName has "system:" prefix.
-			if strings.HasPrefix(userName, authenticationv1alpha1.SystemPrefix) {
-				// TODO add logging
-
-				return nil, false, nil
-			}
-
-			filteredGroups := []string{}
-			for _, group := range resp.User.GetGroups() {
-				// ignore groups with "system:" prefix
-				if !strings.HasPrefix(group, authenticationv1alpha1.SystemPrefix) {
-					filteredGroups = append(filteredGroups, group)
-				}
-			}
-
-			extra := map[string][]string{
-				"gardener.cloud/authenticator/name": {h.name},
-				"gardener.cloud/authenticator/uid":  {string(h.uid)},
-			}
-
-			extraClaims, err := extractClaims(token, h.extraClaims)
-			if err != nil {
-				u.log.V(10).Info("Loading extra claims failed", "error", err)
-				continue
-			}
-
-			for key, val := range extraClaims {
-				extra["gardener.cloud/user/"+strings.ToLower(key)] = val
-			}
-
-			info := &authenticator.Response{
-				User: &user.DefaultInfo{
-					Name:   userName,
-					Extra:  extra,
-					Groups: filteredGroups,
-					UID:    resp.User.GetUID(),
-				},
-			}
-
-			return info, true, nil
-		}
-	}
-
-	return nil, false, nil
-}
-
-func (u *unionAuthTokenHandler) registerHandler(issuerURL string, handlerKey string, authInfo *authenticatorInfo) {
-	u.mutex.Lock()
-	defer u.mutex.Unlock()
-	// remove previous location of the handler if issuer url differs
-	if url, ok := u.nameIssuerMapping[handlerKey]; ok {
-		if url != issuerURL {
-			if m, ok := u.issuerHandlers[url]; ok {
-				delete(m, handlerKey)
-			}
-		}
-	}
-
-	if m, ok := u.issuerHandlers[issuerURL]; ok {
-		// conversions should be safe
-		m[handlerKey] = authInfo
-		u.nameIssuerMapping[handlerKey] = issuerURL
-	} else {
-		issuerHandlers := map[string]*authenticatorInfo{}
-		issuerHandlers[handlerKey] = authInfo
-		u.issuerHandlers[issuerURL] = issuerHandlers
-		u.nameIssuerMapping[handlerKey] = issuerURL
-	}
-}
-
-func (u *unionAuthTokenHandler) deleteHandler(handlerKey string) {
-	u.mutex.Lock()
-	defer u.mutex.Unlock()
-	if url, ok := u.nameIssuerMapping[handlerKey]; ok {
-		if m, ok := u.issuerHandlers[url]; ok {
-			delete(m, handlerKey)
-		}
-
-		delete(u.nameIssuerMapping, handlerKey)
-	}
-}
-
-type authenticatorInfo struct {
-	authenticator.Token
-	name                    string
-	uid                     types.UID
-	maxTokenValiditySeconds *int64
-	extraClaims             []string
 }
 
 type providerJSON struct {
@@ -445,14 +341,14 @@ func remoteKeySet(ctx context.Context, log logr.Logger, issuer string, cabundle 
 		},
 	})
 
-	client := &http.Client{Transport: tr, Timeout: 15 * time.Second}
+	httpClient := &http.Client{Transport: tr, Timeout: 15 * time.Second}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wellKnown, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	resp, err := client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +377,7 @@ func remoteKeySet(ctx context.Context, log logr.Logger, issuer string, cabundle 
 		return nil, fmt.Errorf("oidc: issuer did not match the issuer returned by provider, expected %q got %q", issuer, p.Issuer)
 	}
 
-	neverCanceledContext := gooidc.ClientContext(ctx, client)
+	neverCanceledContext := gooidc.ClientContext(ctx, httpClient)
 	return gooidc.NewRemoteKeySet(neverCanceledContext, p.JWKSURL), nil
 }
 

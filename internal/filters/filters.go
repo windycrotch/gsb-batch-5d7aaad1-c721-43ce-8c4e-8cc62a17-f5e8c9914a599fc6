@@ -7,6 +7,7 @@ package filters
 import (
 	"net/http"
 
+	"github.com/gardener/oidc-webhook-authenticator/internal/lifecycle"
 	"k8s.io/apiserver/pkg/authentication/authenticator"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
@@ -45,6 +46,24 @@ func WithAllowedMethod(method string, next http.Handler) http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			if _, err := w.Write([]byte(`{"code":405,"message":"method not allowed"}`)); err != nil {
+				ctrl.Log.Error(err, "unable to write to response")
+			}
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// WithShutdownGate rejects new requests with 503 Service Unavailable once the
+// process has started shutting down. Requests that were already being handled
+// are not affected and are given time to finish by the caller of the gate.
+// A nil gate never reports shutdown, which is useful in tests.
+func WithShutdownGate(gate *lifecycle.Gate, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gate != nil && gate.ShuttingDown() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			if _, err := w.Write([]byte(`{"code":503,"message":"server is shutting down"}`)); err != nil {
 				ctrl.Log.Error(err, "unable to write to response")
 			}
 			return
