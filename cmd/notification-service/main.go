@@ -133,6 +133,11 @@ func run(config config.Config) error {
 		return fmt.Errorf("error creating Notification Channel Repository: %w", err)
 	}
 
+	forwardingTaskRepository, err := notificationrepository.NewForwardingTaskRepository(pgClient)
+	if err != nil {
+		return fmt.Errorf("error creating Forwarding Task Repository: %w", err)
+	}
+
 	notificationTransport := http.Client{Timeout: 30 * time.Second}
 	mailService := notificationchannelservice.NewMailService()
 	mattermostService := notificationchannelservice.NewMattermostService(&notificationTransport)
@@ -157,6 +162,7 @@ func run(config config.Config) error {
 		mailService,
 		mattermostService,
 		teamsService,
+		forwardingTaskRepository,
 	)
 	healthService := healthservice.NewHealthService(pgClient)
 
@@ -213,9 +219,27 @@ func run(config config.Config) error {
 
 	<-ctx.Done()
 	log.Info().Msg("Received signal. Shutting down")
-	err = srv.Shutdown(ctx)
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancelShutdown()
+
+	// stop accepting new http requests
+	err = srv.Shutdown(shutdownCtx)
 	if err != nil {
-		return fmt.Errorf("failed to shut down error: %w", err)
+		return fmt.Errorf("failed to shut down server: %w", err)
+	}
+
+	// stop the scheduler, no new background jobs are started
+	err = scheduler.Shutdown()
+	if err != nil {
+		log.Error().Err(err).Msg("failed to shut down scheduler")
+	}
+
+	// stop claiming new forwarding tasks and wait for in-flight sends to finish,
+	// so that their result is still persisted before the database connection is closed
+	err = notificationService.Shutdown(shutdownCtx)
+	if err != nil {
+		log.Error().Err(err).Msg("failed to wait for pending notification forwards")
 	}
 
 	return nil

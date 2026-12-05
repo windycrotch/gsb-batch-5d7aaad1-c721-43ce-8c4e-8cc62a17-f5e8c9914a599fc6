@@ -56,6 +56,8 @@ func setup(t *testing.T) (
 	require.NoError(t, err)
 	originRepo, err := originrepository.NewOriginRepository(db)
 	require.NoError(t, err)
+	forwardingTaskRepo, err := notificationrepository.NewForwardingTaskRepository(db)
+	require.NoError(t, err)
 
 	// setup services
 	mockMailService := mocks.NewMailService(t)
@@ -73,7 +75,11 @@ func setup(t *testing.T) (
 		mockMailService,
 		nil,
 		nil,
+		forwardingTaskRepo,
 	)
+	t.Cleanup(func() {
+		_ = notificationSvc.Shutdown(context.Background())
+	})
 
 	registry := errmap.NewRegistry()
 	router := testhelper.NewTestWebEngine(registry)

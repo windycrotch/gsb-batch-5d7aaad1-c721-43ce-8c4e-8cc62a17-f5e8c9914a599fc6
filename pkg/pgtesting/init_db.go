@@ -5,6 +5,7 @@
 package pgtesting
 
 import (
+	"os"
 	"testing"
 
 	"github.com/greenbone/opensight-notification-service/pkg/repository"
@@ -18,15 +19,25 @@ const driverName = "postgres" // depends on registered driver via import above
 
 // NewDB is a helper that returns an open connection to a unique and isolated
 // test database, fully migrated and ready to query.
+//
+// The database must match the deployment in `compose.yml`. The host and port can
+// be overridden with the PGTESTING_HOST and PGTESTING_PORT environment variables,
+// e.g. when the database is not reachable via 127.0.0.1 (WSL, remote docker host).
 func NewDB(t *testing.T) *sqlx.DB {
 	t.Helper()
 	conf := pgtestdb.Config{ // must match the deployment in `compose.yml`
 		DriverName: driverName,
 		User:       "postgres",
 		Password:   "password",
-		Host:       "localhost",
+		Host:       "127.0.0.1",
 		Port:       "9632",
 		Options:    "sslmode=disable",
+	}
+	if host := os.Getenv("PGTESTING_HOST"); host != "" {
+		conf.Host = host
+	}
+	if port := os.Getenv("PGTESTING_PORT"); port != "" {
+		conf.Port = port
 	}
 
 	migrator := golangmigrator.New(
