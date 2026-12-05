@@ -148,10 +148,14 @@ type MemberHint struct {
 	Addrs   []string           `json:"addrs,omitempty"`
 }
 
-// ClaimRequest asks an owner for work.
+// ClaimRequest asks an owner for work. Skip names tasks the worker already
+// submitted a result for and whose owner's answer it still waits on: the
+// owner does not hand those to it again, so a new attempt cannot bury a
+// result that has not reached the owner.
 type ClaimRequest struct {
 	Tags        []string `json:"tags"`
 	WaitSeconds int      `json:"wait_seconds"`
+	Skip        []string `json:"skip,omitempty"`
 }
 
 // ClaimResponse carries a grant, or none when nothing fits.

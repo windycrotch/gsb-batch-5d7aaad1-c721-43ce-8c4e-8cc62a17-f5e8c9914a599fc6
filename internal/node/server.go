@@ -112,7 +112,7 @@ func (n *Node) handleClaim(w http.ResponseWriter, r *http.Request, peer identity
 		return
 	}
 	wait := min(time.Duration(max(req.WaitSeconds, 0))*time.Second, maxClaimWait)
-	grant, err := n.Queue.ClaimWait(r.Context(), peer, req.Tags, wait)
+	grant, err := n.Queue.ClaimWait(r.Context(), peer, req.Tags, req.Skip, wait)
 	if err != nil {
 		fail(w, err)
 		return

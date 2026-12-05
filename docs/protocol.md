@@ -107,6 +107,8 @@ open ── claim ──> running ── submit ──> submitted ── accept 
 - **Claim.** The owner gives the caller the open task with the highest priority, then the oldest, among those whose
   tags the caller all listed and whose `after` tasks are all accepted. `wait_seconds` (at most 50) holds the call open
   until a task fits. A worker that already holds a running task of this owner gets that grant back with a renewed lease.
+  `skip` names tasks the caller signed a result for and still awaits the owner's answer on; the owner does not hand
+  them to that caller again, so a new attempt never buries a result the owner has not seen.
 - **Attempt.** Every new claim of a task raises its attempt number. Heartbeat, block, release and submission carry the
   attempt, and act only while it is the task's current one.
 - **Release.** A worker that cannot do a task releases it with a `reason` (a worker's node requires one; the owner
@@ -114,15 +116,28 @@ open ── claim ──> running ── submit ──> submitted ── accept 
   not give it to that worker again until it reopens the task. The next grant carries the reasons in the task's
   `released`. After 3 releases (each from another worker) the task is blocked, and its question lists the reasons.
   Reopen clears the releases. A missing input is a question for the owner (block), not a release.
-- **Lease.** A claim lasts 45 minutes (the owner's setting) and a heartbeat renews it. When it runs out the task is open
-  again. Until another worker claims it, the old holder's heartbeat resumes it and its submission counts.
+- **Lease.** A claim lasts 45 minutes (the owner's setting) and a heartbeat renews it. When it runs out the attempt is
+  over: the task is open again, and the old holder's heartbeat, block, release and submission are all answered
+  `stale` (409), whether or not another worker has claimed the task since. A result it delivers from then on is kept
+  aside for the owner and is never made the task's current result. The owner records the moment the attempt stopped
+  counting, so this holds after the process restarts too: a late result is judged by the clock, not by whether any
+  process happened to move the task.
 - **Submission.** The owner answers `submitted` (it has the result), `accepted` with the receipt, or `stale`. A stale
   result is one for an attempt that is no longer current: the owner keeps it aside and may still adopt it. Sending the
-  same submission again changes nothing. A node delivers only submissions it signed.
+  same submission again changes nothing (one kept copy per `(task_id, attempt, worker)`). A node delivers only
+  submissions it signed. A result the owner adopted is not offered again, but one delivered again with the same
+  signature still answers `stale` and changes nothing.
 - **Acceptance.** A result is untrusted until the owner accepts it. Acceptance signs the receipt. A rejected result goes
-  back to the queue with the owner's `feedback`, which the next grant carries.
+  back to the queue with the owner's `feedback`, which the next grant carries; it is also kept among the stale
+  results, marked rejected, so its worker reads `rejected` rather than never having sent it.
+- **Adoption.** The owner may make any kept-aside result the task's submission (`POST /v1/stale/<id>/adopt` in the
+  local API). It moves the task's attempt past every grant given, records the adopted worker as the holder, and
+  accepts or rejects it as usual. The worker that held the task then gets `stale` (409) for any heartbeat, block,
+  release or submission, and a result of its attempt is kept aside, not made current. A result the task already had
+  is kept aside as rejected, never dropped.
 - **Receipt.** `GET /v1/receipt/<task_id>` tells a worker what became of its submission: `submitted`, `accepted` with
-  the receipt, or `rejected` with the feedback.
+  the receipt, or `rejected` with the feedback. A worker whose attempt was only kept aside (too late, or adopted
+  away) gets `stale`.
 - **Push.** When the owner accepts or rejects a result it may also call the worker's `POST /v1/result` with the same
   answer and the attempt it is about. This is a courtesy, not a duty: a worker need not be reachable, so it keeps asking
   with `GET /v1/receipt` until it has an answer. A worker takes a push only from the owner of that job, only for the

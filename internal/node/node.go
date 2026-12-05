@@ -465,6 +465,7 @@ func (n *Node) background(ctx context.Context) {
 	}
 	n.reconnect(ctx)
 	n.sweepWork()
+	n.Flush(ctx) // results and questions that waited across a restart go now
 	flush := time.NewTicker(5 * time.Second)
 	sync := time.NewTicker(time.Minute)
 	sweep := time.NewTicker(workSweepEvery)

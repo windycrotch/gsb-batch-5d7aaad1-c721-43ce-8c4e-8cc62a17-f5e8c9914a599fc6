@@ -69,7 +69,7 @@ func post(t *testing.T, q *Queue, n NewTask) Task {
 
 func claim(t *testing.T, q *Queue, worker *identity.Key, tags ...string) *proto.Grant {
 	t.Helper()
-	env, err := q.Claim(worker.Public(), tags)
+	env, err := q.Claim(worker.Public(), tags, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestATaskGoesToOneWorkerOnly(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if env, err := f.q.Claim(w.Public(), nil); err == nil && env != nil {
+			if env, err := f.q.Claim(w.Public(), nil, nil); err == nil && env != nil {
 				got <- w.Public()
 			}
 		}()
@@ -158,18 +158,10 @@ func TestExpiredLeaseAndStaleResult(t *testing.T) {
 	g1 := claim(t, f.q, first)
 
 	f.clock.add(11 * time.Minute)
-	// Nobody else took it: the late holder resumes with the same attempt.
-	if _, err := f.q.Heartbeat(first.Public(), "a", g1.Attempt, "still here"); err != nil {
-		t.Fatalf("late heartbeat of an untaken task: %v", err)
-	}
-
-	f.clock.add(11 * time.Minute)
-	g2 := claim(t, f.q, second)
-	if g2 == nil || g2.Attempt != g1.Attempt+1 {
-		t.Fatalf("second claim got %+v, want attempt %d", g2, g1.Attempt+1)
-	}
-	if _, err := f.q.Heartbeat(first.Public(), "a", g1.Attempt, ""); !errors.Is(err, ErrStale) {
-		t.Fatalf("heartbeat of a taken task: %v, want ErrStale", err)
+	// The lease ran out: the attempt is over even though nobody else took
+	// the task. Its heartbeat is stale, and a late result is kept aside.
+	if _, err := f.q.Heartbeat(first.Public(), "a", g1.Attempt, "still here"); !errors.Is(err, ErrStale) {
+		t.Fatalf("late heartbeat of an untaken task: %v, want ErrStale", err)
 	}
 	late := submission(t, f, first, g1, "late result")
 	for range 2 { // a repeated delivery is kept once
@@ -177,12 +169,22 @@ func TestExpiredLeaseAndStaleResult(t *testing.T) {
 			t.Fatalf("late submit: %v %v, want stale", status, err)
 		}
 	}
+	if task, _ := f.q.Get("a"); task.Status != Open || task.ClaimedBy != first.Public() || task.Submission != nil {
+		t.Fatalf("the late result changed the task: %+v", task)
+	}
 	stale, err := f.q.StaleResults("a")
 	if err != nil || len(stale) != 1 || stale[0].Worker != first.Public() {
 		t.Fatalf("stale results: %+v %v", stale, err)
 	}
-	if task, _ := f.q.Get("a"); task.Status != Running || task.ClaimedBy != second.Public() {
-		t.Fatalf("the late result changed the task: %+v", task)
+
+	// Another worker takes the task: its attempt moves on, and the late
+	// holder is told so.
+	g2 := claim(t, f.q, second)
+	if g2 == nil || g2.Attempt != g1.Attempt+1 {
+		t.Fatalf("second claim got %+v, want attempt %d", g2, g1.Attempt+1)
+	}
+	if _, err := f.q.Heartbeat(first.Public(), "a", g1.Attempt, ""); !errors.Is(err, ErrStale) {
+		t.Fatalf("heartbeat of a taken task: %v, want ErrStale", err)
 	}
 
 	// The owner may still use the kept result.
@@ -191,6 +193,12 @@ func TestExpiredLeaseAndStaleResult(t *testing.T) {
 	}
 	if _, err := f.q.Heartbeat(second.Public(), "a", g2.Attempt, ""); !errors.Is(err, ErrStale) {
 		t.Fatalf("the worker that lost the task: %v, want ErrStale", err)
+	}
+	if task, _ := f.q.Get("a"); task.Status != Submitted || task.Submission == nil {
+		t.Fatalf("the adopted result must be the task's submission: %+v", task)
+	}
+	if again, _ := f.q.StaleResults("a"); len(again) != 0 {
+		t.Fatalf("the adopted result must not still be offered: %+v", again)
 	}
 	receipt, err := f.q.Accept("a")
 	if err != nil {
@@ -324,7 +332,7 @@ func TestHeldByListsWhatAWorkerStillHolds(t *testing.T) {
 		t.Fatalf("another worker holds: %+v", held)
 	}
 	f.clock.add(11 * time.Minute)
-	if _, err := f.q.Claim(newKey(t).Public(), nil); err != nil { // lets the lease expire; the task goes to a new holder
+	if _, err := f.q.Claim(newKey(t).Public(), nil, nil); err != nil { // lets the lease expire; the task goes to a new holder
 		t.Fatal(err)
 	}
 	if held, _ := f.q.HeldBy(worker.Public()); len(held) != 0 {
@@ -379,5 +387,141 @@ func TestReleaseNeedsAnotherWorkerAndStopsAtTheLimit(t *testing.T) {
 	g := claim(t, f.q, workers[0])
 	if g == nil || len(g.Task.Released) != 0 {
 		t.Fatalf("after a reopen the first worker may take the task again, with no old reasons: %+v", g)
+	}
+}
+
+// A repeated delivery of one result is kept once, and an adopted result is
+// not offered again: the task keeps one current result throughout.
+func TestOneCurrentResultAndOneKeptCopy(t *testing.T) {
+	f := setup(t)
+	post(t, f.q, NewTask{TaskSpec: proto.TaskSpec{ID: "a", Title: "one"}})
+	first, second := newKey(t), newKey(t)
+	g1 := claim(t, f.q, first)
+	f.clock.add(11 * time.Minute)
+
+	late := submission(t, f, first, g1, "late")
+	for range 3 {
+		if status, err := f.q.Submit(late); err != nil || status != proto.ResultStale {
+			t.Fatalf("late submit: %v %v", status, err)
+		}
+	}
+	if stale, _ := f.q.StaleResults("a"); len(stale) != 1 {
+		t.Fatalf("a repeated delivery made %d copies", len(stale))
+	}
+	if task, _ := f.q.Get("a"); task.Submission != nil {
+		t.Fatalf("a stale result became current: %+v", task)
+	}
+
+	g2 := claim(t, f.q, second)
+	if g2 == nil || g2.Attempt != 2 {
+		t.Fatalf("second claim: %+v", g2)
+	}
+	if task, _ := f.q.Get("a"); task.Status != Running || task.Submission != nil || task.ClaimedBy != second.Public() {
+		t.Fatalf("the task has more than one current result: %+v", task)
+	}
+	stale, _ := f.q.StaleResults("a")
+	if len(stale) != 1 {
+		t.Fatalf("stale results: %+v", stale)
+	}
+	if err := f.q.AdoptStale(stale[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	// Adopting again is harmless and changes nothing.
+	if err := f.q.AdoptStale(stale[0].ID); err != nil {
+		t.Fatalf("a second adopt: %v", err)
+	}
+	task, _ := f.q.Get("a")
+	if task.Status != Submitted || task.Submission == nil {
+		t.Fatalf("after the adopt: %+v", task)
+	}
+	if again, _ := f.q.StaleResults("a"); len(again) != 0 {
+		t.Fatalf("the adopted result is offered again: %+v", again)
+	}
+}
+
+// A rejected result is kept with the stale ones, marked rejected, so its
+// worker learns it was rejected; the next worker's result does not.
+func TestRejectedResultIsKeptForItsWorker(t *testing.T) {
+	f := setup(t)
+	post(t, f.q, NewTask{TaskSpec: proto.TaskSpec{ID: "a", Title: "one"}})
+	worker := newKey(t)
+	g := claim(t, f.q, worker)
+	if _, err := f.q.Submit(submission(t, f, worker, g, "first try")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.q.Reject("a", "tests are missing"); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := f.q.StaleResults("a")
+	if len(kept) != 1 || kept[0].Verdict != VerdictRejected || kept[0].Attempt != g.Attempt {
+		t.Fatalf("stale results after a reject: %+v", kept)
+	}
+	if res, err := f.q.Result(worker.Public(), "a"); err != nil || res.Status != proto.ResultRejected || res.Feedback != "tests are missing" {
+		t.Fatalf("the rejected worker: %+v %v", res, err)
+	}
+}
+
+// A lease that runs out is applied when the task is read, not only when a
+// claim or a write comes: after a pause or a restart, reading the task shows
+// it open, and a reopen is accepted. The old holder is told it is stale.
+func TestALapsedLeaseIsAppliedOnRead(t *testing.T) {
+	f := setup(t)
+	post(t, f.q, NewTask{TaskSpec: proto.TaskSpec{ID: "a", Title: "one"}})
+	w := newKey(t)
+	g := claim(t, f.q, w)
+	f.clock.add(11 * time.Minute)
+	if task, _ := f.q.Get("a"); task.Status != Open || task.SubmittedAt == 0 {
+		t.Fatalf("a task read after the lease ran out: %+v", task)
+	}
+	if _, err := f.q.Heartbeat(w.Public(), "a", g.Attempt, ""); !errors.Is(err, ErrStale) {
+		t.Fatalf("heartbeat of a lapsed attempt: %v, want ErrStale", err)
+	}
+	if err := f.q.Block(w.Public(), "a", g.Attempt, "q"); !errors.Is(err, ErrStale) {
+		t.Fatalf("block of a lapsed attempt: %v, want ErrStale", err)
+	}
+	if err := f.q.Release(w.Public(), "a", g.Attempt, "why"); !errors.Is(err, ErrStale) {
+		t.Fatalf("release of a lapsed attempt: %v, want ErrStale", err)
+	}
+}
+
+// Concurrent submissions of one attempt leave exactly one current result:
+// the rest are the same submission and change nothing.
+func TestConcurrentSubmissionsLeaveOneCurrentResult(t *testing.T) {
+	f := setup(t)
+	post(t, f.q, NewTask{TaskSpec: proto.TaskSpec{ID: "a", Title: "one"}})
+	w := newKey(t)
+	g := claim(t, f.q, w)
+	sub := submission(t, f, w, g, "done")
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	submitted := 0
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			status, err := f.q.Submit(sub)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if status == proto.ResultSubmitted {
+				mu.Lock()
+				submitted++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	task, _ := f.q.Get("a")
+	if task.Status != Submitted || task.Submission == nil {
+		t.Fatalf("after concurrent submissions: %+v", task)
+	}
+	if stale, _ := f.q.StaleResults("a"); len(stale) != 0 {
+		t.Fatalf("the same submission was also kept stale: %+v", stale)
+	}
+	// Repeating the same submission is idempotent: each caller is told the
+	// owner has the result, and no superseded copy is made.
+	if submitted != 8 {
+		t.Fatalf("%d submissions were told the result was taken, want all of them", submitted)
 	}
 }

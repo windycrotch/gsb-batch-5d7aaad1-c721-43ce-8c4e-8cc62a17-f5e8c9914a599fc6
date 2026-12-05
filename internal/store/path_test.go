@@ -72,3 +72,52 @@ func TestDSNRejectsQuestionMark(t *testing.T) {
 		t.Fatal("a path with ? was accepted")
 	}
 }
+
+// A database from an earlier version opens and migrates: the new columns and
+// the outbox table appear, a stale result keeps a verdict, and a result that
+// was waiting to be delivered is carried into the outbox.
+func TestAnOlderDatabaseMigrates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "node.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Undo what the current schema made: drop the outbox and the new
+	// columns' values, as an earlier version would have left them.
+	old := `
+DROP TABLE outbox;
+CREATE TABLE stale_old (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, attempt INTEGER, worker TEXT, submission TEXT, at INTEGER);
+ALTER TABLE stale_results DROP COLUMN verdict;
+ALTER TABLE tasks DROP COLUMN submitted_at;
+INSERT INTO jobs (owner, task_id, attempt, grant_env, status, submission, tries, next_try, updated_at)
+ VALUES ('o', 't', 1, '{}', 'outbox', '{}', 2, 0, 5);
+`
+	if _, err := db.Exec(old); err != nil {
+		t.Skipf("this Stoolap build cannot drop a column: %v", err)
+	}
+	db.Close()
+
+	db2, err := Open(path)
+	if err != nil {
+		t.Fatalf("opening an older database: %v", err)
+	}
+	defer db2.Close()
+	// A row written under the new schema gets the default verdict.
+	if _, err := db2.Exec(`INSERT INTO stale_results (task_id, attempt, worker, submission, at) VALUES ('t', 1, 'w', '{}', 9)`); err != nil {
+		t.Fatal(err)
+	}
+	var verdict string
+	if err := db2.QueryRow(`SELECT verdict FROM stale_results WHERE task_id='t' AND attempt=1 AND worker='w'`).Scan(&verdict); err != nil {
+		t.Fatalf("the verdict of a stale result after migration: %v", err)
+	}
+	if verdict != "stale" {
+		t.Fatalf("a stale result got the verdict %q", verdict)
+	}
+	var n int
+	if err := db2.QueryRow(`SELECT COUNT(*) FROM outbox WHERE task_id='t' AND attempt=1`).Scan(&n); err != nil {
+		t.Fatalf("the outbox after migration: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("%d outbox rows carried over, want 1", n)
+	}
+}

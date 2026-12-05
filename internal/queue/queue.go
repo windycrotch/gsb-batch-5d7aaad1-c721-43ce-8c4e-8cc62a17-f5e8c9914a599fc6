@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,12 +57,16 @@ type Task struct {
 	Attempt    int                `json:"attempt"`
 	LeaseUntil int64              `json:"lease_until,omitempty"`
 	ClaimedAt  int64              `json:"claimed_at,omitempty"`
-	Note       string             `json:"note,omitempty"`
-	Question   string             `json:"question,omitempty"`
-	Submission *identity.Envelope `json:"submission,omitempty"`
-	Releases   []Release          `json:"releases,omitempty"`
-	CreatedAt  int64              `json:"created_at"`
-	UpdatedAt  int64              `json:"updated_at"`
+	// SubmittedAt is the time the current attempt stopped counting (0 while
+	// it still counts): the lease ran out, or the owner took the task away.
+	// A result delivered for that attempt from then on is kept aside.
+	SubmittedAt int64              `json:"submitted_at,omitempty"`
+	Note        string             `json:"note,omitempty"`
+	Question    string             `json:"question,omitempty"`
+	Submission  *identity.Envelope `json:"submission,omitempty"`
+	Releases    []Release          `json:"releases,omitempty"`
+	CreatedAt   int64              `json:"created_at"`
+	UpdatedAt   int64              `json:"updated_at"`
 }
 
 // Release is a worker that handed the task back unfinished since it was
@@ -72,16 +77,27 @@ type Release struct {
 	At     int64              `json:"at"`
 }
 
-// StaleResult is a result that arrived for an attempt that was no longer
-// current. It is kept so the owner can still use it.
+// StaleResult is a result that was kept aside: one that arrived for an
+// attempt that was no longer current, or one the owner sent back. It is kept
+// so the owner can still adopt it.
 type StaleResult struct {
 	ID         int64              `json:"id"`
 	TaskID     string             `json:"task_id"`
 	Attempt    int                `json:"attempt"`
 	Worker     identity.PublicKey `json:"worker"`
 	Submission identity.Envelope  `json:"submission"`
+	Verdict    string             `json:"verdict"` // "stale" or "rejected"
 	At         int64              `json:"at"`
 }
+
+// Verdicts of a kept-aside result. A row with 'adopted' is the task's current
+// result and is no longer offered; it stays so that a repeated delivery of
+// the same result changes nothing.
+const (
+	VerdictStale    = "stale"
+	VerdictRejected = "rejected"
+	VerdictAdopted  = "adopted"
+)
 
 // Queue serialises every change to the tasks table.
 type Queue struct {
@@ -103,7 +119,7 @@ func New(db *sql.DB, key *identity.Key, now func() time.Time, lease time.Duratio
 }
 
 const cols = `id,title,body,tags,deps,priority,inputs,scope,size,allow_subtasks,parent_owner,parent_task,` +
-	`depth,feedback,status,claimed_by,attempt,lease_until,claimed_at,note,question,submission,created_at,updated_at`
+	`depth,feedback,status,claimed_by,attempt,lease_until,claimed_at,submitted_at,note,question,submission,created_at,updated_at`
 
 type scanner interface{ Scan(...any) error }
 
@@ -115,7 +131,7 @@ func scan(r scanner) (Task, error) {
 	var allow int
 	err := r.Scan(&t.ID, &t.Title, &t.Body, &tags, &deps, &t.Priority, &inputs, &t.Scope, &t.Size, &allow,
 		&pOwner, &pTask, &t.Depth, &t.Feedback, &t.Status, &t.ClaimedBy, &t.Attempt, &t.LeaseUntil,
-		&t.ClaimedAt, &t.Note, &t.Question, &sub, &t.CreatedAt, &t.UpdatedAt)
+		&t.ClaimedAt, &t.SubmittedAt, &t.Note, &t.Question, &sub, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return t, err
 	}
@@ -216,17 +232,23 @@ func (q *Queue) notify() {
 	q.wake = make(chan struct{})
 }
 
-// Get returns one task.
+// Get returns one task. A lease that ran out is applied first, so a task the
+// owner asks about is in the state the clock says, not one left by the last
+// write: after a restart or a pause, "running" becomes "open" here.
 func (q *Queue) Get(id string) (Task, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.expire(q.now().Unix())
 	return q.get(id)
 }
 
-// List returns every task, newest first.
+// List returns every task, newest first. Leases that ran out while this node
+// was away are moved to the queue first, so a reopen or a claim after a
+// restart sees the state the clock says, not the one the last process left.
 func (q *Queue) List() ([]Task, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.expire(q.now().Unix())
 	return q.list(`1=1 ORDER BY created_at DESC, seq DESC`)
 }
 
@@ -256,11 +278,14 @@ func ValidTaskID(id string) error {
 	return nil
 }
 
-// HeldBy lists the tasks this worker currently holds: running with it as the
-// holder, or open again after a lease ran out with it still recorded as the
-// holder of the current attempt.
+// HeldBy lists the tasks this worker holds now: running with it as the
+// holder of the current attempt. An attempt whose lease ran out is no longer
+// held, even if nobody else has claimed the task yet.
 func (q *Queue) HeldBy(worker identity.PublicKey) ([]Task, error) {
-	return q.list(`claimed_by=? AND status IN (?, ?)`, worker, Running, Open)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.expire(q.now().Unix())
+	return q.list(`claimed_by=? AND status=? AND submitted_at=0`, worker, Running)
 }
 
 // Post adds a task to the queue. An empty ID gets a random one.
@@ -306,16 +331,20 @@ func (q *Queue) Post(n NewTask) (Task, error) {
 	return q.get(n.ID)
 }
 
-// expire returns tasks whose lease ran out to the queue. The holder is kept:
-// until someone else claims the task, its late heartbeat or result still
-// counts. The caller holds mu.
+// expire returns tasks whose lease ran out to the queue. Two things are kept
+// so that the owner still decides what the late holder's work is worth:
+// claimed_by stays, so the old holder's heartbeat or submission is told it is
+// stale (it never wins the task back by being late); and submitted_at marks
+// the moment the attempt stopped counting, so a result delivered after it is
+// kept aside even if nobody else has claimed the task yet. A claim of another
+// worker clears both. The caller holds mu.
 func (q *Queue) expire(now int64) {
 	late, err := q.list(`status=? AND lease_until<?`, Running, now)
 	if err != nil || len(late) == 0 {
 		return
 	}
 	for _, t := range late {
-		_, _ = q.db.Exec(`UPDATE tasks SET status=?, updated_at=? WHERE id=?`, Open, now, t.ID)
+		_, _ = q.db.Exec(`UPDATE tasks SET status=?, submitted_at=?, updated_at=? WHERE id=?`, Open, now, now, t.ID)
 		q.event("expired", t.ID, t.ClaimedBy, "")
 	}
 	q.notify()
@@ -363,8 +392,9 @@ func (q *Queue) grant(t Task) (*identity.Envelope, error) {
 
 // Claim gives the worker the best task it can do, or nil. A worker that
 // already holds a running task gets that task back with a renewed lease, so a
-// lost answer costs nothing.
-func (q *Queue) Claim(worker identity.PublicKey, tags []string) (*identity.Envelope, error) {
+// lost answer costs nothing. skip names tasks the worker's own result still
+// waits on at this owner: they are not handed to it again.
+func (q *Queue) Claim(worker identity.PublicKey, tags, skip []string) (*identity.Envelope, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	now := q.now().Unix()
@@ -389,13 +419,17 @@ func (q *Queue) Claim(worker identity.PublicKey, tags []string) (*identity.Envel
 		return nil, err
 	}
 	for _, t := range open {
-		if !subset(t.Tags, tags) || t.releasedBy(worker) || !q.depsDone(t.Deps) {
+		if !subset(t.Tags, tags) || t.releasedBy(worker) || !q.depsDone(t.Deps) || slices.Contains(skip, t.ID) {
 			continue
 		}
 		t.Attempt++
 		t.ClaimedBy, t.ClaimedAt, t.LeaseUntil = worker, now, lease
+		// The new attempt is the one that counts now: the old holder is no
+		// longer recorded, the mark that ends an expired attempt is cleared,
+		// and any result it delivered after that mark was kept aside.
 		if _, err := q.db.Exec(`UPDATE tasks SET status=?, claimed_by=?, attempt=?, claimed_at=?, lease_until=?,
-			note='', question='', updated_at=? WHERE id=?`, Running, worker, t.Attempt, now, lease, now, t.ID); err != nil {
+			submitted_at=0, note='', question='', updated_at=? WHERE id=?`,
+			Running, worker, t.Attempt, now, lease, now, t.ID); err != nil {
 			return nil, err
 		}
 		q.event("claimed", t.ID, worker, fmt.Sprintf("attempt %d", t.Attempt))
@@ -406,7 +440,7 @@ func (q *Queue) Claim(worker identity.PublicKey, tags []string) (*identity.Envel
 
 // ClaimWait is Claim that waits up to wait for a task to appear. A cancelled
 // context takes nothing.
-func (q *Queue) ClaimWait(ctx context.Context, worker identity.PublicKey, tags []string, wait time.Duration) (*identity.Envelope, error) {
+func (q *Queue) ClaimWait(ctx context.Context, worker identity.PublicKey, tags, skip []string, wait time.Duration) (*identity.Envelope, error) {
 	deadline := time.Now().Add(wait)
 	for {
 		q.mu.Lock()
@@ -415,7 +449,7 @@ func (q *Queue) ClaimWait(ctx context.Context, worker identity.PublicKey, tags [
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		g, err := q.Claim(worker, tags)
+		g, err := q.Claim(worker, tags, skip)
 		if g != nil || err != nil {
 			return g, err
 		}
@@ -435,14 +469,16 @@ func (q *Queue) ClaimWait(ctx context.Context, worker identity.PublicKey, tags [
 	}
 }
 
-// held returns the task if this worker's attempt may still act on it: it is
-// running, or its lease ran out and nobody else took it since.
+// held returns the task if this worker's attempt may still act on it. Only a
+// running task whose lease has not run out counts: once the lease runs out,
+// the attempt is over and the worker that held it may not renew it, hand it
+// back or submit it — its heartbeat and submission are told they are stale.
 func (q *Queue) held(worker identity.PublicKey, id string, attempt int) (Task, error) {
 	t, err := q.get(id)
 	if err != nil {
 		return t, err
 	}
-	if t.ClaimedBy != worker || t.Attempt != attempt || (t.Status != Running && t.Status != Open) {
+	if t.ClaimedBy != worker || t.Attempt != attempt || t.Status != Running || t.SubmittedAt != 0 {
 		return t, ErrStale
 	}
 	return t, nil
@@ -470,10 +506,12 @@ func (q *Queue) Heartbeat(worker identity.PublicKey, id string, attempt int, not
 func (q *Queue) Block(worker identity.PublicKey, id string, attempt int, question string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	now := q.now().Unix()
+	q.expire(now)
 	if _, err := q.held(worker, id, attempt); err != nil {
 		return err
 	}
-	_, err := q.db.Exec(`UPDATE tasks SET status=?, question=?, updated_at=? WHERE id=?`, Blocked, question, q.now().Unix(), id)
+	_, err := q.db.Exec(`UPDATE tasks SET status=?, question=?, updated_at=? WHERE id=?`, Blocked, question, now, id)
 	q.event("blocked", id, worker, question)
 	return err
 }
@@ -485,10 +523,11 @@ func (q *Queue) Block(worker identity.PublicKey, id string, attempt int, questio
 func (q *Queue) Release(worker identity.PublicKey, id string, attempt int, reason string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	now := q.now().Unix()
+	q.expire(now)
 	if _, err := q.held(worker, id, attempt); err != nil {
 		return err
 	}
-	now := q.now().Unix()
 	if _, err := q.db.Exec(`INSERT INTO releases (task_id, worker, reason, at) VALUES (?,?,?,?)
 		ON CONFLICT(task_id, worker) DO UPDATE SET reason=excluded.reason, at=excluded.at`,
 		id, worker, reason, now); err != nil {
@@ -500,12 +539,12 @@ func (q *Queue) Release(worker identity.PublicKey, id string, attempt int, reaso
 		return err
 	}
 	if len(rel) >= MaxReleases {
-		_, err = q.db.Exec(`UPDATE tasks SET status=?, claimed_by='', question=?, updated_at=? WHERE id=?`,
-			Blocked, releaseQuestion(rel), now, id)
+		_, err = q.db.Exec(`UPDATE tasks SET status=?, claimed_by='', submitted_at=?, question=?, updated_at=? WHERE id=?`,
+			Blocked, now, releaseQuestion(rel), now, id)
 		q.event("blocked", id, worker, fmt.Sprintf("released %d times", len(rel)))
 		return err
 	}
-	_, err = q.db.Exec(`UPDATE tasks SET status=?, claimed_by='', updated_at=? WHERE id=?`, Open, now, id)
+	_, err = q.db.Exec(`UPDATE tasks SET status=?, claimed_by='', submitted_at=?, updated_at=? WHERE id=?`, Open, now, now, id)
 	q.notify()
 	return err
 }
@@ -546,24 +585,31 @@ func (q *Queue) Submit(env identity.Envelope) (string, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	now := q.now().Unix()
+	// Let a lease that ran out close its attempt before this submission is
+	// judged: a result that comes after its lease is stale, not current.
+	q.expire(now)
 	t, err := q.get(s.TaskID)
 	if err != nil {
 		return "", err
 	}
 	current := t.ClaimedBy == s.WorkerKey && t.Attempt == s.Attempt
+	late := t.SubmittedAt != 0 // the attempt stopped counting: the result came too late
 	switch {
-	case current && (t.Status == Running || t.Status == Open):
+	case current && t.Status == Running && !late:
 		_, err = q.db.Exec(`UPDATE tasks SET status=?, submission=?, updated_at=? WHERE id=?`, Submitted, string(raw), now, t.ID)
 		q.event("submitted", t.ID, s.WorkerKey, s.Summary)
 		return proto.ResultSubmitted, err
-	case current && t.Status == Submitted:
+	case current && t.Status == Submitted && !late:
 		return proto.ResultSubmitted, nil
-	case current && t.Status == Accepted:
+	case current && t.Status == Accepted && !late:
 		return proto.ResultAccepted, nil
 	}
-	res, err := q.db.Exec(`INSERT INTO stale_results (task_id, attempt, worker, submission, at) VALUES (?,?,?,?,?)
+	// Not the current attempt: keep the result aside. A row that is there
+	// already is the same result delivered again, or one the owner has since
+	// adopted: either way it is kept once.
+	res, err := q.db.Exec(`INSERT INTO stale_results (task_id, attempt, worker, submission, verdict, at) VALUES (?,?,?,?,?,?)
 		ON CONFLICT(task_id, attempt, worker) DO NOTHING`,
-		t.ID, s.Attempt, s.WorkerKey, string(raw), now)
+		t.ID, s.Attempt, s.WorkerKey, string(raw), VerdictStale, now)
 	if err != nil {
 		return "", err
 	}
@@ -620,11 +666,13 @@ func (q *Queue) Reject(id, reason string) error {
 	}
 	now := q.now().Unix()
 	raw, _ := json.Marshal(t.Submission)
-	_, _ = q.db.Exec(`INSERT INTO stale_results (task_id, attempt, worker, submission, at) VALUES (?,?,?,?,?)
-		ON CONFLICT(task_id, attempt, worker) DO NOTHING`,
-		id, t.Attempt, t.ClaimedBy, string(raw), now)
-	_, err = q.db.Exec(`UPDATE tasks SET status=?, claimed_by='', submission='', feedback=?, updated_at=? WHERE id=?`,
-		Open, reason, now, id)
+	// The result goes back with the stale ones, but marked as rejected: the
+	// worker is told the owner sent it back, not that it came too late.
+	_, _ = q.db.Exec(`INSERT INTO stale_results (task_id, attempt, worker, submission, verdict, at) VALUES (?,?,?,?,?,?)
+		ON CONFLICT(task_id, attempt, worker) DO UPDATE SET verdict=excluded.verdict`,
+		id, t.Attempt, t.ClaimedBy, string(raw), VerdictRejected, now)
+	_, err = q.db.Exec(`UPDATE tasks SET status=?, claimed_by='', submission='', submitted_at=?, feedback=?, updated_at=? WHERE id=?`,
+		Open, now, reason, now, id)
 	q.event("rejected", id, t.ClaimedBy, reason)
 	q.notify()
 	return err
@@ -650,7 +698,9 @@ func (q *Queue) Reopen(id string, body *string) error {
 	if _, err := q.db.Exec(`DELETE FROM releases WHERE task_id=?`, id); err != nil {
 		return err
 	}
-	_, err = q.db.Exec(`UPDATE tasks SET status=?, claimed_by='', body=?, updated_at=? WHERE id=?`, Open, t.Body, q.now().Unix(), id)
+	now := q.now().Unix()
+	_, err = q.db.Exec(`UPDATE tasks SET status=?, claimed_by='', submitted_at=?, body=?, updated_at=? WHERE id=?`,
+		Open, now, t.Body, now, id)
 	q.event("reopened", id, "", "")
 	q.notify()
 	return err
@@ -668,7 +718,10 @@ func (q *Queue) Cancel(id string) error {
 	if t.Status == Accepted {
 		return ErrState
 	}
-	_, err = q.db.Exec(`UPDATE tasks SET status=?, updated_at=? WHERE id=?`, Cancelled, q.now().Unix(), id)
+	now := q.now().Unix()
+	// A cancelled task is closed to everyone: a worker still holding it is
+	// told its attempt is stale, whether or not its lease was running out.
+	_, err = q.db.Exec(`UPDATE tasks SET status=?, submitted_at=?, updated_at=? WHERE id=?`, Cancelled, now, now, id)
 	q.event("cancelled", id, t.ClaimedBy, "")
 	return err
 }
@@ -677,8 +730,8 @@ func (q *Queue) Cancel(id string) error {
 func (q *Queue) StaleResults(taskID string) ([]StaleResult, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	rows, err := q.db.Query(`SELECT id, task_id, attempt, worker, submission, at FROM stale_results
-		WHERE ?='' OR task_id=? ORDER BY id`, taskID, taskID)
+	rows, err := q.db.Query(`SELECT id, task_id, attempt, worker, submission, verdict, at FROM stale_results
+		WHERE verdict<>? AND (?='' OR task_id=?) ORDER BY id`, VerdictAdopted, taskID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -687,7 +740,7 @@ func (q *Queue) StaleResults(taskID string) ([]StaleResult, error) {
 	for rows.Next() {
 		var s StaleResult
 		var raw string
-		if err := rows.Scan(&s.ID, &s.TaskID, &s.Attempt, &s.Worker, &raw, &s.At); err != nil {
+		if err := rows.Scan(&s.ID, &s.TaskID, &s.Attempt, &s.Worker, &raw, &s.Verdict, &s.At); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(raw), &s.Submission); err != nil {
@@ -699,20 +752,27 @@ func (q *Queue) StaleResults(taskID string) ([]StaleResult, error) {
 }
 
 // AdoptStale makes a kept-aside result the task's submission, taking the task
-// from whoever holds it. The owner then accepts or rejects it as usual.
+// from whoever holds it. The owner then accepts or rejects it as usual. The
+// adopted row stays (marked adopted) so that a repeated delivery of the same
+// result changes nothing, and so the result outlives every attempt of the
+// worker that held the task.
 func (q *Queue) AdoptStale(staleID int64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	var taskID, raw string
+	var taskID, raw, verdict string
 	var worker identity.PublicKey
 	var attempt int
-	err := q.db.QueryRow(`SELECT task_id, attempt, worker, submission FROM stale_results WHERE id=?`, staleID).
-		Scan(&taskID, &attempt, &worker, &raw)
+	err := q.db.QueryRow(`SELECT task_id, attempt, worker, submission, verdict FROM stale_results WHERE id=?`, staleID).
+		Scan(&taskID, &attempt, &worker, &raw, &verdict)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
+	}
+	if verdict == VerdictAdopted {
+		// Adopted once already: nothing left to do, a second adoption is harmless.
+		return nil
 	}
 	t, err := q.get(taskID)
 	if err != nil {
@@ -721,18 +781,30 @@ func (q *Queue) AdoptStale(staleID int64) error {
 	if t.Status == Accepted || t.Status == Cancelled {
 		return ErrState
 	}
-	if t.Submission != nil { // a result it replaces is kept, not dropped
+	now := q.now().Unix()
+	// A result that is the task's current submission is replaced: it is kept
+	// aside, marked as rejected, so its worker reads that the owner set it
+	// aside rather than never sent it.
+	if t.Submission != nil {
 		old, _ := json.Marshal(t.Submission)
-		_, _ = q.db.Exec(`INSERT INTO stale_results (task_id, attempt, worker, submission, at) VALUES (?,?,?,?,?)
-		ON CONFLICT(task_id, attempt, worker) DO NOTHING`,
-			taskID, t.Attempt, t.ClaimedBy, string(old), q.now().Unix())
+		_, _ = q.db.Exec(`INSERT INTO stale_results (task_id, attempt, worker, submission, verdict, at) VALUES (?,?,?,?,?,?)
+			ON CONFLICT(task_id, attempt, worker) DO UPDATE SET verdict=?`,
+			taskID, t.Attempt, t.ClaimedBy, string(old), VerdictRejected, now, VerdictRejected)
 	}
 	// The task's attempt moves past every grant given so far, so the worker
-	// that held it is told its attempt is stale.
-	_, err = q.db.Exec(`UPDATE tasks SET status=?, claimed_by=?, attempt=?, submission=?, updated_at=? WHERE id=?`,
-		Submitted, worker, t.Attempt+1, raw, q.now().Unix(), taskID)
+	// that held it is told its attempt is stale, and the old holder is no
+	// longer recorded: nobody can now act on the task as its holder. The
+	// adopted result stays as the one result of the task.
+	if _, err := q.db.Exec(`UPDATE tasks SET status=?, claimed_by=?, attempt=?, submission=?, submitted_at=0,
+		lease_until=0, updated_at=? WHERE id=?`,
+		Submitted, worker, t.Attempt+1, raw, now, taskID); err != nil {
+		return err
+	}
+	if _, err := q.db.Exec(`UPDATE stale_results SET verdict=? WHERE id=?`, VerdictAdopted, staleID); err != nil {
+		return err
+	}
 	q.event("adopted", taskID, worker, fmt.Sprintf("result of attempt %d", attempt))
-	return err
+	return nil
 }
 
 // Result tells a worker what became of the task it submitted.
@@ -758,12 +830,35 @@ func (q *Queue) Result(worker identity.PublicKey, id string) (proto.ResultRespon
 	if t.Status == Submitted && t.ClaimedBy == worker {
 		return proto.ResultResponse{Status: proto.ResultSubmitted}, nil
 	}
-	var n int
-	if err := q.db.QueryRow(`SELECT COUNT(*) FROM stale_results WHERE task_id=? AND worker=?`, id, worker).Scan(&n); err != nil {
+	// No receipt and not the task's current result: the results this worker
+	// sent for earlier attempts decide the answer. One the owner sent back
+	// outranks one that came too late: the latter is merely kept aside.
+	var rejected, stale bool
+	rows, err := q.db.Query(`SELECT verdict FROM stale_results WHERE task_id=? AND worker=?`, id, worker)
+	if err != nil {
 		return proto.ResultResponse{}, err
 	}
-	if n == 0 {
-		return proto.ResultResponse{}, ErrNotFound // this worker never submitted the task
+	defer rows.Close()
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return proto.ResultResponse{}, err
+		}
+		switch v {
+		case VerdictRejected:
+			rejected = true
+		case VerdictStale, VerdictAdopted:
+			stale = true
+		}
 	}
-	return proto.ResultResponse{Status: proto.ResultRejected, Feedback: t.Feedback}, nil
+	if err := rows.Err(); err != nil {
+		return proto.ResultResponse{}, err
+	}
+	switch {
+	case rejected:
+		return proto.ResultResponse{Status: proto.ResultRejected, Feedback: t.Feedback}, nil
+	case stale:
+		return proto.ResultResponse{Status: proto.ResultStale}, nil
+	}
+	return proto.ResultResponse{}, ErrNotFound // this worker never submitted the task
 }

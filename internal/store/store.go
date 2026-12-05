@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   attempt INTEGER NOT NULL DEFAULT 0,
   lease_until INTEGER NOT NULL DEFAULT 0,
   claimed_at INTEGER NOT NULL DEFAULT 0,
+  submitted_at INTEGER NOT NULL DEFAULT 0,
   note TEXT NOT NULL DEFAULT '',
   question TEXT NOT NULL DEFAULT '',
   submission TEXT NOT NULL DEFAULT '',
@@ -45,14 +46,38 @@ CREATE TABLE IF NOT EXISTS tasks (
   updated_at INTEGER NOT NULL
 );
 
+-- Results that were set aside: one that arrived for an attempt that no
+-- longer counted (verdict 'stale'), one the owner sent back (verdict
+-- 'rejected'), or one that was adopted and so counts as the task's result
+-- (verdict 'adopted', kept for the record but not offered again). The unique
+-- key keeps one copy of the same result however often it is delivered.
 CREATE TABLE IF NOT EXISTS stale_results (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id TEXT NOT NULL,
   attempt INTEGER NOT NULL,
   worker TEXT NOT NULL,
   submission TEXT NOT NULL,
+  verdict TEXT NOT NULL DEFAULT 'stale',
   at INTEGER NOT NULL,
   UNIQUE (task_id, attempt, worker)
+);
+
+-- The results this node has signed and still has to deliver, or has
+-- delivered and waits on. One row per attempt, kept apart from jobs so that
+-- taking a task again (or a restart) never drops a result that has not
+-- reached its owner.
+CREATE TABLE IF NOT EXISTS outbox (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  attempt INTEGER NOT NULL,
+  submission TEXT NOT NULL,
+  status TEXT NOT NULL,
+  feedback TEXT NOT NULL DEFAULT '',
+  tries INTEGER NOT NULL DEFAULT 0,
+  next_try INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (owner, task_id, attempt)
 );
 
 -- Receipts of both roles: work this node gave (owner = self) and did (worker = self).
@@ -167,7 +192,65 @@ func OpenLog(path string, logf func(format string, args ...any)) (*sql.DB, error
 		db.Close()
 		return nil, err
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+// migrate brings a database made by an earlier version up to the current
+// schema. CREATE TABLE IF NOT EXISTS adds the new tables; a column added to a
+// table that is already there needs this: the stale results of older nodes
+// carry no verdict, and their results in flight have no outbox row.
+func migrate(db *sql.DB) error {
+	if _, err := db.Exec(`ALTER TABLE stale_results ADD COLUMN verdict TEXT NOT NULL DEFAULT 'stale'`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	if _, err := db.Exec(`ALTER TABLE tasks ADD COLUMN submitted_at INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	// Older nodes kept every result in jobs and dropped the row when the
+	// task was taken again. Those rows are gone already; what is there is
+	// what was still undelivered.
+	rows, err := db.Query(`SELECT owner, task_id, attempt, submission, status, feedback, tries, next_try, updated_at
+		FROM jobs WHERE status IN ('outbox', 'delivered')`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var pending []jobSeed
+	for rows.Next() {
+		var seed jobSeed
+		if err := rows.Scan(&seed.owner, &seed.task, &seed.attempt, &seed.submission, &seed.status,
+			&seed.feedback, &seed.tries, &seed.nextTry, &seed.updatedAt); err != nil {
+			return err
+		}
+		pending = append(pending, seed)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	// The single connection stays busy while rows is open; close it before
+	// the inserts that follow.
+	rows.Close()
+	for _, seed := range pending {
+		if _, err := db.Exec(`INSERT INTO outbox (owner, task_id, attempt, submission, status, feedback, tries, next_try, updated_at)
+			VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(owner, task_id, attempt) DO NOTHING`,
+			seed.owner, seed.task, seed.attempt, seed.submission, seed.status, seed.feedback, seed.tries, seed.nextTry, seed.updatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// jobSeed is one row read from the jobs table by migrate.
+type jobSeed struct {
+	owner, task, submission, status, feedback string
+	attempt                                   int
+	tries                                     int
+	nextTry, updatedAt                        int64
 }
 
 // Get reads a kv value.

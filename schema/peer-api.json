@@ -31,6 +31,16 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 50
+        },
+        "skip": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "common.json#/$defs/task_id"
+          },
+          "description": "Tasks the worker signed a result for and still awaits the owner's answer on; do not hand them out again."
         }
       }
     },

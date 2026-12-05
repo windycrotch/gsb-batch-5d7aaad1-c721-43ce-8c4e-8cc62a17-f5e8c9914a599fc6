@@ -81,5 +81,14 @@ func (n *Node) handleResultPush(w http.ResponseWriter, r *http.Request, peer ide
 		fail(w, errors.Join(errBadRequest, errors.New("only accepted and rejected results are pushed")))
 		return
 	}
+	// Keep the outbox in step with the job: the pushed answer is as final as
+	// one fetched later, and Flush must not ask again.
+	status, feedback := outAccepted, ""
+	if in.Status == proto.ResultRejected {
+		status, feedback = outRejected, in.Feedback
+	}
+	_, _ = n.db.Exec(`UPDATE outbox SET status=?, feedback=?, tries=0, next_try=0, updated_at=?
+		WHERE owner=? AND task_id=? AND attempt=?`,
+		status, feedback, n.now().Unix(), peer, in.TaskID, in.Attempt)
 	writeJSON(w, http.StatusOK, struct{}{})
 }
