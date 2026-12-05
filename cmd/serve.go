@@ -3,8 +3,11 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/openchami/magellan/internal/server"
 	"github.com/openchami/magellan/pkg/bmc"
@@ -15,12 +18,13 @@ import (
 )
 
 var (
-	serveHost      string
-	servePort      int
-	serveTLSCert   string
-	serveTLSKey    string
-	serveAuthToken string
-	serveVendor    string
+	serveHost           string
+	servePort           int
+	serveTLSCert        string
+	serveTLSKey         string
+	serveAuthToken      string
+	serveVendor         string
+	serveIdempotencyTTL time.Duration
 )
 
 // ServeCmd runs magellan as a long-lived REST service over the shared BMC core,
@@ -57,6 +61,8 @@ until it receives SIGINT or SIGTERM, then drains in-flight requests.`,
 			authToken = viper.GetString("server.auth-token")
 			vendor    = viper.GetString("server.vendor")
 			secFile   = viper.GetString("server.secrets-file")
+			idemFile  = viper.GetString("server.idempotency-file")
+			idemTTL   = viper.GetDuration("server.idempotency-ttl")
 		)
 
 		// viper unifies the --insecure flag, the server.insecure config key,
@@ -90,11 +96,32 @@ until it receives SIGINT or SIGTERM, then drains in-flight requests.`,
 		svc.Vendor = vendor
 		defer svc.Close()
 
+		// Default the idempotency database to a per-user state directory so
+		// records survive a daemon restart without extra configuration. It can
+		// be disabled explicitly with --idempotency-file="".
+		if idemFile == "" && !viper.IsSet("server.idempotency-file") {
+			idemFile = defaultIdempotencyPath()
+		}
+
+		// Optional override for the graceful-shutdown window, primarily used by
+		// the acceptance tests; empty/unset keeps the server default.
+		var shutdownGrace time.Duration
+		if raw := os.Getenv("MAGELLAN_SHUTDOWN_GRACE"); raw != "" {
+			parsed, perr := time.ParseDuration(raw)
+			if perr != nil {
+				log.Fatal().Err(perr).Str("value", raw).Msg("invalid MAGELLAN_SHUTDOWN_GRACE duration")
+			}
+			shutdownGrace = parsed
+		}
+
 		srv := server.New(svc, server.Config{
-			Addr:      fmt.Sprintf("%s:%d", host, port),
-			TLSCert:   tlsCert,
-			TLSKey:    tlsKey,
-			AuthToken: authToken,
+			Addr:                 fmt.Sprintf("%s:%d", host, port),
+			TLSCert:              tlsCert,
+			TLSKey:               tlsKey,
+			AuthToken:            authToken,
+			IdempotencyStorePath: idemFile,
+			IdempotencyTTL:       idemTTL,
+			ShutdownGrace:        shutdownGrace,
 		})
 
 		// Cancel the run context on SIGINT/SIGTERM to trigger graceful shutdown.
@@ -116,6 +143,8 @@ func init() {
 	ServeCmd.Flags().StringVar(&serveAuthToken, "auth-token", "", "Require this bearer token on /v1 routes (auth disabled when empty)")
 	ServeCmd.Flags().StringVar(&serveVendor, "vendor", "", "Force a vendor plugin (generic|hpe|dell|supermicro|cray|lenovo) instead of auto-detecting.")
 	ServeCmd.Flags().StringVar(&secretsFile, "secrets-file", "", "Path to the node secrets file")
+	ServeCmd.Flags().String("idempotency-file", "", "Path to the SQLite file storing power-write idempotency records (default: a per-user state file; set to empty to keep records in memory only)")
+	ServeCmd.Flags().DurationVar(&serveIdempotencyTTL, "idempotency-ttl", 0, "How long completed idempotency records remain valid (default: 24h)")
 	registerInsecureFlag(ServeCmd, "Skip TLS verification for BMC connections (bmc), the secret manager (secrets), both, or none")
 
 	checkBindFlagError(viper.BindPFlag("server.host", ServeCmd.Flags().Lookup("host")))
@@ -125,6 +154,8 @@ func init() {
 	checkBindFlagError(viper.BindPFlag("server.auth-token", ServeCmd.Flags().Lookup("auth-token")))
 	checkBindFlagError(viper.BindPFlag("server.vendor", ServeCmd.Flags().Lookup("vendor")))
 	checkBindFlagError(viper.BindPFlag("server.secrets-file", ServeCmd.Flags().Lookup("secrets-file")))
+	checkBindFlagError(viper.BindPFlag("server.idempotency-file", ServeCmd.Flags().Lookup("idempotency-file")))
+	checkBindFlagError(viper.BindPFlag("server.idempotency-ttl", ServeCmd.Flags().Lookup("idempotency-ttl")))
 	checkBindFlagError(viper.BindPFlag("server.insecure", ServeCmd.Flags().Lookup("insecure")))
 
 	// The man page documents both a SERVER_*-prefixed name and a short unprefixed
@@ -137,7 +168,24 @@ func init() {
 	checkBindFlagError(viper.BindEnv("server.auth-token", "SERVER_AUTH_TOKEN", "AUTH_TOKEN"))
 	checkBindFlagError(viper.BindEnv("server.vendor", "SERVER_VENDOR"))
 	checkBindFlagError(viper.BindEnv("server.secrets-file", "SECRETS_FILE"))
+	checkBindFlagError(viper.BindEnv("server.idempotency-file", "SERVER_IDEMPOTENCY_FILE", "IDEMPOTENCY_FILE"))
+	checkBindFlagError(viper.BindEnv("server.idempotency-ttl", "SERVER_IDEMPOTENCY_TTL", "IDEMPOTENCY_TTL"))
 	checkBindFlagError(viper.BindEnv("server.insecure", "INSECURE"))
 
 	rootCmd.AddCommand(ServeCmd)
+}
+
+// defaultIdempotencyPath returns the on-disk location of the power-write
+// idempotency database. It honors XDG_STATE_HOME and falls back to a per-user
+// state directory, mirroring the cache-path convention used by other commands.
+func defaultIdempotencyPath() string {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			base = filepath.Join(home, ".local", "state")
+		} else {
+			base = filepath.Join(os.TempDir(), "magellan")
+		}
+	}
+	return filepath.Join(base, "magellan", "power-idempotency.db")
 }

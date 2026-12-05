@@ -35,6 +35,17 @@ shared core as the CLI, so behavior is consistent across front-ends.
 *--secrets-file* _file_
 	Path to the node secrets file (used to resolve BMC credentials)
 
+*--idempotency-file* _file_
+	Path to the SQLite database that stores power-write idempotency records.
+	Completed records survive a daemon restart so a retried key can never
+	re-execute a power action. Defaults to a per-user state file
+	(*$XDG_STATE_HOME/magellan/power-idempotency.db*); set to an empty string to
+	keep records in memory only (they are lost on restart).
+
+*--idempotency-ttl* _duration_
+	How long a completed idempotency record remains valid (default: 24h). A key
+	replayed after its TTL is treated as a new request.
+
 *-i, --insecure* _scope_
 	Skip TLS certificate verification for the given scope: *none* (verify
 	everywhere, the default), *bmc* (BMC connections), *secrets* (the secret
@@ -58,6 +69,9 @@ shared core as the CLI, so behavior is consistent across front-ends.
 - *SERVER_AUTH_TOKEN* / *AUTH_TOKEN*: Bearer token required for /v1 routes
 - *SERVER_VENDOR*: Vendor plugin to force for all requests
 - *SECRETS_FILE*: Path to node secrets file
+- *SERVER_IDEMPOTENCY_FILE* / *IDEMPOTENCY_FILE*: SQLite file for power-write idempotency records
+- *SERVER_IDEMPOTENCY_TTL* / *IDEMPOTENCY_TTL*: Idempotency record validity window (e.g. 24h)
+- *MAGELLAN_SHUTDOWN_GRACE*: Override the graceful-shutdown drain window (duration; mainly for testing)
 - *INSECURE*: TLS verification scope (none, bmc, secrets, both; *true*/*false* accepted)
 
 # AUTHENTICATION
@@ -300,6 +314,7 @@ Fields:
 - *operation* or *resetType* (exactly one required): vendor-neutral operation name or raw Redfish ResetType
 - *wait* (optional): if true with operation, confirms transition to expected state
 - *timeoutSeconds* (optional): timeout for wait confirmation
+- *idempotencyKey* (optional): caller-generated key making the write idempotent; see IDEMPOTENCY
 
 Vendor-neutral operations: on, off, soft-off, force-off, soft-restart, hard-restart, init.
 
@@ -308,11 +323,14 @@ Responses:
 - 202 Accepted: operation issued (may not be confirmed)
 - 200 OK: operation issued and confirmed
 - 400 Bad Request: invalid/missing fields, unknown operation, or *wait* with *resetType*
+- 409 Conflict: an *idempotencyKey* was reused with a different target or action
 - 401 Unauthorized: missing/invalid bearer token (if auth enabled)
 - 422 Unprocessable Entity: operation not supported by the target
 - 502 Bad Gateway: BMC operation failed
+- 503 Service Unavailable: the daemon is shutting down and no longer accepts new power writes
 
-Response headers: *Content-Type*: application/json
+Response headers: *Content-Type*: application/json. Keyed responses also carry
+*Idempotency-Key*, and replays/in-flight merges carry *Idempotency-Replay: true*.
 
 Response bodies:
 
@@ -332,6 +350,49 @@ curl -s -X POST http://localhost:8500/v1/power \\
 	-H "Content-Type: application/json" \\
 	-d '{"bmc":"https://127.0.0.1:5000","system":"Node0","operation":"off","wait":true}'
 ```
+
+# IDEMPOTENCY
+
+Upstream tools may retry a power write after a network hiccup, and several tools
+may target the same node concurrently. Without protection each retry would issue
+another Redfish Reset and could reboot a machine repeatedly. Add an
+*idempotencyKey* (any string you generate, e.g. a UUID) to the request body to
+make the write idempotent:
+
+- The first submission of a key executes the BMC action exactly once and stores
+  its terminal response.
+- Repeating the same key within its validity window (see *--idempotency-ttl*)
+  returns the stored response byte-for-byte without another BMC action.
+- A request that arrives while the first is still executing waits for and
+  reuses its result instead of issuing a parallel action.
+- Reusing a key with a different *bmc*, *system*, *operation*/*resetType*, or
+  *wait* value is rejected with 409 Conflict.
+- Records are persisted in the SQLite idempotency database, so a retried key
+  after a daemon restart still cannot re-execute the action. A request whose
+  leader process died before recording an outcome is recovered on the next
+  start as an honest 202 "issued but unconfirmed" result rather than retried.
+- An unconfirmable outcome (e.g. a *wait* that times out, or a restart whose
+  final state is indistinguishable from its start) is reported as 202 with an
+  explicit *status*, never disguised as success or failure.
+- Requests without an *idempotencyKey* keep their original, non-idempotent
+  behavior. During shutdown they are refused with 503.
+
+Example (idempotent, retry-safe power-on):
+
+```
+curl -s -X POST http://localhost:8500/v1/power \\
+	-H "Content-Type: application/json" \\
+	-d '{"bmc":"https://127.0.0.1:5000","system":"Node0","operation":"on","idempotencyKey":"7f3a1c9e-2b4d-4f6a-9c11-0d5e7a2b8c3f"}'
+```
+
+# GRACEFUL SHUTDOWN
+
+On SIGINT/SIGTERM the daemon stops accepting new power write requests (503 for
+unknown keys) while it drains in-flight work. Replays and in-flight merges of
+known keys still converge, and /healthz, /readyz, and the read-only power
+endpoints keep answering until the listener closes. Requests still unfinished
+when the grace period expires leave idempotency records that are recovered on
+the next start as issued-but-unconfirmed.
 
 # ERROR RESPONSES
 

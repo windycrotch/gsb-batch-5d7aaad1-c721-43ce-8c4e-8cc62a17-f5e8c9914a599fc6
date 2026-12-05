@@ -120,3 +120,29 @@ power:
   # Sets the path to the CA certificate.
   cacert: "cacert.pem"
 
+#
+# Flags for the 'serve' command
+#
+server:
+
+  # Host/port to bind the REST daemon.
+  host: ""
+  port: 8500
+
+  # Path to the node secrets file used to resolve BMC credentials.
+  secrets-file: "secrets.json"
+
+  # SQLite file storing power-write idempotency records so completed keys
+  # survive a daemon restart and retried keys never re-execute a power action.
+  # Empty defaults to a per-user state file; set to "" to keep in memory only.
+  idempotency-file: "/var/lib/magellan/power-idempotency.db"
+
+  # How long a completed idempotency record stays valid (Go duration syntax).
+  idempotency-ttl: "24h"
+
+  # TLS and bearer-token settings (all optional).
+  tls-cert: ""
+  tls-key: ""
+  auth-token: ""
+  vendor: ""
+  insecure: "none"

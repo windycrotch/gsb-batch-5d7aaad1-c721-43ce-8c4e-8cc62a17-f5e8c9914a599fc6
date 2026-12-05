@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +13,10 @@ import (
 	"time"
 
 	"github.com/openchami/magellan/internal/format"
+	"github.com/openchami/magellan/internal/idempotency"
 	magellan "github.com/openchami/magellan/pkg"
 	"github.com/openchami/magellan/pkg/bmc"
+	"github.com/rs/zerolog/log"
 	"github.com/stmcginnis/gofish/schemas"
 )
 
@@ -199,6 +202,10 @@ func (s *Server) handleResetTypes(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// maxIdempotencyKeyLength bounds caller-supplied idempotency keys so a huge key
+// cannot bloat the store.
+const maxIdempotencyKeyLength = 255
+
 // powerActionRequest is the body for POST /v1/power.
 type powerActionRequest struct {
 	BMC    string `json:"bmc"`
@@ -209,12 +216,21 @@ type powerActionRequest struct {
 	ResetType string `json:"resetType,omitempty"`
 	// Wait confirms the operation reached its target power state (operations
 	// only; not valid with a raw ResetType).
-	Wait           bool `json:"wait,omitempty"`
-	TimeoutSeconds int  `json:"timeoutSeconds,omitempty"`
+	Wait bool `json:"wait,omitempty"`
+	// TimeoutSeconds bounds the confirmation phase when Wait is true.
+	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// IdempotencyKey is a caller-generated key. Repeating a request with the
+	// same key within its validity window returns the first request's stored
+	// result without issuing another BMC action. A key reused for a different
+	// target or action is rejected. Empty disables idempotency for the request.
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 }
 
 // handlePowerAction issues a power operation or raw reset, optionally confirming
-// the resulting power state.
+// the resulting power state. When the request carries an idempotency key the
+// BMC action is executed at most once per key: concurrent and retried
+// submissions merge onto the leader request or replay its recorded terminal
+// response.
 func (s *Server) handlePowerAction(w http.ResponseWriter, r *http.Request) {
 	var req powerActionRequest
 	if !decodeJSON(w, r, &req) {
@@ -228,29 +244,118 @@ func (s *Server) handlePowerAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "exactly one of 'operation' or 'resetType' is required")
 		return
 	}
-	ctx := r.Context()
+	key := strings.TrimSpace(req.IdempotencyKey)
+	if req.IdempotencyKey != "" {
+		if key == "" {
+			writeError(w, http.StatusBadRequest, "'idempotencyKey' must not be blank")
+			return
+		}
+		if len(key) > maxIdempotencyKeyLength {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("'idempotencyKey' exceeds %d characters", maxIdempotencyKeyLength))
+			return
+		}
+	}
 
+	// Requests without a key keep their original direct-execution behavior so
+	// existing callers are unaffected — except during a drain, when no new BMC
+	// work may start.
 	insecure := s.svc.Insecure || isInsecureRequest(r)
+	if key == "" {
+		if s.idem.Draining() {
+			writeError(w, http.StatusServiceUnavailable,
+				"the magellan daemon is shutting down and no longer accepts new power write requests; retry against a healthy instance")
+			return
+		}
+		status, body := s.executePowerAction(r.Context(), req, insecure)
+		writeJSONBytes(w, status, body)
+		return
+	}
+
+	fp := idempotency.Fingerprint(req.BMC, req.System, req.Operation, req.ResetType, req.Wait)
+	lease, rec, err := s.idem.Acquire(r.Context(), key, fp)
+	if err != nil {
+		switch {
+		case errors.Is(err, idempotency.ErrConflict):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, idempotency.ErrDraining):
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+
+	w.Header().Set("Idempotency-Key", key)
+
+	if lease != nil {
+		// Leader: this request owns the single BMC action for the key. Its
+		// terminal response is recorded before it is returned, so any waiter or
+		// retry observes exactly what the first caller saw.
+		status, body := s.executePowerAction(r.Context(), req, insecure)
+		if ferr := lease.Complete(status, body); ferr != nil {
+			// The record is the source of truth for every future replay; if it
+			// cannot be persisted the caller must not believe the action was
+			// idempotent. Fail loudly instead of returning a bare success.
+			log.Error().Err(ferr).Str("idempotency_key", key).Msg("failed to persist idempotency result")
+			writeError(w, http.StatusInternalServerError, "power action completed but its result could not be recorded: "+ferr.Error())
+			return
+		}
+		writeJSONBytes(w, status, body)
+		return
+	}
+
+	// Follower: the key already exists with a matching fingerprint.
+	switch rec.Status {
+	case idempotency.StatusCompleted:
+		w.Header().Set("Idempotency-Replay", "true")
+		writeJSONBytes(w, rec.StatusCode, rec.Response)
+	default:
+		// The leader is still executing: wait for its terminal result instead
+		// of issuing a parallel BMC action.
+		final, werr := s.idem.Wait(r.Context(), key)
+		if werr != nil {
+			writeError(w, http.StatusRequestTimeout,
+				"a request with idempotency key "+key+" is still in flight; the BMC action was issued only once and its result is not yet available: "+werr.Error())
+			return
+		}
+		w.Header().Set("Idempotency-Replay", "true")
+		writeJSONBytes(w, final.StatusCode, final.Response)
+	}
+}
+
+// writeJSONBytes writes a pre-marshaled JSON body using exactly the wire format
+// of writeJSON (application/json, one trailing newline). Both the leader path
+// and replay paths go through it, so a repeated idempotent request receives the
+// first response byte-for-byte.
+func writeJSONBytes(w http.ResponseWriter, status int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+	_, _ = w.Write([]byte("\n"))
+}
+
+// executePowerAction runs one power request against the BMC and returns the
+// terminal HTTP status code and JSON body. It contains no idempotency logic so
+// the same execution path serves keyed and keyless requests. An unconfirmable
+// outcome is reported as 202 with an explicit status field, never as a definite
+// success or failure.
+func (s *Server) executePowerAction(ctx context.Context, req powerActionRequest, insecure bool) (int, []byte) {
 	// Raw reset type: passed through unresolved; confirmation is not supported
 	// because a raw reset has no vendor-neutral target state.
 	if req.ResetType != "" {
 		if req.Wait {
-			writeError(w, http.StatusBadRequest, "'wait' is only supported with 'operation', not raw 'resetType'")
-			return
+			return powerErrorResponse(http.StatusBadRequest, "'wait' is only supported with 'operation', not raw 'resetType'")
 		}
 		if _, err := s.svc.Reset(ctx, req.BMC, req.System, schemas.ResetType(req.ResetType), insecure); err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
+			return powerErrorResponse(http.StatusBadGateway, err.Error())
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"issued": true, "resetType": req.ResetType})
-		return
+		return jsonResponse(http.StatusAccepted, map[string]any{"issued": true, "resetType": req.ResetType})
 	}
 
 	// Vendor-neutral operation.
 	op := bmc.Operation(req.Operation)
 	if !bmc.KnownOperation(op) {
-		writeError(w, http.StatusBadRequest, "unknown operation; known: "+operationsList())
-		return
+		return powerErrorResponse(http.StatusBadRequest, "unknown operation; known: "+operationsList())
 	}
 
 	if req.Wait {
@@ -260,30 +365,53 @@ func (s *Server) handlePowerAction(w http.ResponseWriter, r *http.Request) {
 		}
 		res, err := s.svc.PowerTransition(ctx, req.BMC, req.System, op, opts, insecure)
 		if err != nil {
-			writePowerError(w, err)
-			return
+			return powerServiceErrorResponse(err)
 		}
 		status := http.StatusOK
 		if !res.Confirmed() {
 			// Issued but not confirmed (timed-out / unconfirmable): 202 conveys
-			// "accepted, outcome not (yet) confirmed".
+			// "accepted, outcome not (yet) confirmed" rather than pretending.
 			status = http.StatusAccepted
 		}
-		writeJSON(w, status, map[string]any{
+		return jsonResponse(status, map[string]any{
 			"operation":   res.Operation,
 			"status":      res.Status,
 			"finalState":  res.FinalState,
 			"escalated":   res.Escalated,
 			"escalatedTo": res.EscalatedTo,
 		})
-		return
 	}
 
 	if _, err := s.svc.ResetOperation(ctx, req.BMC, req.System, op, insecure); err != nil {
-		writePowerError(w, err)
-		return
+		return powerServiceErrorResponse(err)
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"issued": true, "operation": req.Operation})
+	return jsonResponse(http.StatusAccepted, map[string]any{"issued": true, "operation": req.Operation})
+}
+
+// jsonResponse marshals v into a JSON response body, returning the given
+// status. Marshaling failures are converted into a 500 error body.
+func jsonResponse(status int, v any) (int, []byte) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return jsonResponse(http.StatusInternalServerError, errorResponse{Error: "failed to encode response: " + err.Error()})
+	}
+	return status, body
+}
+
+// powerErrorResponse builds a terminal error response body.
+func powerErrorResponse(status int, msg string) (int, []byte) {
+	return jsonResponse(status, errorResponse{Error: msg})
+}
+
+// powerServiceErrorResponse maps service-layer power errors to HTTP status
+// codes, distinguishing an unsupported operation (a client/target mismatch)
+// from a generic BMC failure.
+func powerServiceErrorResponse(err error) (int, []byte) {
+	var unsupported *bmc.ErrUnsupportedOperation
+	if errors.As(err, &unsupported) {
+		return powerErrorResponse(http.StatusUnprocessableEntity, err.Error())
+	}
+	return powerErrorResponse(http.StatusBadGateway, err.Error())
 }
 
 // powerTarget extracts and validates the bmc/system query parameters shared by
@@ -322,18 +450,6 @@ func truthy(v string) bool {
 	default:
 		return false
 	}
-}
-
-// writePowerError maps service-layer power errors to HTTP status codes,
-// distinguishing an unsupported operation (a client/target mismatch) from a
-// generic BMC failure.
-func writePowerError(w http.ResponseWriter, err error) {
-	var unsupported *bmc.ErrUnsupportedOperation
-	if errors.As(err, &unsupported) {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	writeError(w, http.StatusBadGateway, err.Error())
 }
 
 func operationsList() string {

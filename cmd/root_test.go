@@ -142,6 +142,13 @@ func TestConfigDiagnosticsDeferredUntilLoggerReady(t *testing.T) {
 
 	logPath := filepath.Join(t.TempDir(), "startup.log")
 	logFile = logPath
+	// Close the log file at test end: Windows cannot remove a temp dir while
+	// one of its files is held open, and the logger does not auto-close.
+	t.Cleanup(func() {
+		if logger.LogFile != nil {
+			_ = logger.LogFile.Close()
+		}
+	})
 
 	// capture stderr by swapping os.Stderr before InitializeLogger builds the
 	// stderr writer

@@ -404,5 +404,7 @@ func SetDefaults() {
 	viper.SetDefault("server.auth-token", "")
 	viper.SetDefault("server.vendor", "")
 	viper.SetDefault("server.secrets-file", "")
+	viper.SetDefault("server.idempotency-file", "")
+	viper.SetDefault("server.idempotency-ttl", "")
 	viper.SetDefault("server.insecure", string(insecure.None))
 }
