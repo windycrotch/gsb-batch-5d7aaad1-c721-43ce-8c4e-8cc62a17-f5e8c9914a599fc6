@@ -654,7 +654,7 @@ func (d *QueryData) streamLeafListItem(ctx context.Context, items ...interface{}
 			d.queryStatus.StreamingComplete = true
 			// if this is the first time we have received a zero rows remaining, stream an empty row
 			// to indicate downstream that we are done
-			d.rowDataChan <- nil
+			d.sendRowData(ctx, nil)
 			// we are done - give memory back to OS at once
 			debug.FreeOSMemory()
 			return
@@ -685,7 +685,21 @@ func (d *QueryData) streamLeafListItem(ctx context.Context, items ...interface{}
 		// (it only fails for duplicate hydrate func values)
 		_ = rd.set(d.Table.List.namedHydrate.Name, item)
 
-		d.rowDataChan <- rd
+		d.sendRowData(ctx, rd)
+	}
+}
+
+// sendRowData delivers a built item to the row-building pipeline, abandoning the
+// send when ctx is cancelled so a fetch goroutine cannot block forever on a full
+// rowDataChan whose downstream has stopped (caller disconnected or the shared scan
+// lost its last subscriber). It returns whether the item was delivered.
+func (d *QueryData) sendRowData(ctx context.Context, rd *rowData) bool {
+	select {
+	case d.rowDataChan <- rd:
+		return true
+	case <-ctx.Done():
+		log.Printf("[INFO] streamLeafListItem stopped sending row data: %v (%s)", ctx.Err(), d.connectionCallId)
+		return false
 	}
 }
 
@@ -724,6 +738,9 @@ func (d *QueryData) buildRowsAsync(ctx context.Context, rowChan chan *proto.Row,
 			case <-doneChan:
 				log.Printf("[INFO] buildRowsAsync done channel selected - quitting %s", d.Connection.Name)
 				return
+			case <-ctx.Done():
+				log.Printf("[INFO] buildRowsAsync context done - quitting %s: %v", d.Connection.Name, ctx.Err())
+				return
 			case rowData := <-d.rowDataChan:
 				logging.LogTime("got rowData - calling getRow")
 				// is there any more data?
@@ -740,7 +757,9 @@ func (d *QueryData) buildRowsAsync(ctx context.Context, rowChan chan *proto.Row,
 					//log.Printf("[INFO] buildRowsAsync acquire semaphore (%s)", d.connectionCallId)
 					if err := rowSemaphore.Acquire(ctx, 1); err != nil {
 						log.Printf("[INFO] SEMAPHORE ERROR %s", err)
-						d.errorChan <- err
+						// report without blocking: once streamRows has taken the first error the
+						// query is ending and a blocked send here would leak this feeder goroutine
+						d.streamError(err)
 						return
 					}
 					if time.Since(t) > 1*time.Millisecond {
@@ -800,6 +819,15 @@ func (d *QueryData) streamRows(ctx context.Context, rowChan chan *proto.Row, don
 	for {
 		// wait for either an item or an error
 		select {
+		case <-ctx.Done():
+			// The caller disconnected (cache disabled: ctx follows the stream) or the
+			// shared scan lost its last subscriber and its pipeline context was
+			// cancelled. Stop building/streaming rows at once; the deferred cleanup
+			// below aborts or ends the cache set and releases resources.
+			log.Printf("[INFO] streamRows context done (%s): %v", d.connectionCallId, ctx.Err())
+			// close done chan - this will cancel buildRowsAsync
+			close(doneChan)
+			return ctx.Err()
 		case err := <-d.errorChan:
 			log.Printf("[TRACE] streamRows error chan select: %v", err)
 			log.Printf("[TRACE] aborting cache set operation")
@@ -871,7 +899,16 @@ func (d *QueryData) streamRow(row *proto.Row) {
 
 func (d *QueryData) streamError(err error) {
 	log.Printf("[WARN] QueryData StreamError %v (%s)", err, d.connectionCallId)
-	d.errorChan <- sperr.WrapWithMessage(err, "%s", d.Connection.Name)
+	wrapped := sperr.WrapWithMessage(err, "%s", d.Connection.Name)
+	// The error channel is buffered with one slot and streamRows consumes the first
+	// error and ends the query. Never block a row/hydrate/feeder goroutine on
+	// reporting a later error: after cancellation the receiver may already be gone
+	// and a blocked send would leak the goroutine and hold its row semaphore token.
+	select {
+	case d.errorChan <- wrapped:
+	default:
+		log.Printf("[INFO] QueryData StreamError dropped (error channel already has an error) %v (%s)", err, d.connectionCallId)
+	}
 }
 
 // TODO KAI this seems to get called even after cancellation
@@ -884,11 +921,20 @@ func (d *QueryData) buildRowAsync(ctx context.Context, rowData *rowData, rowChan
 				d.streamError(helpers.ToError(r))
 			}
 			wg.Done()
-			sem.Release(1)
+			if sem != nil {
+				sem.Release(1)
+			}
+			// Release the ordering slot on every exit path (success, error or
+			// cancellation): the feeder added one to orderingWg before starting
+			// this worker, and a later sorted row waits on it. A missing Done would
+			// block that worker's Wait forever, cancellation included.
+			if rowData != nil {
+				rowData.orderingWg.Done()
+			}
 		}()
 		if rowData == nil {
 			log.Printf("[INFO] buildRowAsync nil rowData - streaming nil row (%s)", d.connectionCallId)
-			rowChan <- nil
+			d.sendRow(ctx, rowChan, nil)
 			return
 		}
 
@@ -897,23 +943,39 @@ func (d *QueryData) buildRowAsync(ctx context.Context, rowData *rowData, rowChan
 		if err != nil {
 			log.Printf("[WARN] getRow failed with error %v", err)
 			d.streamError(err)
-		} else {
-			if row != nil {
-				// remove reserved columns
-				d.removeReservedColumns(row)
-				// NOTE: add the Steampipecontext data to the row
-				d.addContextData(row, rowData)
-			}
-			// if ordering is being applied, wait until prev row is ready to ensure ordering
-			if len(d.QueryContext.SortOrder) > 0 && prevRowWg != nil {
-				prevRowWg.Wait()
-			}
-
-			rowChan <- row
-			// close our own wait group
-			rowData.orderingWg.Done()
+			return
 		}
+		if row != nil {
+			// remove reserved columns
+			d.removeReservedColumns(row)
+			// NOTE: add the Steampipecontext data to the row
+			d.addContextData(row, rowData)
+		}
+		// if ordering is being applied, wait until prev row is ready to ensure ordering
+		if len(d.QueryContext.SortOrder) > 0 && prevRowWg != nil {
+			prevRowWg.Wait()
+			if ctx.Err() != nil {
+				return
+			}
+		}
+
+		// Send the row unless the pipeline is cancelled: after the caller disconnects
+		// or the shared scan loses its last subscriber nobody is draining rowChan, and
+		// a blocking send would leak this goroutine and hold the row semaphore token.
+		d.sendRow(ctx, rowChan, row)
 	}()
+}
+
+// sendRow sends one row to the row channel, abandoning the send when ctx is done.
+// It returns whether the row was sent.
+func (d *QueryData) sendRow(ctx context.Context, rowChan chan *proto.Row, row *proto.Row) bool {
+	select {
+	case rowChan <- row:
+		return true
+	case <-ctx.Done():
+		log.Printf("[INFO] buildRowAsync stopped sending a row: %v (%s)", ctx.Err(), d.connectionCallId)
+		return false
+	}
 }
 
 func (d *QueryData) addContextData(row *proto.Row, rowData *rowData) {

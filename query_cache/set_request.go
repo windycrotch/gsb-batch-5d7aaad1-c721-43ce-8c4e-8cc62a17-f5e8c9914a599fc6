@@ -30,6 +30,12 @@ type setRequest struct {
 	cache       *QueryCache
 	// the query that started the scan: it reads the scan as a subscriber too
 	ownSubscriber *setRequestSubscriber
+	// cancels the context driving the scan's fetch and row building. Wired from
+	// CacheRequest.ScanCancel when the set request is created. Invoked when the
+	// last subscriber leaves or the set is aborted, so a cancelled sole reader
+	// stops the pull and releases rate-limiter tokens without waiting for the next
+	// row write to notice there are no readers.
+	scanCancel context.CancelFunc
 	// set when a page does not fit in the cache: the readers still get every row,
 	// but the result is not cached
 	notCached bool
@@ -42,6 +48,7 @@ func newSetRequest(req *CacheRequest, cache *QueryCache) *setRequest {
 		pageBuffer:   make([]*sdkproto.Row, rowBufferSize),
 		cache:        cache,
 		state:        requestInProgress,
+		scanCancel:   req.ScanCancel,
 	}
 }
 
@@ -59,13 +66,28 @@ func (req *setRequest) subscribe(subscriber *setRequestSubscriber) bool {
 }
 
 // unsubscribe removes a reader, and releases its pins on the pages it has not read.
+// It returns true when this was the last subscriber and the scan is still running:
+// the request is marked failed with NoSubscribersError while the lock is held (so a
+// concurrent addRow/getRowsToStream observes the cancellation), and the caller must
+// cancel the scan's fetch context after releasing the lock.
 // note: requestLock must be locked when this is called
-func (req *setRequest) unsubscribe(subscriber *setRequestSubscriber) {
+func (req *setRequest) unsubscribe(subscriber *setRequestSubscriber) bool {
 	if _, ok := req.subscribers[subscriber]; !ok {
-		return
+		return false
 	}
 	delete(req.subscribers, subscriber)
 	req.cache.cache.unpin(req.pageKeys(subscriber.pinnedFrom, int(req.pageCount))...)
+	if len(req.subscribers) == 0 && req.state == requestInProgress {
+		log.Printf("[INFO] setRequest %s has no subscribers left - marking the scan cancelled", req.CallId)
+		// Mark the request failed in the same lock hold, so a query that asks for the
+		// same data from here on cannot subscribe to a scan that is being cancelled:
+		// subscribe rejects requestError and it starts its own scan. A query that
+		// joined before this point is still a subscriber, so the scan goes on.
+		req.state = requestError
+		req.err = NoSubscribersError{}
+		return true
+	}
+	return false
 }
 
 // pageKeys returns the cache keys of pages from to to-1.

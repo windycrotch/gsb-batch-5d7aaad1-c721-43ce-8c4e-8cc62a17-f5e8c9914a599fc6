@@ -209,6 +209,53 @@ func (c *QueryCache) startSet(ctx context.Context, req *CacheRequest, streamRowF
 	return setRequest
 }
 
+// SetScanCancel registers the cancel function for the scan started under callId
+// (the CacheRequest.CallId of the query that missed the cache and started the set
+// request). The cache invokes it when the scan's last subscriber leaves or the
+// scan is aborted, so the scan's fetch and row-building context is cancelled
+// promptly instead of running until the next row write notices there are no
+// readers. The plugin normally passes the same cancel through
+// CacheRequest.ScanCancel; this method is the registration path for callers that
+// create the set request first and register the cancel afterwards.
+// It is safe to call after the scan has already finished or failed: the cancel is
+// invoked immediately in that case so the owner's pipeline cannot outlive its scan.
+func (c *QueryCache) SetScanCancel(callId string, cancel context.CancelFunc) {
+	if cancel == nil {
+		return
+	}
+	c.setRequestMapLock.RLock()
+	req, ok := c.setRequests[callId]
+	c.setRequestMapLock.RUnlock()
+	if !ok {
+		// the scan is already gone (completed or aborted before the owner registered)
+		cancel()
+		return
+	}
+	req.requestLock.Lock()
+	req.scanCancel = cancel
+	alreadyFailed := req.state == requestError
+	req.requestLock.Unlock()
+	if alreadyFailed {
+		cancel()
+	}
+}
+
+// SubscriberCount returns the number of readers currently attached to the set
+// request for callId (the scan's CacheRequest.CallId), or -1 if no scan with
+// that id is registered. It is a read-only diagnostic used by tests and by
+// callers that need to observe scan sharing.
+func (c *QueryCache) SubscriberCount(callId string) int {
+	c.setRequestMapLock.RLock()
+	req, ok := c.setRequests[callId]
+	c.setRequestMapLock.RUnlock()
+	if !ok {
+		return -1
+	}
+	req.requestLock.RLock()
+	defer req.requestLock.RUnlock()
+	return len(req.subscribers)
+}
+
 func (c *QueryCache) IterateSet(ctx context.Context, row *sdkproto.Row, callId string) error {
 	// get the ongoing request
 	c.setRequestMapLock.RLock()
@@ -307,7 +354,15 @@ func (c *QueryCache) AbortSet(ctx context.Context, callId string, err error) {
 
 	req.state = requestError
 	req.err = err
+	scanCancel := req.scanCancel
 	req.requestLock.Unlock()
+
+	// Cancel the scan's fetch and row-building context so goroutines and rate-limiter
+	// tokens are released even if the scan is blocked before its next row write.
+	// Cancel is idempotent and safe to call outside the request lock.
+	if scanCancel != nil {
+		scanCancel()
+	}
 
 	log.Printf("[INFO] QueryCache AbortSet pendingItemComplete (%s)", req.CallId)
 	// clear the corresponding pending item

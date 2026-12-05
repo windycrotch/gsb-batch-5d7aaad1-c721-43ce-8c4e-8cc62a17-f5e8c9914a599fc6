@@ -295,6 +295,15 @@ func (p *Plugin) execute(req *proto.ExecuteRequest, stream row_stream.Sender) (e
 				complete = true
 				break
 			}
+			// The caller disconnected (gRPC stream context cancelled, or the local
+			// stream's context cancelled). Never write another row to the sender.
+			// Keep draining outputChan so the per-connection goroutines are not
+			// blocked on a full channel and can finish their wind-down (their
+			// fetch/row-building contexts are cancelled through the chain above).
+			if ctx.Err() != nil {
+				log.Printf("[INFO] execute caller context cancelled - dropping row (%s): %v", req.CallId, ctx.Err())
+				continue
+			}
 			if err := stream.Send(row); err != nil {
 				// ignore context cancellation - they will get picked up further downstream
 				if !error_helpers.IsContextCancelledError(err) {

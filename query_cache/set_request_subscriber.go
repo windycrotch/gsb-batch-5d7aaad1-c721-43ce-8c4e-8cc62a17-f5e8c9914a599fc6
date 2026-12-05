@@ -58,8 +58,19 @@ func (s *setRequestSubscriber) readRowsAsync(ctx context.Context) {
 			// stop subscribing, which releases our pins, then indicate this subscriber has finished
 			s.publisher.requestLock.Lock()
 			s.err = err
-			s.publisher.unsubscribe(s)
+			lastReaderGone := s.publisher.unsubscribe(s)
+			scanCancel := s.publisher.scanCancel
 			s.publisher.requestLock.Unlock()
+
+			// The last reader of a shared scan has left (its caller cancelled, or it
+			// gave up): cancel the scan's pull and row building now, rather than waiting
+			// for the scan's next row to notice there are no subscribers. Cancel only
+			// closes a context, so do it outside the request lock.
+			if lastReaderGone && scanCancel != nil {
+				log.Printf("[INFO] readRowsAsync cancelling scan with no subscribers - publisher %s (%s)", s.publisher.CallId, s.callId)
+				scanCancel()
+			}
+
 			close(s.doneChan)
 			log.Printf("[INFO] setRequestSubscriber readRowsAsync goroutine returning - doneChan CLOSED - publisher %s (%s)", s.publisher.CallId, s.callId)
 		}()
@@ -69,6 +80,11 @@ func (s *setRequestSubscriber) readRowsAsync(ctx context.Context) {
 		// first check for context cancellation - this may happen if channel is blocked and scane is subsequently cancelled
 		case <-s.streamContext.Done():
 			log.Printf("[INFO] readRowsAsync stream context was cancelled - publisher %s (%s)", s.publisher.CallId, s.callId)
+			// NOTE: leave err nil here on purpose: the subscriber's own stop cause is
+			// reported by waitUntilDone from streamContext. The publisher's addRow uses
+			// ownSubscriber.err to decide the scan's failure, and the cancelled owner
+			// must still surface NoSubscribersError so the scan is aborted via its
+			// normal path (and the existing cache-level tests rely on that).
 		// all rows are streamed, or there was an error
 		case err = <-streamDone:
 			log.Printf("[INFO] readRowsAsync finished streaming - publisher %s (%s)", s.publisher.CallId, s.callId)
@@ -200,6 +216,13 @@ func (s *setRequestSubscriber) waitUntilDone() error {
 	if s.err != nil {
 		log.Printf("[WARN] waitUntilDone - setRequestSubscriber received an error from setRequest %s: %s (%s)", s.publisher.CallId, s.err.Error(), s.callId)
 		return s.err
+	}
+	// The reader stopped because its caller's stream context was cancelled (the outer
+	// watch selects that without setting s.err). Report the cancellation so the
+	// Execute chain ends with the right cause and releases its per-call resources.
+	if s.streamContext != nil && s.streamContext.Err() != nil {
+		log.Printf("[INFO] waitUntilDone - subscriber stream context cancelled: %v (%s)", s.streamContext.Err(), s.callId)
+		return s.streamContext.Err()
 	}
 	log.Printf("[INFO] waitUntilDone - doneChan signalled - we're done (%s)", s.callId)
 	return nil

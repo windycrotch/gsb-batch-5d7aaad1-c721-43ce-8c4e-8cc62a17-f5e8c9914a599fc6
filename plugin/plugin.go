@@ -396,15 +396,40 @@ func (p *Plugin) executeForConnection(streamContext context.Context, req *proto.
 	// NOTE: write this back to the executeData so it is passed into QueryData
 	executeData.CacheEnabled = cacheEnabled
 
-	//  if cache NOT disabled, create a fresh context for this scan
+	// ctx drives the scan pipeline: the fetch/list/get calls, row building and the
+	// cache Set (IterateSet/EndSet/AbortSet). When the cache is enabled the same
+	// query may be shared by several concurrent Execute calls: the call that misses
+	// the cache starts the scan and owns this pipeline, while other calls only
+	// subscribe to it. The pipeline context is therefore detached from the caller's
+	// stream context, so one subscriber disconnecting (even the scan owner) must
+	// not cancel a scan that other subscribers are still reading. The query cache
+	// cancels this context when the scan's last subscriber leaves (the cancel is
+	// handed to the cache as CacheRequest.ScanCancel) or when the set is aborted;
+	// the defer below releases it when this call ends.
+	//
+	// readCtx drives the per-call cache read: a cache hit or a subscription to a
+	// scan started by another call. It always follows this call's stream context,
+	// so a disconnected caller stops receiving cached/pending rows promptly even
+	// though the shared scan itself may continue for other subscribers.
+	//
+	// When the cache is disabled there is no shared scan: the pipeline follows the
+	// stream context directly, so a caller disconnect cancels the in-progress
+	// fetch and row building at once and releases connections and rate-limiter
+	// tokens.
 	ctx := streamContext
 	var cancel context.CancelFunc
+	readCtx := streamContext
 	if cacheEnabled {
 		// get a fresh context which includes telemetry data and logger
 		ctx, cancel = context.WithCancel(context.Background())
 		defer cancel()
+
+		var cancelRead context.CancelFunc
+		readCtx, cancelRead = context.WithCancel(streamContext)
+		defer cancelRead()
 	}
 	ctx = p.buildExecuteContext(ctx, req, logger)
+	readCtx = p.buildExecuteContext(readCtx, req, logger)
 
 	logging.LogTime("Start execute")
 
@@ -461,6 +486,11 @@ func (p *Plugin) executeForConnection(streamContext context.Context, req *proto.
 		TtlSeconds:     queryContext.CacheTTL,
 		CallId:         connectionCallId,
 		StreamContext:  streamContext,
+		// Wire the scan pipeline cancel into the cache: when this scan loses its
+		// last subscriber (its caller cancelled and no other call joined), the
+		// cache cancels the fetch/row-building context instead of letting the
+		// pull run until its next row write. Nil when caching is disabled.
+		ScanCancel: cancel,
 	}
 	// convert back to proto.SortColumn
 	for _, sortColumn := range queryContext.SortOrder {
@@ -481,8 +511,11 @@ func (p *Plugin) executeForConnection(streamContext context.Context, req *proto.
 		}
 
 		start := time.Now()
-		// try to fetch this data from the query cache
-		cacheErr := p.queryCache.Get(ctx, cacheRequest, streamUncachedRowFunc, streamCachedRowFunc)
+		// try to fetch this data from the query cache. Use readCtx, which is bound
+		// to this call's stream context: a cancelled caller stops reading a cached
+		// result or a joined scan immediately. The scan itself (started below on a
+		// cache miss) is driven by ctx and stays alive for other subscribers.
+		cacheErr := p.queryCache.Get(readCtx, cacheRequest, streamUncachedRowFunc, streamCachedRowFunc)
 		if cacheErr == nil {
 			// so we got a cached result - stream it out
 			log.Printf("[INFO] queryCacheGet returned CACHE HIT (%s)", connectionCallId)
