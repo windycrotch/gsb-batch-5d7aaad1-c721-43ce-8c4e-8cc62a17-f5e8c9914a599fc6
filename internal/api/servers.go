@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/mozilla-ai/mcpd/internal/contracts"
@@ -115,16 +116,45 @@ func (r *serverRoutes) handleList() (*ServersResponse, error) {
 	return resp, nil
 }
 
-// handleTools returns the schemas for the allowed tools that exist for a given server.
-// This always returns full tool details (Tool), which can be filtered by the transformer.
-func (r *serverRoutes) handleTools(ctx context.Context, name string) (*ToolsResponse[Tool], error) {
+// acquireClient resolves the client and allowed tools for a request. When the
+// accessor supports leases, the returned release pins the connection for the
+// duration of the request so a concurrent reload handoff cannot close it mid
+// call. Accessors without leasing keep the plain lookup semantics and a no-op
+// release. On failure the returned error maps to the same domain errors as the
+// direct Client/Tools lookups.
+func (r *serverRoutes) acquireClient(name string) (mcpClient client.MCPClient, allowedTools []domain.ToolName, release func(), err error) {
+	if leaser, ok := r.accessor.(contracts.MCPClientLeaser); ok {
+		lease, ok := leaser.AcquireLease(domain.ServerName(name))
+		if !ok {
+			return nil, nil, func() {}, fmt.Errorf("%w: %s", errors.ErrServerNotFound, name)
+		}
+
+		return lease.Client(), lease.Tools(), lease.Release, nil
+	}
+
 	mcpClient, clientOk := r.accessor.Client(domain.ServerName(name))
 	if !clientOk {
-		return nil, fmt.Errorf("%w: %s", errors.ErrServerNotFound, name)
+		return nil, nil, func() {}, fmt.Errorf("%w: %s", errors.ErrServerNotFound, name)
 	}
 
 	allowedTools, toolsOk := r.accessor.Tools(domain.ServerName(name))
-	if !toolsOk || len(allowedTools) == 0 {
+	if !toolsOk {
+		return nil, nil, func() {}, fmt.Errorf("%w: %s", errors.ErrToolsNotFound, name)
+	}
+
+	return mcpClient, allowedTools, func() {}, nil
+}
+
+// handleTools returns the schemas for the allowed tools that exist for a given server.
+// This always returns full tool details (Tool), which can be filtered by the transformer.
+func (r *serverRoutes) handleTools(ctx context.Context, name string) (*ToolsResponse[Tool], error) {
+	mcpClient, allowedTools, release, err := r.acquireClient(name)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	if len(allowedTools) == 0 {
 		return nil, fmt.Errorf("%w: %s", errors.ErrToolsNotFound, name)
 	}
 
@@ -165,13 +195,13 @@ func (r *serverRoutes) handleToolCall(
 	tool string,
 	data map[string]any,
 ) (*ToolCallResponse, error) {
-	mcpClient, clientOk := r.accessor.Client(domain.ServerName(server))
-	if !clientOk {
-		return nil, fmt.Errorf("%w: %s", errors.ErrServerNotFound, server)
+	mcpClient, allowedTools, release, err := r.acquireClient(server)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 
-	allowedTools, toolsOk := r.accessor.Tools(domain.ServerName(server))
-	if !toolsOk || len(allowedTools) == 0 {
+	if len(allowedTools) == 0 {
 		return nil, fmt.Errorf("%w: %s", errors.ErrToolsNotFound, server)
 	}
 

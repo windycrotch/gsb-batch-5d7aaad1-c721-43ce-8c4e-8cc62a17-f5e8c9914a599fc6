@@ -39,6 +39,17 @@ type Daemon struct {
 	runtimeServers    []runtime.Server
 	pluginManager     *plugin.Manager
 
+	// reloadMu serializes ReloadServers calls. The reload transaction reads and
+	// replaces d.runtimeServers and mutates the client/health managers, so two
+	// reloads must never run concurrently against the same baseline.
+	reloadMu sync.Mutex
+
+	// startServerFn is the per-server startup step used by reload transactions
+	// (and rollback). It defaults to startMCPServer; tests may replace it with
+	// a scripted starter that registers fake MCP clients while still driving the
+	// real ReloadServers entry point.
+	startServerFn func(ctx context.Context, server runtime.Server) error
+
 	// clientInitTimeout is the time allowed for MCP servers to initialize.
 	clientInitTimeout time.Duration
 
@@ -340,6 +351,7 @@ func (d *Daemon) startMCPServer(ctx context.Context, server runtime.Server) erro
 	// Get stderr reader
 	stderr, ok := client.GetStderr(stdioClient)
 	if !ok {
+		_ = stdioClient.Close()
 		return fmt.Errorf("failed to get stderr from new MCP client: '%s'", server.Name())
 	}
 
@@ -390,6 +402,9 @@ func (d *Daemon) startMCPServer(ctx context.Context, server runtime.Server) erro
 			},
 		})
 	if err != nil {
+		// The client was created but never registered; close it so the spawned
+		// server process and pipes are not leaked by a failed reload start.
+		_ = stdioClient.Close()
 		return fmt.Errorf("error initializing MCP client: '%s': %w", server.Name(), err)
 	}
 
@@ -440,6 +455,8 @@ func (d *Daemon) healthCheckLoop(ctx context.Context, interval time.Duration, ma
 }
 
 // pingServer attempts to ping a named registered MCP server and updates the MCPHealthMonitor with the result.
+// The connection is acquired through a lease that pins it for the whole ping and health update, so a
+// concurrent reload cannot close the connection mid-ping and record a restart-induced unreachable result.
 func (d *Daemon) pingServer(ctx context.Context, name domain.ServerName) error {
 	// Early exit if context is already cancelled.
 	select {
@@ -448,10 +465,16 @@ func (d *Daemon) pingServer(ctx context.Context, name domain.ServerName) error {
 	default:
 	}
 
-	c, ok := d.clientManager.Client(name)
+	lease, ok := d.acquireClientLease(name)
 	if !ok {
-		return fmt.Errorf("server '%s' not found", name)
+		// The server is no longer registered (a concurrent reload removed it).
+		// There is no connection to ping and no record to write; skipping keeps
+		// the health surface consistent with the client set.
+		return nil
 	}
+	defer lease.Release()
+
+	c := lease.Client()
 
 	start := time.Now()
 	err := c.Ping(ctx)
@@ -483,6 +506,31 @@ func (d *Daemon) pingServer(ctx context.Context, name domain.ServerName) error {
 
 	return nil
 }
+
+// acquireClientLease returns a pinned lease for the named server when the
+// manager supports leasing. For accessors without the leasing capability it
+// falls back to a plain client lookup with a no-op release.
+func (d *Daemon) acquireClientLease(name domain.ServerName) (contracts.ClientLease, bool) {
+	if leaser, ok := d.clientManager.(contracts.MCPClientLeaser); ok {
+		return leaser.AcquireLease(name)
+	}
+
+	c, ok := d.clientManager.Client(name)
+	if !ok {
+		return nil, false
+	}
+
+	return plainClientLease{client: c}, true
+}
+
+// plainClientLease adapts a manager that does not support lifecycle leasing.
+type plainClientLease struct {
+	client client.MCPClient
+}
+
+func (l plainClientLease) Client() client.MCPClient { return l.client }
+func (l plainClientLease) Tools() []domain.ToolName { return nil }
+func (l plainClientLease) Release()                 {}
 
 // pingAllServers attempts to ping all registered MCP servers and updates the MCPHealthMonitor with the results.
 func (d *Daemon) pingAllServers(ctx context.Context, maxTimeout time.Duration) error {
@@ -679,132 +727,56 @@ func (d *Daemon) closeClientWithTimeout(name domain.ServerName, c client.MCPClie
 	}
 }
 
-// ReloadServers reloads the daemon's MCP servers based on a new configuration.
-// It compares the current servers with the new configuration and:
-// - Stops servers that have been removed
-// - Starts servers that have been added
-// - Updates tools for servers where only tools changed
-// - Restarts servers with other configuration changes
-// - Preserves servers that remain unchanged (keeping their client connections, tools, and health history intact)
-func (d *Daemon) ReloadServers(ctx context.Context, newServers []runtime.Server) error {
-	d.logger.Info("Starting server reload")
-
-	// Validate all new servers before making any changes.
-	var validateErrs error
-	for _, srv := range newServers {
-		if err := srv.Validate(); err != nil {
-			srvErr := fmt.Errorf("invalid server configuration '%s': %w", srv.Name(), err)
-			validateErrs = errors.Join(validateErrs, srvErr)
-		}
-	}
-	if validateErrs != nil {
-		return fmt.Errorf("server validation failed: %w", validateErrs)
+// startServer starts one server and registers it with the daemon. Production
+// uses startMCPServer; tests may install a scripted starter via startServerFn
+// that registers fake clients while ReloadServers remains the real entry point.
+func (d *Daemon) startServer(ctx context.Context, server runtime.Server) error {
+	if d.startServerFn != nil {
+		return d.startServerFn(ctx, server)
 	}
 
-	existing := serversByNameKey(d.runtimeServers)
-	incoming := serversByNameKey(newServers)
+	return d.startMCPServer(ctx, server)
+}
 
-	// Categorize changes.
-	var toRemove []domain.ServerName
-	var toAdd []*runtime.Server
-	var toUpdateTools []*runtime.Server
-	var toRestart []*runtime.Server
-	var unchangedCount int
-
-	// Find servers to remove (in current but not in new).
-	// The configured name is collected rather than the key, because it is the name that gets reported.
-	for key, srv := range existing {
-		if _, exists := incoming[key]; !exists {
-			toRemove = append(toRemove, srv.Name())
-		}
+// withServerLifecycle runs fn while holding the per-server lifecycle write lock
+// when the client manager supports it. This makes a stop/start handoff atomic
+// with respect to leases held by API requests and health pings. Managers that
+// do not expose the lock run fn without extra coordination.
+func (d *Daemon) withServerLifecycle(name domain.ServerName, fn func() error) error {
+	if cm, ok := d.clientManager.(*ClientManager); ok {
+		return cm.WithKeyWriteLock(name, fn)
 	}
 
-	// Find servers to add or modify (in new).
-	for name, srv := range incoming {
-		existingSrv, exists := existing[name]
-		switch {
-		case !exists:
-			// New server
-			toAdd = append(toAdd, srv)
-		case existingSrv.Equals(srv):
-			// No changes
-			unchangedCount++
-		case existingSrv.EqualsExceptTools(srv):
-			// Only tools changed
-			toUpdateTools = append(toUpdateTools, srv)
-		default:
-			// Other configuration changed - requires restart
-			toRestart = append(toRestart, srv)
-		}
-	}
+	return fn()
+}
 
-	d.logger.Info("Server configuration changes",
-		"removed", len(toRemove),
-		"added", len(toAdd),
-		"tools_updated", len(toUpdateTools),
-		"restarted", len(toRestart),
-		"unchanged", unchangedCount)
-
-	var errs []error
-
-	// Stop removed servers.
-	for _, name := range toRemove {
-		if err := d.stopMCPServer(name); err != nil {
-			d.logger.Error("Failed to stop server", "server", name, "error", err)
-			errs = append(errs, fmt.Errorf("stop %s: %w", name, err))
-		}
-	}
-
-	// Update tools for servers with tools-only changes.
-	for _, srv := range toUpdateTools {
-		if err := d.clientManager.UpdateTools(srv.Name(), srv.AllowedTools()); err != nil {
-			d.logger.Error("Failed to update tools", "server", srv.Name(), "error", err)
-			errs = append(errs, fmt.Errorf("update-tools %s: %w", srv.Name(), err))
-		} else {
-			d.logger.Info("Updated tools", "server", srv.Name(), "tools", srv.Tools)
-		}
-	}
-
-	// Restart servers with configuration changes.
-	for _, srv := range toRestart {
-		d.logger.Info("Restarting server due to configuration changes", "server", srv.Name())
-
-		// Stop the existing server.
-		if err := d.stopMCPServer(srv.Name()); err != nil {
-			d.logger.Error("Failed to stop server for restart", "server", srv.Name(), "error", err)
-			errs = append(errs, fmt.Errorf("restart-stop %s: %w", srv.Name(), err))
-			continue
+// swapServerConnection stops the server's current connection and starts its
+// replacement (typically with new configuration) as one lifecycle handoff.
+// The per-server write lock is held across both steps, so concurrent health
+// checks and tool calls either finish on the old connection before it closes or
+// acquire the new connection after the swap; they never use a closed one.
+func (d *Daemon) swapServerConnection(ctx context.Context, name domain.ServerName, start func(context.Context) error) error {
+	return d.withServerLifecycle(name, func() error {
+		if err := d.stopMCPServerLocked(name); err != nil {
+			return err
 		}
 
-		// Start the server with new configuration.
-		if err := d.startMCPServer(ctx, *srv); err != nil {
-			d.logger.Error("Failed to start server after restart", "server", srv.Name(), "error", err)
-			errs = append(errs, fmt.Errorf("restart-start %s: %w", srv.Name(), err))
-		}
-	}
-
-	// Start new servers.
-	for _, srv := range toAdd {
-		if err := d.startMCPServer(ctx, *srv); err != nil {
-			d.logger.Error("Failed to start new server", "server", srv.Name(), "error", err)
-			errs = append(errs, fmt.Errorf("add %s: %w", srv.Name(), err))
-		}
-	}
-
-	// Update stored runtime servers after reload (even if some operations failed).
-	d.runtimeServers = newServers
-
-	if len(errs) > 0 {
-		d.logger.Error("Server reload completed with errors", "error_count", len(errs))
-		return errors.Join(append([]error{fmt.Errorf("server reload had %d errors", len(errs))}, errs...)...)
-	}
-
-	d.logger.Info("Server reload completed successfully")
-	return nil
+		return start(ctx)
+	})
 }
 
 // stopMCPServer gracefully stops a single MCP server and removes it from tracking.
+// The stop is serialized against in-flight users of the connection through the
+// per-server lifecycle lock.
 func (d *Daemon) stopMCPServer(name domain.ServerName) error {
+	return d.withServerLifecycle(name, func() error {
+		return d.stopMCPServerLocked(name)
+	})
+}
+
+// stopMCPServerLocked performs the stop/removal steps. The caller must hold the
+// server's lifecycle write lock (see stopMCPServer and swapServerConnection).
+func (d *Daemon) stopMCPServerLocked(name domain.ServerName) error {
 	d.logger.Info("Stopping MCP server", "server", name)
 
 	c, ok := d.clientManager.Client(name)
@@ -812,7 +784,9 @@ func (d *Daemon) stopMCPServer(name domain.ServerName) error {
 		return fmt.Errorf("server '%s' not found", name)
 	}
 
-	// Always remove from managers to maintain consistency.
+	// Always remove from managers to maintain consistency. The lifecycle write
+	// lock excludes new leases/pings, and existing lease holders have drained
+	// before the lock was acquired.
 	d.clientManager.Remove(name)
 	d.healthTracker.Remove(name)
 

@@ -494,14 +494,19 @@ func (c *DaemonCmd) run(cmd *cobra.Command, _ []string) error {
 		select {
 		case <-state.reloadChan:
 			if err := c.reloadServers(shutdownCtx, d); err != nil {
+				// ReloadServers is transactional: on failure it has restored the
+				// previous configuration and serving state (or reported the
+				// specific servers that could not be restored). The daemon keeps
+				// serving the last known-good configuration so the operator can
+				// fix the config and trigger another reload, which retries the
+				// pending changes instead of the process exiting.
 				logger.Error(
-					"Failed to reload servers, exiting to prevent inconsistent state",
+					"Server reload failed; continuing with the previous configuration",
 					"error", err,
 				)
-				return fmt.Errorf("configuration reload failed: %w", err)
 			}
 
-			// Mark reloading as complete.
+			// Mark reloading as complete so a subsequent SIGHUP is accepted.
 			state.reloading.Store(false)
 		case <-shutdownCtx.Done():
 			logger.Info("Shutting down daemon...")

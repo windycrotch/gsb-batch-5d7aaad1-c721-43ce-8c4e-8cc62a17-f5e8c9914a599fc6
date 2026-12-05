@@ -65,6 +65,31 @@ func (h *HealthTracker) Remove(name domain.ServerName) {
 	delete(h.statuses, name.Key())
 }
 
+// Snapshot returns a copy of every current health record keyed by server name
+// key. The record's time pointers are immutable after an Update, so sharing
+// them between the snapshot and the live map is safe.
+func (h *HealthTracker) Snapshot() map[string]domain.ServerHealth {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	snapshot := make(map[string]domain.ServerHealth, len(h.statuses))
+	for key, record := range h.statuses {
+		snapshot[key] = record
+	}
+
+	return snapshot
+}
+
+// Restore puts a previously captured health record back under its name key.
+// It is used by reload rollback to return the health query surface to the
+// pre-reload state. The record's configured name is preserved.
+func (h *HealthTracker) Restore(record domain.ServerHealth) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.statuses[record.Name.Key()] = record
+}
+
 // Status returns the health status for a single tracked server.
 func (h *HealthTracker) Status(name domain.ServerName) (domain.ServerHealth, error) {
 	h.mu.RLock()

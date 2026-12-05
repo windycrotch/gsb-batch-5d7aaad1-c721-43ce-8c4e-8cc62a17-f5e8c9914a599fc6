@@ -95,23 +95,28 @@ kill -HUP <PID>
 
 Use `ps aux | grep mcpd` if you need to find the daemon PID.
 
-If reload fails, `mcpd` exits on purpose to avoid inconsistent state. Fix the configuration, then restart the daemon.
+A reload is transactional. If any server fails while stopping or starting during a reload, the whole reload is rejected and the daemon rolls back to the configuration it was serving before the reload: servers already switched to the new configuration are restored to their old one, client connections and health records return to their previous state, and the daemon keeps serving. The reload error names the server that failed.
+
+If the rollback itself cannot restore a server, the error explicitly lists the servers that remain unavailable; check the log for the rollback errors and fix the underlying problem before reloading again.
+
+After fixing the configuration, trigger another reload with `kill -HUP <PID>` (or the equivalent reload entry point). Because the committed configuration only advances on a fully successful reload, the next reload compares against the last known-good configuration and retries every pending change instead of skipping the failed server.
 
 See also: [Configuration](configuration.md), [Daemon Configuration](daemon-configuration.md).
 
 ## `configuration reload failed`
 
-If a reload fails and the daemon exits:
+If a reload fails, the daemon stays up on the previous configuration and the reload is rolled back:
 
 - Check both `.mcpd.toml` and the runtime file for syntax or validation mistakes.
 - Make sure every configured server still has at least one allowed tool.
-- Review `mcpd.log` for the first error, not just the final shutdown message.
-- Restart the daemon after fixing the problem.
+- Check that the server's runtime binary and package version are available and that the server completes its MCP initialize handshake within the init timeout.
+- Review `mcpd.log` for the first error, including any rollback errors and the list of unavailable servers.
+- Fix the configuration and send `SIGHUP` again; the failed servers are retried on the next reload.
 
 {% hint style="warning" %}
-**Reload failures are fatal by design**
+**A failed reload does not partially apply**
 
-`mcpd` exits on reload errors to avoid running with partially applied configuration.
+`mcpd` treats a reload as an all-or-nothing transition and restores the previous server set, connections and health state on failure. Only when every stop, tool update, restart and start succeeds is the new configuration recorded as current.
 {% endhint %}
 
 ## Browser Requests Fail but `curl` Works
