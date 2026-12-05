@@ -88,6 +88,8 @@ func messageFor(reason string) string {
 		return "queue unavailable"
 	case "QUEUE_ERROR":
 		return "queue error"
+	case "SERVICE_SHUTTING_DOWN":
+		return "service is shutting down"
 	default:
 		return "operation failed"
 	}

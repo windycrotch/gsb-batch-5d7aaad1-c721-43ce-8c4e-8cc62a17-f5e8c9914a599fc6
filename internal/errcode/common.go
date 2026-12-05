@@ -20,4 +20,7 @@ var (
 	QueueUnavailable = newError(9003, "QUEUE_UNAVAILABLE")
 	// QueueError wraps async task publishing failures exposed by services.
 	QueueError = newError(9004, "QUEUE_ERROR")
+	// ServiceShuttingDown means the process is draining and no longer accepts
+	// new task submissions.
+	ServiceShuttingDown = newError(9005, "SERVICE_SHUTTING_DOWN")
 )

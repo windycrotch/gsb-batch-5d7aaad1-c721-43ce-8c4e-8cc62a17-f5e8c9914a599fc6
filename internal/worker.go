@@ -8,6 +8,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/arixbit/ginblade/internal/bootstrap"
+	"github.com/arixbit/ginblade/internal/idempotency"
 	"github.com/arixbit/ginblade/internal/worker"
 )
 
@@ -78,6 +79,10 @@ func buildWorkerDeps(reg *bootstrap.Registry) *worker.Deps {
 	}
 	if reg.DB != nil {
 		deps.DB = reg.DB.DB()
+	}
+	if reg.Cache != nil && reg.Cache.Underlying() != nil {
+		// Shared Redis-backed once-only gate for duplicate request_id delivery.
+		deps.Dedup = idempotency.NewRedisStore(reg.Cache.Underlying())
 	}
 	return deps
 }

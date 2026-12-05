@@ -183,12 +183,12 @@ func TestEnqueueExampleTaskSuccess(t *testing.T) {
 			if task.Type() != "example:run" {
 				t.Fatalf("expected example task type, got %q", task.Type())
 			}
-			return &asynq.TaskInfo{}, nil
+			return &asynq.TaskInfo{ID: "task-1"}, nil
 		},
 	}
 	router := setupRouter(&mockExampleRepo{}, queue)
 
-	req := httptest.NewRequest(http.MethodPost, "/examples/tasks", strings.NewReader(`{"name":"test"}`))
+	req := httptest.NewRequest(http.MethodPost, "/examples/tasks", strings.NewReader(`{"name":"test","request_id":"req-success-1"}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -199,6 +199,6 @@ func TestEnqueueExampleTaskSuccess(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	if resp.Code != 0 {
-		t.Fatalf("expected code 0, got %d", resp.Code)
+		t.Fatalf("expected code 0, got %d (body: %s)", resp.Code, w.Body.String())
 	}
 }

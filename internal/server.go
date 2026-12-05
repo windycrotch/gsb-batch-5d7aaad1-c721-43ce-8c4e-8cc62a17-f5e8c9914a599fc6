@@ -11,6 +11,7 @@ import (
 	"github.com/arixbit/ginblade/config"
 	"github.com/arixbit/ginblade/internal/bootstrap"
 	"github.com/arixbit/ginblade/internal/handler"
+	"github.com/arixbit/ginblade/internal/idempotency"
 	"github.com/arixbit/ginblade/internal/middleware"
 	"github.com/arixbit/ginblade/internal/repository"
 	"github.com/arixbit/ginblade/internal/router"
@@ -38,6 +39,7 @@ type Server struct {
 	HTTP        *http.Server
 	Handlers    *HTTPHandlers
 	rateLimiter *middleware.IPRateLimiter
+	submitGate  *service.SubmitGate
 }
 
 // NewServer wires HTTP handlers, middleware, and the underlying http.Server.
@@ -51,7 +53,8 @@ func NewServer(reg *bootstrap.Registry) (*Server, error) {
 		rl = middleware.NewIPRateLimiterPerMinute(rpm)
 	}
 
-	handlers := newHTTPHandlers(reg)
+	submitGate := service.NewSubmitGate()
+	handlers := newHTTPHandlers(reg, submitGate)
 	engine, err := newEngine(reg, handlers, rl)
 	if err != nil {
 		return nil, err
@@ -62,6 +65,7 @@ func NewServer(reg *bootstrap.Registry) (*Server, error) {
 		HTTP:        newHTTPServer(reg.Cfg, engine),
 		Handlers:    handlers,
 		rateLimiter: rl,
+		submitGate:  submitGate,
 	}, nil
 }
 
@@ -76,10 +80,15 @@ func (s *Server) Run() error {
 	return nil
 }
 
-// Shutdown gracefully stops the HTTP server and releases owned resources.
+// Shutdown gracefully stops the HTTP server and releases owned resources. The
+// submission gate is closed first so no new task delivery starts; in-flight
+// submissions are tracked by the gate and awaited by the HTTP shutdown.
 func (s *Server) Shutdown(ctx context.Context) error {
 	if s == nil || s.HTTP == nil {
 		return errNilHTTPServer
+	}
+	if s.submitGate != nil {
+		s.submitGate.Close()
 	}
 	if s.rateLimiter != nil {
 		s.rateLimiter.Stop()
@@ -91,6 +100,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 func (s *Server) Close() error {
 	if s == nil || s.HTTP == nil {
 		return errNilHTTPServer
+	}
+	if s.submitGate != nil {
+		s.submitGate.Close()
 	}
 	if s.rateLimiter != nil {
 		s.rateLimiter.Stop()
@@ -114,16 +126,29 @@ func validateHTTPRegistry(reg *bootstrap.Registry) error {
 	}
 }
 
-func newHTTPHandlers(reg *bootstrap.Registry) *HTTPHandlers {
+func newHTTPHandlers(reg *bootstrap.Registry, submitGate *service.SubmitGate) *HTTPHandlers {
 	db := reg.DB.DB()
 	exampleRepository := repository.NewExampleRepository(db)
-	exampleService := service.NewExampleService(exampleRepository, reg.Queue)
+	idempotencyStore := newExampleIdempotencyStore(reg)
+	exampleService := service.NewExampleService(exampleRepository, reg.Queue).
+		WithIdempotencyStore(idempotencyStore).
+		WithSubmitGate(submitGate)
 
 	return &HTTPHandlers{
 		Auth:    handler.NewAuthHandler(reg.Auth),
 		Health:  handler.NewHealthHandler(reg.DB, reg.Cache),
 		Example: handler.NewExampleHandler(exampleService),
 	}
+}
+
+// newExampleIdempotencyStore uses the shared cache Redis when available so
+// every API replica shares submission dedup state; otherwise it falls back to
+// an in-process store (single-process / test wiring).
+func newExampleIdempotencyStore(reg *bootstrap.Registry) idempotency.Store {
+	if reg != nil && reg.Cache != nil && reg.Cache.Underlying() != nil {
+		return idempotency.NewRedisStore(reg.Cache.Underlying())
+	}
+	return idempotency.NewMemoryStore()
 }
 
 func newEngine(reg *bootstrap.Registry, handlers *HTTPHandlers, rl *middleware.IPRateLimiter) (*gin.Engine, error) {

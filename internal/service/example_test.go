@@ -70,17 +70,20 @@ func TestEnqueueTaskSuccess(t *testing.T) {
 		available: true,
 		enqueueFunc: func(_ context.Context, t *asynq.Task, _ ...asynq.Option) (*asynq.TaskInfo, error) {
 			taskType = t.Type()
-			return &asynq.TaskInfo{}, nil
+			return &asynq.TaskInfo{ID: "task-1"}, nil
 		},
 	}
 	svc := NewExampleService(&mockExampleRepo{}, queue)
 
-	res, err := svc.EnqueueTask(applog.WithTraceID(context.Background(), "trace-1"), &EnqueueExampleTaskReq{Name: "test"})
+	res, err := svc.EnqueueTask(applog.WithTraceID(context.Background(), "trace-1"), &EnqueueExampleTaskReq{Name: "test", RequestID: "req-service-1"})
 	if err != nil {
 		t.Fatalf("EnqueueTask: %v", err)
 	}
 	if !res.Queued {
 		t.Fatal("expected queued response")
+	}
+	if res.RequestID != "req-service-1" {
+		t.Fatalf("RequestID = %q, want req-service-1", res.RequestID)
 	}
 	if taskType != "example:run" {
 		t.Fatalf("expected example task type, got %q", taskType)
@@ -91,7 +94,7 @@ func TestEnqueueTaskQueueUnavailable(t *testing.T) {
 	queue := &mockExampleQueue{available: false}
 	svc := NewExampleService(&mockExampleRepo{}, queue)
 
-	_, err := svc.EnqueueTask(context.Background(), &EnqueueExampleTaskReq{Name: "test"})
+	_, err := svc.EnqueueTask(context.Background(), &EnqueueExampleTaskReq{Name: "test", RequestID: "req-unavailable-1"})
 	if err == nil {
 		t.Fatal("expected error")
 	}

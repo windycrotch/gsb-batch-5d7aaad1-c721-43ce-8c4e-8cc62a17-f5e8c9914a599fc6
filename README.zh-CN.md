@@ -187,7 +187,7 @@ go run ./cmd/worker
 | GET | `/api/v1/auth/me` | 返回当前 subject | Bearer（仅配置 JWT_SECRET 后注册） |
 | GET | `/api/v1/examples` | 分页列表 `?limit=&offset=` | 无 |
 | POST | `/api/v1/examples` | 创建示例（`{"name": "..."}`） | 无 |
-| POST | `/api/v1/examples/tasks` | 发布异步任务（`{"name": "..."}`） | 无 |
+| POST | `/api/v1/examples/tasks` | 发布异步任务（`{"name": "...", "request_id": "..."}`，按 request_id 幂等） | 无 |
 
 签发 Token：
 
@@ -204,13 +204,19 @@ curl http://127.0.0.1:3000/api/v1/auth/me \
   -H "Authorization: Bearer <access_token>"
 ```
 
-发布异步任务（需 Redis）：
+发布异步任务（需 Redis）。请求必须携带调用方生成的 `request_id`，它是稳定的幂等键：
 
 ```sh
 curl -X POST http://127.0.0.1:3000/api/v1/examples/tasks \
   -H 'Content-Type: application/json' \
-  -d '{"name":"demo"}'
+  -d '{"name":"demo","request_id":"0c3f2a9e-1b4d-4e7a-9f2c-8a1b2c3d4e5f"}'
 ```
+
+- 相同 `request_id` 的重复提交（无论间隔多久、是否并发）只产生一条可消费任务，重复请求返回与首次一致的成功结果；不同 `request_id` 即使 `name` 相同也各自投递。
+- `request_id` 必填，长度 1–128，仅允许字母、数字与 `. _ : -`；缺失或格式非法返回 `1001 INVALID_PARAMS`，且不投递。
+- 投递失败返回 `9003 QUEUE_UNAVAILABLE` 或 `9004 QUEUE_ERROR`，并释放该 `request_id` 占用，队列恢复后可用同一标识重试成功。
+- 优雅停机时提交准入闸门先关闭：在途提交允许完成或明确返回 `9005 SERVICE_SHUTTING_DOWN`；停机完成后不再接受新投递。
+- Worker 侧以 Redis 标记按 `request_id` 做只执行一次的去重，重复投递（重试/重复消息）安全跳过，业务效果只发生一次。
 
 ### 响应格式
 
@@ -230,11 +236,15 @@ curl -X POST http://127.0.0.1:3000/api/v1/examples/tasks \
 | 9002 | `DATABASE_ERROR` | 数据库操作失败 |
 | 9003 | `QUEUE_UNAVAILABLE` | 队列未配置 |
 | 9004 | `QUEUE_ERROR` | 任务发布失败 |
+| 9005 | `SERVICE_SHUTTING_DOWN` | 进程停机中，不再接受新的任务投递 |
 
 ## 异步任务
 
 基于 Asynq + Redis，API 进程发布任务，Worker 进程消费：
 
+- **幂等提交**：API 以调用方 `request_id` 为键在 Redis 记录提交状态（`SET NX` 抢占 + 成功结果回放 + 失败释放），并使用由 `request_id` 派生的确定性 Asynq TaskID 作为队列层兜底；并发与重试都只产生一条任务。
+- **Worker 去重**：Worker 处理前以 `SET NX` 写入 `request_id` 执行标记，重复投递直接确认跳过；业务效果失败时释放标记以便 Asynq 重试。
+- **停机排空**：收到停机信号后提交闸门关闭，新提交返回 `SERVICE_SHUTTING_DOWN`，在途提交由 HTTP 优雅停机等待完成，避免“返回成功但任务未入队”。
 - **队列**：三个优先级队列 `critical:6 / default:3 / low:1`，并发 10。
 - **重试**：示例任务 `MaxRetry(5)`，指数退避 `5s × 2^n`（上限 1 小时），失败由 ErrorHandler 记录。
 - **追踪**：发布侧把 `trace_id` 写入任务 payload，Worker 侧中间件恢复 trace 并记录任务生命周期（task_id / queue / retry_count）。

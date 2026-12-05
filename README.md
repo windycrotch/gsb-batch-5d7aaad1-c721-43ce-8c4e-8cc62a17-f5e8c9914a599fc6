@@ -106,13 +106,28 @@ curl http://127.0.0.1:3000/api/v1/auth/me \
   -H "Authorization: Bearer <access_token>"
 ```
 
-Publish the sample async task when Redis is configured:
+Publish the sample async task when Redis is configured. Every submission must
+carry a caller-generated `request_id`; it is the stable idempotency key:
 
 ```sh
 curl -X POST http://127.0.0.1:3000/api/v1/examples/tasks \
   -H 'Content-Type: application/json' \
-  -d '{"name":"demo"}'
+  -d '{"name":"demo","request_id":"0c3f2a9e-1b4d-4e7a-9f2c-8a1b2c3d4e5f"}'
 ```
+
+- Repeating the same `request_id` (serially or concurrently) returns the same
+  success and enqueues exactly one task; different `request_id` values with the
+  same `name` are delivered separately.
+- `request_id` is required and must be 1–128 characters from
+  `[A-Za-z0-9._:-]`; missing or malformed values return `1001 INVALID_PARAMS`
+  and are never enqueued.
+- A failed delivery returns `9003 QUEUE_UNAVAILABLE` or `9004 QUEUE_ERROR` and
+  releases the `request_id`, so the same id can be retried after recovery.
+- During graceful shutdown the admission gate closes: in-flight submissions
+  finish or return `9005 SERVICE_SHUTTING_DOWN`; no new delivery is accepted
+  once shutdown completes.
+- The worker keeps a Redis-backed once-only marker per `request_id`, so a
+  duplicate delivery (retries or redelivery) performs the business effect once.
 
 ## Startup Flow
 
