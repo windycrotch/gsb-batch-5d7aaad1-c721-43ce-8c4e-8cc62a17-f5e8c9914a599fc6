@@ -41,7 +41,22 @@ func (e WsServerError) Error() string {
 	return fmt.Sprintf("websocket server error: %s", e.Message)
 }
 
-var errWsConnectionClosed = errors.New("websocket connection closed")
+var (
+	// ErrWebsocketDisconnected is returned by Post when the connection to the
+	// server is down (and, for requests whose frame never reached a live
+	// connection, may be retried once the client reconnects). Callers can use
+	// errors.Is to detect connection interruptions instead of waiting on their
+	// own timeout.
+	ErrWebsocketDisconnected = errors.New("websocket connection disconnected")
+
+	// ErrWebsocketClosed is returned once the client has been closed: it no
+	// longer reconnects and no further frames can be written.
+	ErrWebsocketClosed = errors.New("websocket client closed")
+
+	// errWsConnectionClosed is kept as an alias of the connection interruption
+	// sentinel so existing callers and tests keep matching it with errors.Is.
+	errWsConnectionClosed = ErrWebsocketDisconnected
+)
 
 type wsPostResult struct {
 	Response wsPostResponse
@@ -55,11 +70,19 @@ type Subscription struct {
 }
 
 type WebsocketClient struct {
-	url                   string
-	conn                  *websocket.Conn
+	url    string
+	conn   *websocket.Conn
+	connMu sync.RWMutex // guards conn, connEvent
+	// connEvent is open while callers may need to wait for a lifecycle change.
+	// Every transition (connection installed, connection torn down, client
+	// closed) closes it under connMu and installs a fresh open channel, so
+	// waiters are woken once per transition and it is never closed twice.
+	connEvent             chan struct{}
 	dialer                *websocket.Dialer
-	mu                    sync.RWMutex
+	mu                    sync.RWMutex // guards subscribers
 	writeMu               sync.Mutex
+	closed                atomic.Bool
+	connectMu             sync.Mutex // serializes dial attempts, so reconnects cannot overlap
 	subscribers           map[string]*uniqSubscriber
 	msgDispatcherRegistry map[string]msgDispatcher
 	nextSubID             atomic.Int64
@@ -122,6 +145,7 @@ func NewWebsocketClient(baseURL string, opts ...WsOpt) (*WebsocketClient, error)
 	cli := &WebsocketClient{
 		url:           wsURL,
 		done:          make(chan struct{}),
+		connEvent:     make(chan struct{}),
 		reconnectWait: time.Second,
 		readTimeout:   wsReadTimeout,
 		subscribers:   make(map[string]*uniqSubscriber),
@@ -204,11 +228,21 @@ func NewWebsocketClient(baseURL string, opts ...WsOpt) (*WebsocketClient, error)
 	return cli, nil
 }
 
+// Connect dials the server and, on success, re-sends every subscription that
+// is still alive. It is safe to call concurrently: dial attempts are
+// serialized, and a client that is already connected returns at once.
 func (w *WebsocketClient) Connect(ctx context.Context) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	if w.closed.Load() {
+		return ErrWebsocketClosed
+	}
 
-	if w.conn != nil {
+	w.connectMu.Lock()
+	defer w.connectMu.Unlock()
+
+	w.connMu.RLock()
+	conn := w.conn
+	w.connMu.RUnlock()
+	if conn != nil {
 		return nil
 	}
 
@@ -217,20 +251,47 @@ func (w *WebsocketClient) Connect(ctx context.Context) error {
 	}
 
 	//nolint:bodyclose // WebSocket connections don't have response bodies to close
-	conn, _, err := w.dialer.DialContext(ctx, w.url, nil)
+	newConn, _, err := w.dialer.DialContext(ctx, w.url, nil)
 	if err != nil {
 		return fmt.Errorf("websocket dial: %w", err)
 	}
 
-	w.conn = conn
+	// A concurrent Close can win the race against a successful dial: drop the
+	// fresh connection instead of installing it.
+	if w.closed.Load() {
+		_ = newConn.Close()
+		return ErrWebsocketClosed
+	}
 
 	// connDone is closed when readPump exits, which stops the ping loop of
 	// this connection before a reconnect starts the next one.
 	connDone := make(chan struct{})
-	go w.readPump(ctx, connDone)
-	go w.pingPump(ctx, conn, connDone)
 
-	return w.resubscribeAll()
+	// Publish the new generation: closing the current event wakes every Post
+	// waiting for a connection while holding connMu, then a fresh open event
+	// is installed for the next transition. Every lifecycle transition
+	// (install, teardown, close) follows this exact pattern, so each event
+	// channel is closed at most once.
+	w.connMu.Lock()
+	w.conn = newConn
+	close(w.connEvent)
+	w.connEvent = make(chan struct{})
+	w.connMu.Unlock()
+
+	go w.readPump(ctx, newConn, connDone)
+	go w.pingPump(ctx, newConn, connDone)
+
+	// Resubscribe without holding connMu: the send path takes connMu only to
+	// snapshot the current connection.
+	if err := w.resubscribeAll(); err != nil {
+		// Tearing the connection down makes readPump schedule a reconnect, so
+		// the failed subscription is retried on the next connection. The
+		// teardown also signals connEvent and wakes any waiting Post.
+		_ = newConn.Close()
+		return fmt.Errorf("websocket connect: %w", err)
+	}
+
+	return nil
 }
 
 type Handler[T subscriptable] func(wsMessage) (T, error)
@@ -293,39 +354,59 @@ func (w *WebsocketClient) Close() error {
 	return err
 }
 
-func (w *WebsocketClient) close() error {
+func (w *WebsocketClient) close() (err error) {
+	w.closed.Store(true)
 	close(w.done)
 
-	w.mu.Lock()
-	if w.conn != nil {
-		defer w.mu.Unlock()
-		return w.conn.Close()
+	// Stop the live connection, if any. readPump observes the closed flag
+	// and does not reconnect. The signal follows the same transition
+	// pattern as install/teardown: close the current event under connMu and
+	// install a fresh open one, so the event is never closed twice.
+	w.connMu.Lock()
+	conn := w.conn
+	w.conn = nil
+	close(w.connEvent)
+	w.connEvent = make(chan struct{})
+	w.connMu.Unlock()
+	if conn != nil {
+		err = conn.Close()
 	}
+
+	// Any request still waiting for an answer never gets one: fail it
+	// explicitly instead of leaving it to the caller's timeout.
+	w.failPendingPosts(ErrWebsocketClosed)
+
+	w.mu.Lock()
 	subscribers := maps.Values(w.subscribers)
 	w.mu.Unlock()
 
-	// clear takes w.mu to drop each subscriber, so it runs without the lock.
+	// clear takes w.mu to drop each subscriber. The teardown callback only
+	// removes the local state: a closed client must not write unsubscribe
+	// frames.
 	for _, subscriber := range subscribers {
 		subscriber.clear()
 	}
-	return nil
+	return err
 }
 
 // Private methods
 
-func (w *WebsocketClient) readPump(ctx context.Context, connDone chan struct{}) {
+// readPump owns one connection for its whole lifetime. On a read error it
+// tears that exact connection down and schedules exactly one reconnect; a
+// client that was closed, or whose context ended, is left alone.
+func (w *WebsocketClient) readPump(ctx context.Context, conn *websocket.Conn, connDone chan struct{}) {
 	shouldReconnect := false
 	defer func() {
 		close(connDone)
-
-		w.mu.Lock()
-		if w.conn != nil {
-			_ = w.conn.Close() // Ignore close error in defer
-			w.conn = nil
+		w.teardownConnection(conn)
+		// A close racing this teardown owns the pending requests; otherwise
+		// they failed because the connection broke and may be retried after
+		// the reconnect.
+		if w.closed.Load() {
+			w.failPendingPosts(ErrWebsocketClosed)
+		} else {
+			w.failPendingPosts(ErrWebsocketDisconnected)
 		}
-		w.mu.Unlock()
-
-		w.failPendingPosts(errWsConnectionClosed)
 
 		if shouldReconnect {
 			w.reconnect(ctx)
@@ -339,12 +420,12 @@ func (w *WebsocketClient) readPump(ctx context.Context, connDone chan struct{}) 
 		case <-w.done:
 			return
 		default:
-			if err := w.conn.SetReadDeadline(time.Now().Add(w.readTimeout)); err != nil {
+			if err := conn.SetReadDeadline(time.Now().Add(w.readTimeout)); err != nil {
 				w.logErrf("websocket set read deadline: %v", err)
 				return
 			}
 
-			_, msg, err := w.conn.ReadMessage()
+			_, msg, err := conn.ReadMessage()
 			if err != nil {
 				// Reconnect on any read error: a timeout, a reset or a close
 				// sent by the server. reconnect returns at once if the client
@@ -376,6 +457,26 @@ func (w *WebsocketClient) readPump(ctx context.Context, connDone chan struct{}) 
 			}
 		}
 	}
+}
+
+// teardownConnection detaches conn when it is still the active connection.
+// Called from readPump's defer, it is a no-op for a connection that has
+// already been replaced (for instance one closed by Close or by a failed
+// ping), so two pumps can never tear the same generation down twice.
+func (w *WebsocketClient) teardownConnection(conn *websocket.Conn) {
+	w.connMu.Lock()
+	defer w.connMu.Unlock()
+
+	if w.conn != conn {
+		return
+	}
+
+	_ = w.conn.Close() // Ignore close error in teardown
+	w.conn = nil
+	// Every waiter on this generation is woken; it then either sees the new
+	// connection installed by a reconnect or the closed flag.
+	close(w.connEvent)
+	w.connEvent = make(chan struct{})
 }
 
 // pingPump pings the server until conn's readPump exits. A failed ping closes
@@ -466,6 +567,9 @@ func (w *WebsocketClient) handleServerError(msg wsMessage) {
 }
 
 func (w *WebsocketClient) reconnect(ctx context.Context) {
+	if w.closed.Load() {
+		return
+	}
 	// The backoff starts from the initial wait on every outage, so a long
 	// outage in the past does not slow down recovery from the next one.
 	wait := w.reconnectWait
@@ -478,8 +582,21 @@ func (w *WebsocketClient) reconnect(ctx context.Context) {
 		default:
 			if err := w.Connect(ctx); err == nil {
 				return
+			} else if w.closed.Load() {
+				return
 			}
-			time.Sleep(wait)
+			// Interruptible backoff: Close or context cancellation return at
+			// once instead of sleeping through the whole wait.
+			timer := time.NewTimer(wait)
+			select {
+			case <-w.done:
+				timer.Stop()
+				return
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			wait *= 2
 			if wait > maxReconnectWait {
 				wait = maxReconnectWait
@@ -489,7 +606,30 @@ func (w *WebsocketClient) reconnect(ctx context.Context) {
 }
 
 func (w *WebsocketClient) resubscribeAll() error {
+	// Snapshot under w.mu, then write without holding it. Holding w.mu across
+	// the writes would invert the lock order against Post (Post holds writeMu
+	// and waits for a lifecycle signal; producing that signal in close() takes
+	// w.mu) and could deadlock. A key whose last observer leaves during the
+	// outage is deleted by its unsubscribe callback, so it is absent from the
+	// snapshot and is never replayed.
+	w.mu.Lock()
+	subscribers := make([]*uniqSubscriber, 0, len(w.subscribers))
 	for _, subscriber := range w.subscribers {
+		subscribers = append(subscribers, subscriber)
+	}
+	w.mu.Unlock()
+
+	for _, subscriber := range subscribers {
+		// Skip keys whose last observer left while the replay was in flight.
+		// An unsubscribe that lands between this check and the write can still
+		// order its frame before the subscribe one, but such a server-side
+		// subscription is dropped by the server when this socket later closes.
+		w.mu.RLock()
+		_, alive := w.subscribers[subscriber.id]
+		w.mu.RUnlock()
+		if !alive {
+			continue
+		}
 		if err := w.sendSubscribe(subscriber.subscriptionPayload); err != nil {
 			return fmt.Errorf("resubscribe: %w", err)
 		}
@@ -515,12 +655,23 @@ func (w *WebsocketClient) sendPing() error {
 	return w.writeJSON(wsCommand{Method: "ping"})
 }
 
+// writeJSON serializes a frame onto the active connection. It returns
+// ErrWebsocketClosed when the client has been closed and
+// ErrWebsocketDisconnected when no connection is currently up, so callers
+// never block here waiting for the wire.
 func (w *WebsocketClient) writeJSON(v any) error {
+	if w.closed.Load() {
+		return ErrWebsocketClosed
+	}
+
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
 
-	if w.conn == nil {
-		return fmt.Errorf("connection closed")
+	w.connMu.RLock()
+	conn := w.conn
+	w.connMu.RUnlock()
+	if conn == nil {
+		return ErrWebsocketDisconnected
 	}
 
 	if w.debug {
@@ -528,7 +679,13 @@ func (w *WebsocketClient) writeJSON(v any) error {
 		w.logDebugf("[>] %s", string(bts))
 	}
 
-	return w.conn.WriteJSON(v)
+	if err := conn.WriteJSON(v); err != nil {
+		// A failed write means the connection is dead: close it so readPump
+		// fails the in-flight requests and reconnects.
+		_ = conn.Close()
+		return fmt.Errorf("%w: %v", ErrWebsocketDisconnected, err)
+	}
+	return nil
 }
 
 func (w *WebsocketClient) logErrf(fmt string, args ...any) {
