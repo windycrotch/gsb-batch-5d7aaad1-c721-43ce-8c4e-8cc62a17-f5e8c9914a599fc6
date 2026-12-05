@@ -568,6 +568,14 @@ func (h *reconcileStateHandler) UpdateReconciliationStatus(ctx context.Context, 
 		// Resources are up to date - no changes needed
 		h.logger.Info("Resources are up to date", "lakeflow", lw.Name, "generation", lw.Generation, "observedGeneration", lw.Status.ObservedGeneration)
 
+		// Converge status references even when the spec is unchanged. The reconciler
+		// may have repaired drift (deleted a stale CronWorkflow, recreated a missing
+		// schedule, or adopted a reused template version) without reporting Created/
+		// Updated for every resource; updateStatusReferences both adopts those names
+		// and clears references that no longer match the desired trigger so status and
+		// the cluster agree after a re-entrant or repaired reconcile.
+		h.updateStatusReferences(lw, result.ResourceNames)
+
 		// Even if no changes, ensure ObservedGeneration matches current Generation
 		// This handles the case where the status was updated externally
 		if lw.Status.ObservedGeneration != lw.Generation {

@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/pzhenzhou/lakeflow-controller/api/v1alpha1"
+	"github.com/pzhenzhou/lakeflow-controller/pkg/adapter"
 )
 
 const (
@@ -65,6 +66,22 @@ func sparkTaskNames(tasks []v1alpha1.Task) []string {
 		}
 	}
 	return names
+}
+
+// rerunBaseTemplateName returns the WorkflowTemplate version a rerun should extend,
+// derived from the version recorded in status. Reruns extend a versioned base template
+// with "-resubmit-<token>" / "-retry-<token>", so pinning to the status version keeps the
+// rerun's template lineage identical to the version the CronWorkflow and status point at.
+// Returns "" (clock-based versioning) when status carries no usable versioned name.
+func rerunBaseTemplateName(lw *v1alpha1.LakeFlow) string {
+	if lw == nil {
+		return ""
+	}
+	name := lw.Status.WorkflowTemplate
+	if name == "" || !adapter.IsVersionedTemplateName(name) {
+		return ""
+	}
+	return name
 }
 
 // rerunUniqueSuffix builds a deterministic naming suffix from the rerun token.

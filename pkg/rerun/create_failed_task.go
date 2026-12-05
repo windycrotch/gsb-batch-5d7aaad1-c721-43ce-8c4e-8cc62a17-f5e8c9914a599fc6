@@ -219,7 +219,10 @@ func (m *workflowRerunManager) createFilteredWorkflow(ctx context.Context, lw *v
 	if converter == nil {
 		converter = adapter.NewWorkflowConverter(defaultAliyunProfile())
 	}
-	argoResources, err := converter.Convert(lwCopy, m.config)
+	// Derive the retry's base template from the same reconciled version recorded in
+	// status, so a retry's "-retry-<token>" template extends the version that status and
+	// the CronWorkflow point at. Falls back to clock-based versioning when status has none.
+	argoResources, err := converter.ConvertWithTemplateName(lwCopy, m.config, rerunBaseTemplateName(lw))
 	if err != nil {
 		return fmt.Errorf("failed to convert filtered LakeFlow to Argo resources: %w", err)
 	}

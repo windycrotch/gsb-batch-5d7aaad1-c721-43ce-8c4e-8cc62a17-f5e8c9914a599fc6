@@ -9,6 +9,8 @@ import (
 	"github.com/pzhenzhou/lakeflow-controller/pkg/adapter"
 	"github.com/pzhenzhou/lakeflow-controller/pkg/cloudprofile"
 	"github.com/stretchr/testify/assert"
+	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -29,7 +31,9 @@ func (m *mockMigrationArgoResourceClient) Create(ctx context.Context, obj client
 }
 
 func (m *mockMigrationArgoResourceClient) Get(ctx context.Context, name, namespace string, obj client.Object) error {
-	return nil
+	// resolveTemplateVersion calls Get on the status template only to look for drift;
+	// a NotFound there is benign. Return NotFound so no stale content is assumed.
+	return errors.NewNotFound(schema.GroupResource{Group: "argoproj.io", Resource: "workflowtemplates"}, name)
 }
 
 func (m *mockMigrationArgoResourceClient) List(ctx context.Context, namespace string, obj client.ObjectList, opts ...client.ListOption) error {
@@ -186,8 +190,11 @@ func TestDetermineTriggerClass(t *testing.T) {
 
 func TestPreProcessForUpdateIncludesCronWorkflowWhenEnteringSchedule(t *testing.T) {
 	profile, _ := cloudprofile.Builtin(cloudprofile.ProviderAliyun)
+	// A resourceManager whose List returns nothing and Get reports NotFound is enough
+	// for version resolution (no existing versions to reuse → a fresh version is allocated).
 	r := &reconcilerImpl{
 		workflowConverter: adapter.NewWorkflowConverter(profile),
+		resourceManager:   &mockMigrationArgoResourceClient{},
 	}
 
 	existingLW := &v1alpha1.LakeFlow{}
@@ -203,11 +210,18 @@ func TestPreProcessForUpdateIncludesCronWorkflowWhenEnteringSchedule(t *testing.
 	desiredLW.Spec.WorkflowTrigger.Depend.Workflows = nil
 	desiredLW.Spec.WorkflowTrigger.Schedule.Cron = "*/5 * * * *"
 
-	argoResources, err := r.preProcessForUpdate(context.Background(), desiredLW, existingLW)
+	versionName, err := r.resolveTemplateVersion(context.Background(), desiredLW, existingLW)
+	assert.NoError(t, err)
+	assert.NotEmpty(t, versionName)
+
+	argoResources, err := r.workflowConverter.ConvertWithTemplateName(desiredLW, nil, versionName)
 	assert.NoError(t, err)
 	assert.NotNil(t, argoResources.WorkflowTemplate)
+	assert.Equal(t, versionName, argoResources.WorkflowTemplate.Name)
 	assert.NotNil(t, argoResources.CronWorkflow, "CronWorkflow must be included when entering schedule mode")
 	assert.Equal(t, "example", argoResources.CronWorkflow.Name)
+	assert.Equal(t, versionName, argoResources.CronWorkflow.Spec.WorkflowSpec.WorkflowTemplateRef.Name,
+		"CronWorkflow must reference the pinned template version")
 }
 
 // Compile-time interface check.

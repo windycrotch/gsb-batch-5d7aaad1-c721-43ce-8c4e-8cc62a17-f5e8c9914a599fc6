@@ -53,6 +53,14 @@ type WorkflowConverter interface {
 	// Convert LakeFlow to appropriate Argo resource based on trigger type
 	// The implementation decides whether to create CronWorkflow, Workflow, or WorkflowTemplate
 	Convert(lw *v1alpha1.LakeFlow, config *rest.Config) (*ArgoWorkflowCR, error)
+
+	// ConvertWithTemplateName behaves like Convert but pins the WorkflowTemplate
+	// (and every resource that references it) to versionName. The reconciler uses
+	// this to render the desired spec under an already-allocated version so the
+	// template name in status, the CronWorkflow's template ref, and the template a
+	// rerun executes all resolve to the same object. An empty versionName falls
+	// back to the normal clock-based versioning.
+	ConvertWithTemplateName(lw *v1alpha1.LakeFlow, config *rest.Config, versionName string) (*ArgoWorkflowCR, error)
 }
 
 // workflowConverterImpl implements WorkflowConverter interface
@@ -84,13 +92,21 @@ func NewWorkflowConverterWithClock(profile cloudprofile.CloudProfile, now func()
 // Note: Dependency-triggered workflows only create WorkflowTemplate.
 // Lake Watcher (external service) handles watching upstream completions and creating Workflow instances.
 func (c *workflowConverterImpl) Convert(lw *v1alpha1.LakeFlow, config *rest.Config) (*ArgoWorkflowCR, error) {
+	return c.ConvertWithTemplateName(lw, config, "")
+}
+
+// ConvertWithTemplateName renders the desired resources, pinning the
+// WorkflowTemplate to versionName when it is non-empty. Pinning lets the reconciler
+// reuse a version it already allocated (or that already exists in the cluster),
+// keeping the template name, CronWorkflow ref, and rerun template in lockstep.
+func (c *workflowConverterImpl) ConvertWithTemplateName(lw *v1alpha1.LakeFlow, config *rest.Config, versionName string) (*ArgoWorkflowCR, error) {
 	// Build the shared render context once for this conversion (task index +
 	// credential resolver + injectable clock) and a renderer that shares it.
 	renderCtx := newArgoRenderContext(lw, c.now, c.profile)
 	renderer := &ArgoResourceRenderer{ctx: renderCtx}
 
 	// Always create WorkflowTemplate first (contains task definitions)
-	workflowTemplate, convertWfTemplateErr := c.convertToWorkflowTemplate(&renderCtx, renderer)
+	workflowTemplate, convertWfTemplateErr := c.convertToWorkflowTemplate(&renderCtx, renderer, versionName)
 	if convertWfTemplateErr != nil {
 		logger.Error(convertWfTemplateErr, "Failed to create workflow template", "lakeflow", lw.Name, "namespace", lw.Namespace)
 		return nil, fmt.Errorf("failed to create workflow template: %w", convertWfTemplateErr)
@@ -128,8 +144,11 @@ func (c *workflowConverterImpl) Convert(lw *v1alpha1.LakeFlow, config *rest.Conf
 	return argoResources, nil
 }
 
-// convertToWorkflowTemplate converts LakeFlow tasks to Argo WorkflowTemplate
-func (c *workflowConverterImpl) convertToWorkflowTemplate(ctx *ArgoRenderContext, renderer *ArgoResourceRenderer) (*argowfv1.WorkflowTemplate, error) {
+// convertToWorkflowTemplate converts LakeFlow tasks to Argo WorkflowTemplate.
+// When versionName is non-empty the template is rendered under that exact name
+// (so the caller can pin a pre-allocated/observed version); otherwise the renderer
+// allocates a fresh clock-based versioned name.
+func (c *workflowConverterImpl) convertToWorkflowTemplate(ctx *ArgoRenderContext, renderer *ArgoResourceRenderer, versionName string) (*argowfv1.WorkflowTemplate, error) {
 	lw := ctx.LakeFlow
 	// Create the main DAG template with a workflow-specific name
 	entrypointTemplateName := fmt.Sprintf("%s-main", lw.Name)
@@ -183,6 +202,10 @@ func (c *workflowConverterImpl) convertToWorkflowTemplate(ctx *ArgoRenderContext
 	templates = append([]argowfv1.Template{*dagTemplate}, templates...)
 
 	// Use the renderer to create the WorkflowTemplate with the workflow-specific entrypoint
+	// If a version name was pinned, render under it; otherwise let the renderer allocate.
+	if versionName != "" {
+		return renderer.RenderWorkflowTemplateNamed(versionName, entrypointTemplateName, templates)
+	}
 	return renderer.RenderWorkflowTemplate(entrypointTemplateName, templates)
 }
 

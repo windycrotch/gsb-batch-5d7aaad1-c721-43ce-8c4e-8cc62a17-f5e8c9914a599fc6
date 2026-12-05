@@ -3,6 +3,10 @@ package adapter
 import (
 	"testing"
 	"time"
+
+	argowfv1 "github.com/argoproj/argo-workflows/v3/pkg/apis/workflow/v1alpha1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGenerateVersionedTemplateName(t *testing.T) {
@@ -286,4 +290,90 @@ func TestCompareTemplateVersions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAllocateTemplateVersionName(t *testing.T) {
+	t.Run("no seen timestamps uses now", func(t *testing.T) {
+		assert.Equal(t, "flow-template-1736150400",
+			AllocateTemplateVersionName("flow", 1736150400, nil))
+	})
+
+	t.Run("advances past an equal timestamp", func(t *testing.T) {
+		// An existing version at the same second must not be reused for a new version.
+		assert.Equal(t, "flow-template-1736150401",
+			AllocateTemplateVersionName("flow", 1736150400, []int64{1736150400}))
+	})
+
+	t.Run("advances past a newer timestamp (clock skew)", func(t *testing.T) {
+		assert.Equal(t, "flow-template-1736150401",
+			AllocateTemplateVersionName("flow", 1736150000, []int64{1736150400}))
+	})
+
+	t.Run("deterministic for identical inputs", func(t *testing.T) {
+		a := AllocateTemplateVersionName("flow", 1736150400, []int64{1736150200})
+		b := AllocateTemplateVersionName("flow", 1736150400, []int64{1736150200})
+		assert.Equal(t, a, b)
+	})
+}
+
+func TestIsRerunTemplateName(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected bool
+	}{
+		{"resubmit rerun", "flow-template-1736150400-resubmit-abc123", true},
+		{"retry rerun", "flow-template-1736150400-retry-abc123", true},
+		{"plain versioned", "flow-template-1736150400", false},
+		{"legacy", "flow-template", false},
+		{"lakeflow name contains retry", "policy-retry-flow-template-1736150400", false},
+		{"empty", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, IsRerunTemplateName(tt.input))
+		})
+	}
+}
+
+func TestWorkflowTemplateContentHash(t *testing.T) {
+	base := func() *argowfv1.WorkflowTemplate {
+		return &argowfv1.WorkflowTemplate{
+			Spec: argowfv1.WorkflowSpec{
+				Entrypoint: "main",
+				Templates: []argowfv1.Template{
+					{Name: "main", DAG: &argowfv1.DAGTemplate{Tasks: []argowfv1.DAGTask{{Name: "a", Template: "a"}}}},
+					{Name: "a"},
+				},
+			},
+		}
+	}
+
+	t.Run("equal specs hash equally regardless of metadata", func(t *testing.T) {
+		a, b := base(), base()
+		a.Name = "flow-template-1"
+		b.Name = "flow-template-2"
+		a.Labels = map[string]string{"x": "1"}
+		b.Labels = map[string]string{"x": "2"}
+		a.SetResourceVersion("1")
+		assert.Equal(t, WorkflowTemplateContentHash(a), WorkflowTemplateContentHash(b),
+			"content hash must ignore name, labels, and resourceVersion")
+	})
+
+	t.Run("different topology hashes differently", func(t *testing.T) {
+		a := base()
+		b := base()
+		b.Spec.Templates = append(b.Spec.Templates, argowfv1.Template{Name: "b"})
+		assert.NotEqual(t, WorkflowTemplateContentHash(a), WorkflowTemplateContentHash(b))
+	})
+
+	t.Run("nil template hashes empty", func(t *testing.T) {
+		assert.Equal(t, "", WorkflowTemplateContentHash(nil))
+	})
+
+	t.Run("stable across repeated calls", func(t *testing.T) {
+		wt := base()
+		require.NotEmpty(t, WorkflowTemplateContentHash(wt))
+		assert.Equal(t, WorkflowTemplateContentHash(wt), WorkflowTemplateContentHash(wt))
+	})
 }

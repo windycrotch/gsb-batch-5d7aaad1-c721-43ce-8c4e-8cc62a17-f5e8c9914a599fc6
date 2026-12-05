@@ -40,6 +40,13 @@ func (c *sentinelConverter) Convert(*v1alpha1.LakeFlow, *rest.Config) (*adapter.
 	return nil, c.err
 }
 
+// ConvertWithTemplateName satisfies the extended WorkflowConverter interface. The
+// rerun path only calls Convert, so this mirrors Convert's bookkeeping.
+func (c *sentinelConverter) ConvertWithTemplateName(*v1alpha1.LakeFlow, *rest.Config, string) (*adapter.ArgoWorkflowCR, error) {
+	c.called = true
+	return nil, c.err
+}
+
 type emptyArgoResourceClient struct{}
 
 func (emptyArgoResourceClient) Create(context.Context, client.Object) error { return nil }

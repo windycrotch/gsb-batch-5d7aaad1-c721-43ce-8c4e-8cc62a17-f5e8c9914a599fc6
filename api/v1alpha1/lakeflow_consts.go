@@ -75,6 +75,11 @@ const (
 
 	// WorkflowTemplateTimestampLabel tracks the Unix timestamp when a versioned WorkflowTemplate was created
 	WorkflowTemplateTimestampLabel = WorkflowGroupName + "/template-timestamp"
+	// WorkflowTemplateContentHashLabel records a deterministic hash of the rendered
+	// WorkflowTemplate spec. The reconciler uses it to reuse an existing template
+	// version when the spec is unchanged across re-entrant or concurrent reconciles,
+	// and to allocate a fresh versioned name only when the content actually changes.
+	WorkflowTemplateContentHashLabel = WorkflowGroupName + "/template-content-hash"
 
 	ManagedByLabel = "app.kubernetes.io/managed-by"
 	ManagerByValue = "lakeflow-controller"

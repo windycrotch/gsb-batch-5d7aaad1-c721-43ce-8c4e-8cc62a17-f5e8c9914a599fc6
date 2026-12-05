@@ -55,23 +55,27 @@ func (p *resourceProcessor) processResource(ctx context.Context, action Resource
 		resourceType := common.GetArgoResourceType(argoRs)
 		resourceName := common.GetResourceName(argoRs)
 
-		// If validation returned NoChange (resource already exists) and the resource
-		// has GenerateName but no Name assigned, skip adding it to ResourceNames.
-		// This prevents "<unnamed>" from appearing in status.
-		// The actual resource name should already be in status (set during initial creation).
+		// A NoChange result means the resource is already exactly what we want.
+		// Record its (valid) name so status can (re)adopt it — e.g. when a re-entrant
+		// reconcile reuses a template version that was created before status caught
+		// up. Resources with GenerateName that never got a server-assigned Name are
+		// skipped so "<unnamed>" does not leak into status.
 		if processRs != nil && processRs.Action == ReconcileActionNoChange {
-			logger.Info("Resource already exists, skipping ResourceNames update",
-				"type", resourceType,
+			if resourceName != "" && resourceName != "<unnamed>" {
+				result.ResourceNames[resourceType] = resourceName
+			}
+			logger.Info("Resource already up to date, recording observed name",
+				"type", resourceType, "name", resourceName,
 				"lakeflow", lw.Name)
 			continue
 		}
 
+		// A created resource is the desired state; an update also means the resource
+		// now matches the desired state. Either way the resource is converged.
 		result.ResourceNames[resourceType] = resourceName
-		// Track overall actions
-		switch action {
-		case ResourceActionCreated:
+		if processRs != nil && processRs.Action == ReconcileActionCreated {
 			hasCreated = true
-		case ResourceActionUpdated:
+		} else {
 			hasUpdated = true
 		}
 
@@ -123,9 +127,11 @@ func (p *resourceProcessor) createArgoResource(ctx context.Context, lw *v1alpha1
 		return p.handleCreationError(err, resourceType, resourceName)
 	}
 
-	// Limit WorkflowTemplate count
-	if _, ok := resource.(*argowfv1.WorkflowTemplate); ok {
-		p.workflowTemplateGC(ctx, lw)
+	// Limit WorkflowTemplate count. The template just created is the current
+	// desired version, so it is always protected from garbage collection along
+	// with any template still referenced by a live CronWorkflow.
+	if wt, ok := resource.(*argowfv1.WorkflowTemplate); ok {
+		p.workflowTemplateGC(ctx, lw, wt.Name)
 	}
 
 	logger.Info("Successfully created resource", "type", resourceType, "name", resourceName)
@@ -134,56 +140,46 @@ func (p *resourceProcessor) createArgoResource(ctx context.Context, lw *v1alpha1
 	}, nil
 }
 
-// updateArgoResource updates an existing resource, or creates it if it doesn't exist
-func (p *resourceProcessor) updateArgoResource(ctx context.Context, lw *v1alpha1.LakeFlow, desired client.Object) (*ReconcileResult, error) {
-	resourceType := common.GetArgoResourceType(desired)
-	resourceName := common.GetResourceName(desired)
-
-	logger.Info("Updating resource", "type", resourceType, "name", resourceName)
-	// Try to get the existing resource first
+// createOrUpdateArgoResource is the convergent apply operation used by the
+// desired-state reconcile: it creates the resource when absent, no-ops when the
+// existing object already matches, and updates it (preserving resourceVersion) when
+// it drifts. Unlike a bare create it never fails on AlreadyExists, so a re-entrant
+// reconcile after a partial failure (e.g. crash between template create and status
+// persist) converges instead of erroring.
+func (p *resourceProcessor) createOrUpdateArgoResource(ctx context.Context, lw *v1alpha1.LakeFlow, desired client.Object) (*ReconcileResult, error) {
 	existing, err := p.getExistingResource(ctx, desired)
 	if err != nil {
 		if errors.IsNotFound(err) {
-			// Resource doesn't exist, create it
-			logger.Info("Resource not found, creating it", "type", resourceType, "name", resourceName)
+			logger.Info("Resource not found, creating it", "type", common.GetArgoResourceType(desired), "name", common.GetResourceName(desired))
 			return p.createArgoResource(ctx, lw, desired)
 		}
 		return &ReconcileResult{
 			Error: err,
-		}, fmt.Errorf("failed to get existing resource %s %s: %w", resourceType, resourceName, err)
+		}, fmt.Errorf("failed to get existing resource %s %s: %w", common.GetArgoResourceType(desired), common.GetResourceName(desired), err)
 	}
 
-	// Resource exists, check if it needs to be updated
 	hasChanged, err := p.comparator.hasResourceChanged(existing, desired)
 	if err != nil {
 		return &ReconcileResult{
 			Error: err,
-		}, fmt.Errorf("failed to compare resource changes for %s %s: %w", resourceType, resourceName, err)
+		}, fmt.Errorf("failed to compare resource changes for %s %s: %w", common.GetArgoResourceType(desired), common.GetResourceName(desired), err)
 	}
-
 	if !hasChanged {
-		logger.Info("Resource is up to date", "type", resourceType, "name", resourceName)
+		logger.Info("Resource is up to date", "type", common.GetArgoResourceType(desired), "name", common.GetResourceName(desired))
 		return &ReconcileResult{Action: ReconcileActionNoChange}, nil
 	}
 
-	// Copy resourceVersion from existing to desired (required for Kubernetes update)
-	// This is essential for optimistic concurrency control
 	desired.SetResourceVersion(existing.GetResourceVersion())
-
-	logger.Info("Updating resource", "type", resourceType, "name", resourceName,
+	logger.Info("Updating resource", "type", common.GetArgoResourceType(desired), "name", common.GetResourceName(desired),
 		"resourceVersion", existing.GetResourceVersion())
-	// Update the existing resource
 	if updateErr := p.resourceManager.Update(ctx, desired); updateErr != nil {
-		logger.Error(updateErr, "Failed to update resource", "type", resourceType, "name", resourceName)
+		logger.Error(updateErr, "Failed to update resource", "type", common.GetArgoResourceType(desired), "name", common.GetResourceName(desired))
 		return &ReconcileResult{
 			Error: updateErr,
-		}, fmt.Errorf("failed to update %s %s: %w", resourceType, resourceName, updateErr)
+		}, fmt.Errorf("failed to update %s %s: %w", common.GetArgoResourceType(desired), common.GetResourceName(desired), updateErr)
 	}
-
-	logger.Info("Successfully updated resource", "type", resourceType, "name", resourceName)
-	return &ReconcileResult{
-		Action: ReconcileActionUpdated,
-	}, nil
+	logger.Info("Successfully updated resource", "type", common.GetArgoResourceType(desired), "name", common.GetResourceName(desired))
+	return &ReconcileResult{Action: ReconcileActionUpdated}, nil
 }
 
 // getExistingResource retrieves the existing resource from the cluster
@@ -244,9 +240,15 @@ func (p *resourceProcessor) handleCreationError(err error, resourceType, resourc
 	}, fmt.Errorf("failed to create %w", err)
 }
 
-func (p *resourceProcessor) workflowTemplateGC(ctx context.Context, lw *v1alpha1.LakeFlow) {
+// workflowTemplateGC deletes the oldest operator-managed WorkflowTemplates for a
+// LakeFlow once more than maxWorkflowTemplateCount exist, preserving the retention
+// policy. keepName (the version currently in use) is never deleted, nor is any
+// template still referenced by a live CronWorkflow: deleting a referenced template
+// would leave the CronWorkflow pointing at a missing template and break subsequent
+// scheduled executions. Templates owned by rerun operations are out of scope here.
+func (p *resourceProcessor) workflowTemplateGC(ctx context.Context, lw *v1alpha1.LakeFlow, keepName string) {
 	logger.Info("Starting to gc workflowTemplate",
-		"lakeWorkflow", lw.Name, "maxKept", maxWorkflowTemplateCount)
+		"lakeWorkflow", lw.Name, "maxKept", maxWorkflowTemplateCount, "keepName", keepName)
 	list := &argowfv1.WorkflowTemplateList{}
 	if err := p.resourceManager.List(ctx, lw.Namespace, list,
 		client.MatchingLabels{
@@ -258,10 +260,20 @@ func (p *resourceProcessor) workflowTemplateGC(ctx context.Context, lw *v1alpha1
 		return
 	}
 
+	// Protect every template referenced by a live CronWorkflow for this LakeFlow.
+	// A stale reference must never be broken by GC.
+	protected := p.templatesReferencedByCronWorkflows(ctx, lw)
+	if keepName != "" {
+		protected[keepName] = struct{}{}
+	}
+
 	var templates []*argowfv1.WorkflowTemplate
 	for i := range list.Items {
 		wt := &list.Items[i]
 		if isRerunWorkflowTemplate(wt) {
+			continue
+		}
+		if _, ok := protected[wt.Name]; ok {
 			continue
 		}
 		templates = append(templates, wt)
@@ -291,6 +303,31 @@ func (p *resourceProcessor) workflowTemplateGC(ctx context.Context, lw *v1alpha1
 	}
 	logger.Info("WorkflowTemplate GC completed",
 		"lakeWorkflow", lw.Name, "maxKept", maxWorkflowTemplateCount)
+}
+
+// templatesReferencedByCronWorkflows returns the set of WorkflowTemplate names
+// referenced by CronWorkflows owned by this LakeFlow. A List error yields an empty
+// set so GC degrades to the keepName-only protection (still safe for the current
+// version) rather than deleting referenced templates it could not enumerate.
+func (p *resourceProcessor) templatesReferencedByCronWorkflows(ctx context.Context, lw *v1alpha1.LakeFlow) map[string]struct{} {
+	referenced := make(map[string]struct{})
+	list := &argowfv1.CronWorkflowList{}
+	if err := p.resourceManager.List(ctx, lw.Namespace, list,
+		client.MatchingLabels{
+			v1alpha1.WorkflowNameLabel: lw.Name,
+			v1alpha1.ManagedByLabel:    v1alpha1.ManagerByValue,
+		},
+	); err != nil {
+		logger.Error(err, "Failed to list CronWorkflows for WorkflowTemplate gc protection", "lakeWorkflow", lw.Name)
+		return referenced
+	}
+	for i := range list.Items {
+		cw := &list.Items[i]
+		if ref := cw.Spec.WorkflowSpec.WorkflowTemplateRef; ref != nil && ref.Name != "" {
+			referenced[ref.Name] = struct{}{}
+		}
+	}
+	return referenced
 }
 
 func isRerunWorkflowTemplate(template *argowfv1.WorkflowTemplate) bool {

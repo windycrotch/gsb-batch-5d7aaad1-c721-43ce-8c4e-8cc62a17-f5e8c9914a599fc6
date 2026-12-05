@@ -48,10 +48,20 @@ func (r *ArgoResourceRenderer) WithClock(now func() time.Time) *ArgoResourceRend
 // RenderWorkflowTemplate constructs a WorkflowTemplate with the provided templates
 // Uses versioned template name with Unix timestamp for topology versioning
 func (r *ArgoResourceRenderer) RenderWorkflowTemplate(entrypoint string, templates []argowfv1.Template) (*argowfv1.WorkflowTemplate, error) {
-	lw := r.ctx.LakeFlow
 	// Generate versioned template name with timestamp.
 	// The clock is injectable (defaults to time.Now) so output is deterministic in tests.
-	templateName := GenerateVersionedTemplateNameWithTimestamp(lw.Name, r.ctx.Clock().Unix())
+	templateName := GenerateVersionedTemplateNameWithTimestamp(r.ctx.LakeFlow.Name, r.ctx.Clock().Unix())
+	return r.RenderWorkflowTemplateNamed(templateName, entrypoint, templates)
+}
+
+// RenderWorkflowTemplateNamed constructs a WorkflowTemplate with an explicit,
+// caller-chosen name. It is the naming-independent half of RenderWorkflowTemplate:
+// the reconciler uses it to reuse an already-allocated version name (the same spec
+// rendered under a stable name) so status, the CronWorkflow reference, and rerun
+// templates all point at one version. The timestamp label is derived from the name
+// so versioning metadata stays consistent regardless of how the name was chosen.
+func (r *ArgoResourceRenderer) RenderWorkflowTemplateNamed(templateName, entrypoint string, templates []argowfv1.Template) (*argowfv1.WorkflowTemplate, error) {
+	lw := r.ctx.LakeFlow
 	timestamp := GetTemplateTimestamp(templateName)
 
 	// Add timestamp label for tracking, plus Spark PVC labels for drift detection

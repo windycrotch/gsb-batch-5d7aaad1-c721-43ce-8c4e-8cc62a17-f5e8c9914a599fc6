@@ -327,7 +327,11 @@ func (m *workflowRerunManager) ResubmitWorkflow(ctx context.Context, lw *v1alpha
 	if converter == nil {
 		converter = adapter.NewWorkflowConverter(defaultAliyunProfile())
 	}
-	argoResources, err := converter.Convert(lwCopy, m.config)
+	// Derive the rerun's base template from the same reconciled version recorded in
+	// status, so a rerun's "-resubmit-<token>" template extends the version that status
+	// and the CronWorkflow point at (one coherent version lineage). When status has no
+	// version the converter falls back to clock-based versioning.
+	argoResources, err := converter.ConvertWithTemplateName(lwCopy, m.config, rerunBaseTemplateName(lw))
 	if err != nil {
 		logger.Error(err, "Failed to convert argo workflow", "lakeflow", lw.Name)
 		return RerunResult{}, fmt.Errorf("failed to convert LakeFlow to Argo resources: %w", err)
